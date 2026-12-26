@@ -1,0 +1,54 @@
+package com.vendorgate.rules;
+
+import com.vendorgate.model.Model.BankRecord;
+import com.vendorgate.model.Model.DocType;
+import com.vendorgate.model.Model.TaxRecord;
+import com.vendorgate.model.Model.Vendor;
+import java.util.List;
+import java.util.Optional;
+
+/** Everything the rules may look up. In the app this is PostgreSQL. */
+public interface ReferenceData {
+    Optional<Vendor> vendorByPan(String pan);
+
+    /** The original details of a business that is not onboarded yet. Either number may be null. */
+    Optional<Vendor> applicant(String pan, String gstin);
+
+    /** For businesses outside India. */
+    Optional<Vendor> vendorByTaxNumber(String country, String taxNumber);
+
+    Optional<Vendor> applicantByTaxNumber(String country, String taxNumber);
+
+    /** Any record of this business, by whatever its documents show: a number, a bank account or a name. */
+    Optional<Vendor> anyRecord(Packet p);
+
+    /** The bank code may be null, which means any bank. */
+    List<Vendor> vendorsByAccount(String accountNumber, String ifsc);
+
+    /** Vendors with this email address or these last ten digits of the phone number. Either may be null. */
+    default List<Vendor> vendorsByContact(String email, String phone) {
+        return List.of();
+    }
+
+    /** The vendor we already work with that this submission is about. */
+    default Optional<Vendor> known(Packet p) {
+        if (p.foreign()) {
+            String number = p.code(DocType.REGISTRATION_FORM, "taxNumber");
+            return number == null ? Optional.empty() : vendorByTaxNumber(p.country(), number);
+        }
+        String pan = p.code(DocType.REGISTRATION_FORM, "pan");
+        return pan == null ? Optional.empty() : vendorByPan(pan);
+    }
+
+    Optional<TaxRecord> taxRecord(String gstin);
+
+    Optional<BankRecord> bankRecord(String ifsc, String accountNumber);
+
+    /** The made-up tax offices and banks of other countries. */
+    Optional<TaxRecord> taxRecordAbroad(String country, String taxNumber);
+
+    Optional<BankRecord> bankRecordAbroad(String accountNumber);
+
+    /** Returns the reason when the value is blocked. Kind is PAN or ACCOUNT. */
+    Optional<String> blockedReason(String kind, String value);
+}

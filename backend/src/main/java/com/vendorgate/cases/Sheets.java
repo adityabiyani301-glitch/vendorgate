@@ -1,0 +1,309 @@
+package com.vendorgate.cases;
+
+import com.vendorgate.cases.CaseService.Problem;
+import com.vendorgate.docs.AiReader;
+import com.vendorgate.docs.DocumentReader;
+import com.vendorgate.docs.Places;
+import com.vendorgate.model.Model.Detail;
+import com.vendorgate.model.Model.DocRead;
+import com.vendorgate.model.Model.DocType;
+import com.vendorgate.model.Model.Finding;
+import com.vendorgate.model.Model.Group;
+import com.vendorgate.model.Model.Look;
+import com.vendorgate.model.Model.ReadResult;
+import com.vendorgate.model.Model.Vendor;
+import com.vendorgate.rules.Packet;
+import com.vendorgate.rules.RuleEngine;
+import com.vendorgate.rules.Sheet;
+import java.io.IOException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Every detail of a case with its place on the page, for the tab "All details" and the report. */
+@Component
+public class Sheets {
+    private static final Logger log = LoggerFactory.getLogger(Sheets.class);
+
+    private record StoredFile(UUID id, String fileName, int pages, byte[] content) {}
+
+    /** @param at the last reading, because "in the future" depends on the day */
+    private record Reading(UUID run, LocalDate at) {}
+
+    private final JdbcClient db;
+    private final JsonMapper json;
+    private final CaseService cases;
+    private final DbReference reference;
+    private final RuleEngine rules;
+    private final AiReader ai;
+    private final Pipeline pipeline;
+
+    public Sheets(JdbcClient db, JsonMapper json, CaseService cases, DbReference reference, RuleEngine rules, AiReader ai, Pipeline pipeline) {
+        this.db = db;
+        this.json = json;
+        this.cases = cases;
+        this.reference = reference;
+        this.rules = rules;
+        this.ai = ai;
+        this.pipeline = pipeline;
+    }
+
+    private Reading reading(UUID id) {
+        return db.sql("select id as run, cast(queued_at at time zone 'Asia/Kolkata' as date) as at from runs where case_id = :c and read_result is not null order by queued_at desc limit 1")
+                .param("c", id).query(Reading.class).optional().orElse(null);
+    }
+
+    private List<StoredFile> files(UUID id) {
+        return db.sql("select id, file_name, pages, content from case_files where case_id = :c order by round, uploaded_at, file_name").param("c", id).query(StoredFile.class).list();
+    }
+
+    /** The details that nobody asked for are taken from the text of the page where AI did not list them. */
+    private static Packet complete(Packet p, List<StoredFile> files) {
+        List<Look> looks = new ArrayList<>(p.read.looks());
+        for (StoredFile f : files) {
+            if (looks.stream().anyMatch(l -> l.fileName().equals(f.fileName()))) continue;
+            try {
+                Look more = Places.look(f.fileName(), f.content(), p.read.docs());
+                if (more != null) looks.add(more);
+            } catch (IOException e) {
+                // The usual details are still listed.
+            }
+        }
+        ReadResult r = p.read;
+        return p.with(new ReadResult(r.docs(), r.conflicts(), r.notes(), r.unreadPages(), r.method(), looks));
+    }
+
+    public Map<String, Object> of(UUID id) {
+        var c = db.sql("select ref, status from cases where id = :c").param("c", id).query().listOfRows();
+        if (c.isEmpty()) throw new Problem(404, "This case does not exist");
+        List<StoredFile> files = files(id);
+        Reading last = reading(id);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("files", files.stream().map(f -> Map.of("id", f.id(), "fileName", f.fileName(), "pages", f.pages())).toList());
+        out.put("aiReady", ai.available());
+        if (last == null) {
+            out.put("ready", false);
+            return out;
+        }
+        Packet p = complete(cases.packet(id), files);
+        List<Finding> stored = cases.findings(id), all = new ArrayList<>();
+        for (Finding f : now(p, last.at())) {
+            // The decision was made before this check existed. The person sees it, and can run the case again.
+            boolean known = stored.stream().anyMatch(s -> s.code().equals(f.code()));
+            all.add(known || f.outcome() == com.vendorgate.model.Model.Outcome.PASS ? f
+                    : new Finding(f.code(), f.group(), f.outcome(), f.title(), f.explanation() + " (This check is newer than the decision on this case.)", f.evidence(), f.vendorMessage(), f.fields()));
+        }
+        stored.stream().filter(f -> f.group() == Group.DATABASE).forEach(all::add);
+        Vendor original = reference.original(p, id).map(o -> o.vendor()).orElse(null);
+
+        Map<Sheet.State, Integer> counts = new EnumMap<>(Sheet.State.class);
+        Map<String, Places> texts = new HashMap<>();
+        List<Map<String, Object>> docs = new ArrayList<>();
+        for (Sheet.Doc d : Sheet.of(p, all, original)) {
+            StoredFile file = d.read() == null ? null : files.stream().filter(f -> f.fileName().equals(d.read().fileName())).findFirst().orElse(null);
+            int first = d.read() == null ? 0 : Math.max(1, d.read().page()), end = file == null ? 0 : Math.min(file.pages(), Math.max(first, d.lastPage()));
+            Map<String, Object> doc = new LinkedHashMap<>();
+            doc.put("key", d.key());
+            doc.put("type", d.type().name());
+            doc.put("title", d.title());
+            doc.put("used", d.used());
+            doc.put("missing", d.read() == null);
+            doc.put("fileId", file == null ? null : file.id());
+            doc.put("fileName", d.read() == null ? null : d.read().fileName());
+            doc.put("firstPage", first);
+            doc.put("lastPage", end);
+            doc.put("readBy", d.read() == null ? null : d.read().readBy());
+            List<Map<String, Object>> boxes = new ArrayList<>();
+            if (d.read() == null && d.boxes().isEmpty()) counts.merge(Sheet.State.MISSING, 1, Integer::sum);
+            for (Sheet.Box b : d.boxes()) {
+                if (d.used()) counts.merge(b.state(), 1, Integer::sum);
+                Map<String, Object> box = new LinkedHashMap<>();
+                box.put("key", b.key());
+                box.put("field", b.field());
+                box.put("label", b.label());
+                box.put("printed", b.printed());
+                box.put("english", b.english());
+                box.put("value", b.value());
+                box.put("state", b.state().name());
+                box.put("notes", b.notes());
+                box.put("whose", b.detail() == null ? null : b.detail().whose());
+                place(b, d.read(), file, first, end, texts, box);
+                boxes.add(box);
+            }
+            boxes.forEach(b -> b.put("numberBefore", numberBefore(b, boxes)));
+            doc.put("boxes", boxes);
+            docs.add(doc);
+        }
+        out.put("ready", true);
+        out.put("docs", docs);
+        out.put("counts", counts);
+        out.put("unread", p.read.unreadPages());
+        // Files whose list has only what we asked for, because AI did not go through them detail by detail.
+        out.put("short", cases.packet(id).read.docs().stream().map(DocRead::fileName).distinct().filter(n -> shortList(p, n)).toList());
+        return out;
+    }
+
+    /** How much of the width of a page a number beside a box takes. */
+    private static final double NUMBER = 0.045;
+
+    /** After a detail there is mostly nothing. When another detail follows at once, its number stands before it. */
+    private static boolean numberBefore(Map<String, Object> b, List<Map<String, Object>> all) {
+        if (!(b.get("box") instanceof double[] at)) return false;
+        boolean after = at[3] + NUMBER <= 1 && free(b, at[3], at[3] + NUMBER, all), before = at[1] - NUMBER >= 0 && free(b, at[1] - NUMBER, at[1], all);
+        return !after && (before || at[3] + NUMBER > 1);
+    }
+
+    private static boolean free(Map<String, Object> b, double from, double to, List<Map<String, Object>> all) {
+        double[] at = (double[]) b.get("box");
+        return all.stream().noneMatch(o -> o != b && o.get("box") instanceof double[] x && b.get("page").equals(o.get("page")) && x[0] < at[2] && x[2] > at[0] && x[1] < to && x[3] > from
+                // A larger box around this one is not in the way.
+                && !(x[1] <= at[1] && x[3] >= at[3]));
+    }
+
+    private static boolean shortList(Packet p, String fileName) {
+        boolean byAi = p.read.docs().stream().anyMatch(d -> d.fileName().equals(fileName) && !Places.BY_TEXT.equals(d.readBy()));
+        return byAi && p.read.looks().stream().noneMatch(l -> l.fileName().equals(fileName) && !Places.BY_TEXT.equals(l.by()));
+    }
+
+    private List<Finding> now(Packet p, LocalDate day) {
+        List<Finding> out = new ArrayList<>(rules.completeness(p));
+        out.addAll(rules.format(p, day));
+        out.addAll(rules.crossCheck(p));
+        return out;
+    }
+
+    /** Text on the page gives the exact place. Without it, the place that AI saw is used. */
+    private static void place(Sheet.Box b, DocRead d, StoredFile file, int first, int last, Map<String, Places> texts, Map<String, Object> out) {
+        out.put("page", null);
+        out.put("box", null);
+        if (d == null || file == null) return;
+        Detail seen = b.detail();
+        String value = b.field() == null || d.get(b.field()) == null ? b.field() == null ? b.value() : null : d.get(b.field());
+        for (int page = first; page <= last; page++) {
+            if (seen != null && seen.page() != page) continue;
+            Places text = texts.computeIfAbsent(file.id() + " " + page, k -> open(file.content(), Integer.parseInt(k.substring(k.indexOf(' ') + 1))));
+            if (text == null) continue;
+            double[] near = seen == null ? null : seen.box(), at;
+            if (b.field() == null) at = near == null ? null : text.find(value, near);
+            else if (b.field().equals("signed") || b.field().equals("stamped")) at = d.type() == DocType.REGISTRATION_FORM ? text.mark(b.field()) : null;
+            else if (b.field().equals("declaration")) at = text.declaration();
+            else {
+                at = text.find(d.type(), b.field(), value, near);
+                // Corrected by a person, or written differently than it was read: the place beside the label.
+                if (at == null && near == null) at = text.find(d.type(), b.field(), null, null);
+            }
+            if (at != null) {
+                out.put("page", page);
+                out.put("box", at);
+                return;
+            }
+        }
+        if (seen != null) {
+            out.put("page", seen.page());
+            out.put("box", seen.box());
+        }
+    }
+
+    private static Places open(byte[] pdf, int page) {
+        try {
+            return Places.of(pdf, page);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private final Map<UUID, Integer> triedAgain = new ConcurrentHashMap<>();
+
+    /**
+     * Google is sometimes too busy for the list of details. Then it is asked for again, up to three times. When that
+     * list shows something the decision did not know about, a case that is still open is checked once more.
+     */
+    @Scheduled(initialDelay = 60, fixedDelay = 60, timeUnit = TimeUnit.SECONDS)
+    public void catchUp() {
+        if (!ai.available()) return;
+        record Late(UUID run, UUID caseId) {}
+        db.sql("""
+                select r.id as run, r.case_id from runs r join cases c on c.id = r.case_id
+                where r.status = 'DONE' and r.finished_at between now() - interval '2 hours' and now() - interval '1 minute' and c.status in ('PENDING', 'APPROVED', 'REJECTED')
+                  and r.id = (select id from runs where case_id = c.id order by queued_at desc limit 1)
+                  and exists (select 1 from jsonb_array_elements_text(r.read_result -> 'notes') n where n like :note)
+                order by r.finished_at""").param("note", DocumentReader.NOT_LISTED + "%").query(Late.class).list().stream()
+                .filter(l -> triedAgain.getOrDefault(l.run(), 0) < 3).limit(5).forEach(l -> {
+            triedAgain.merge(l.run(), 1, Integer::sum);
+            try {
+                look(l.caseId());
+                checkAgain(l.caseId());
+            } catch (Problem e) {
+                log.info("The details of case {} could not be listed yet: {}", l.caseId(), e.getMessage());
+            }
+        });
+    }
+
+    private void checkAgain(UUID id) {
+        List<String> known = cases.findings(id).stream().map(f -> f.code() + f.title()).toList();
+        List<String> news = RuleEngine.stops(now(cases.packet(id), reading(id).at())).stream().filter(f -> !known.contains(f.code() + f.title())).map(Finding::title).toList();
+        if (news.isEmpty()) return;
+        UUID run = pipeline.whileDeciding(() -> {
+            var c = db.sql("select status, (select round from runs where case_id = c.id order by queued_at desc limit 1) as round from cases c where id = :c for update").param("c", id).query().singleRow();
+            if (!"PENDING".equals(c.get("status"))) return null;
+            pipeline.audit(id, "System", "RUN_AGAIN", "The list of every detail shows something new: " + String.join(", ", news));
+            return pipeline.createRun(id, (Integer) c.get("round"), "RERUN", "System");
+        });
+        if (run != null) pipeline.submit(run);
+    }
+
+    /** Lets AI list every detail of the files where that has not happened yet, such as those of older cases. */
+    public int look(UUID id) {
+        Reading last = reading(id);
+        if (last == null) throw new Problem(409, "This case is still being processed. Try again in a moment");
+        Packet p = cases.packet(id);
+        List<StoredFile> todo = files(id).stream().filter(f -> p.read.looks().stream().noneMatch(l -> l.fileName().equals(f.fileName()) && !Places.BY_TEXT.equals(l.by()))).toList();
+        if (todo.isEmpty()) return 0;
+        List<Look> found = new ArrayList<>();
+        String problem = null;
+        try (var pool = Executors.newFixedThreadPool(3)) {
+            List<Future<Look>> asked = todo.stream().map(f -> pool.submit(() -> ai.inspect(f.fileName(), f.content(), f.pages()))).toList();
+            for (Future<Look> one : asked) {
+                try {
+                    if (!one.get().details().isEmpty()) found.add(one.get());
+                } catch (ExecutionException e) {
+                    problem = e.getCause().getMessage();
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (found.isEmpty()) throw new Problem(503, problem == null ? "AI found nothing on these pages" : "AI could not read the details: " + problem);
+        List<String> names = found.stream().map(Look::fileName).toList();
+        pipeline.whileDeciding(() -> {
+            // Read again under the lock, because the same button may have been pressed twice.
+            List<Look> looks = new ArrayList<>(json.readValue(db.sql("select read_result::text from runs where id = :r").param("r", last.run()).query(String.class).single(), ReadResult.class).looks());
+            looks.removeIf(l -> names.contains(l.fileName()));
+            looks.addAll(found);
+            List<String> notes = json.readValue(db.sql("select read_result::text from runs where id = :r").param("r", last.run()).query(String.class).single(), ReadResult.class).notes().stream()
+                    .filter(n -> names.stream().noneMatch(f -> n.startsWith(DocumentReader.NOT_LISTED + f))).toList();
+            db.sql("update runs set read_result = jsonb_set(jsonb_set(read_result, '{looks}', cast(:l as jsonb)), '{notes}', cast(:n as jsonb)) where id = :r")
+                    .param("l", json.writeValueAsString(looks)).param("n", json.writeValueAsString(notes)).param("r", last.run()).update();
+            pipeline.audit(id, "System", "DETAILS_LISTED", names.stream().collect(Collectors.joining(", ")));
+            return null;
+        });
+        return found.size();
+    }
+}

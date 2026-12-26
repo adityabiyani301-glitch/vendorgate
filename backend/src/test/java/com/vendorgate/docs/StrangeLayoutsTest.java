@@ -1,0 +1,269 @@
+package com.vendorgate.docs;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.vendorgate.TestDb;
+import com.vendorgate.cases.CaseService;
+import com.vendorgate.cases.CaseService.Upload;
+import com.vendorgate.cases.DemoData;
+import com.vendorgate.cases.Sheets;
+import com.vendorgate.model.Model.Detail;
+import com.vendorgate.model.Model.DocRead;
+import com.vendorgate.model.Model.Finding;
+import com.vendorgate.model.Model.Look;
+import com.vendorgate.model.Model.Slip;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import org.apache.pdfbox.Loader;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Forms that look like nothing we know: a letter, a chat, handwriting, a photo taken upside down and so on.
+ *
+ * The answers were given by the real Gemini on 27 December 2026 and are played back here, with everything it got wrong.
+ */
+@SpringBootTest(properties = {"app.workers=4", "app.ai.api-key=", "app.mail.api-key="})
+@AutoConfigureMockMvc
+class StrangeLayoutsTest {
+    private static final JsonNode ANSWERS = answers();
+
+    /** Every box that has to be marked, and no others. "nowhere" is a detail that is not on any page. */
+    private static final Map<String, List<String>> MARKED = Map.ofEntries(
+            Map.entry("01", List.of("form CHECK Legal name of business", "form WRONG Phone", "form WRONG Account number", "GST CHECK Legal name of business", "PAN CHECK Legal name of business",
+                    "bank WRONG Account number")),
+            Map.entry("02", List.of("form WRONG Email", "form CHECK Account number")),
+            Map.entry("03", List.of("form WRONG Registered address", "form MISSING Email", "form CHECK IFSC code", "form MISSING Declaration ticked nowhere", "form MISSING Signature nowhere")),
+            Map.entry("04", List.of("form CHECK State", "form MISSING Signature")),
+            Map.entry("05", List.of("form WRONG Registered address", "form WRONG 6. PIN CODE", "form WRONG PAN", "form WRONG GSTIN", "PAN WRONG PAN")),
+            Map.entry("06", List.of("form CHECK Bank code", "form CHECK CIN", "form CHECK TAN", "form CHECK ISO 9001 valid until")),
+            Map.entry("07", List.of("form WRONG Phone")),
+            Map.entry("08", List.of("form WRONG Registered address", "form WRONG State", "form WRONG GSTIN", "form WRONG Date",
+                    // Not a mistake of the vendor. One reading said "Pictori", the other one "Fictori".
+                    "form CHECK Contact person")),
+            Map.entry("09", List.of("form WRONG Business type", "form WRONG Bank name", "form WRONG IFSC code", "bank CHECK Bank name")),
+            Map.entry("10", List.of("other CHECK GSTIN", "other CHECK Valid until", "other CHECK Total")),
+            Map.entry("11", List.of("form WRONG Contact person", "form WRONG Account holder name", "bank WRONG Account holder name")));
+
+    private static JsonNode answers() {
+        try (InputStream in = StrangeLayoutsTest.class.getResourceAsStream("/strange-answers.json")) {
+            return JsonMapper.builder().build().readTree(in);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static volatile boolean busy;
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry r) {
+        String url = TestDb.start();
+        r.add("app.database-url", () -> url);
+    }
+
+    @TestConfiguration
+    static class Recorded {
+        @Bean
+        @Primary
+        AiReader recordedReader() {
+            return new AiReader() {
+                @Override
+                public boolean available() {
+                    return true;
+                }
+
+                @Override
+                public String name() {
+                    return "Recorded answers";
+                }
+
+                @Override
+                public List<DocRead> read(String fileName, byte[] pdf) throws Unavailable {
+                    JsonNode a = ANSWERS.path(fileName);
+                    if (a.isMissingNode()) throw new Unavailable("not recorded: " + fileName);
+                    return GeminiReader.parse(fileName, a.path("read"), a.path("by").asString());
+                }
+
+                @Override
+                public List<DocRead> readAgain(String fileName, byte[] pdf, String firstReader) {
+                    JsonNode a = ANSWERS.path(fileName);
+                    return a.has("again") ? GeminiReader.parse(fileName, a.path("again"), a.path("againBy").asString()) : List.of();
+                }
+
+                @Override
+                public Look inspect(String fileName, byte[] pdf, int pages) throws Unavailable {
+                    if (busy) throw new Unavailable("Google is busy");
+                    List<Detail> details = new ArrayList<>();
+                    List<Slip> slips = new ArrayList<>();
+                    ANSWERS.path(fileName).path("looks").properties().forEach(e -> {
+                        String[] part = e.getKey().split("-");
+                        Look l = GeminiReader.details(fileName, e.getValue(), Integer.parseInt(part[0]), Integer.parseInt(part[1]), name());
+                        details.addAll(l.details());
+                        slips.addAll(l.slips());
+                    });
+                    return new Look(fileName, details, slips, name());
+                }
+            };
+        }
+    }
+
+    @Autowired CaseService cases;
+    @Autowired Sheets sheets;
+    @Autowired DemoData demo;
+    @Autowired JdbcClient db;
+    @Autowired JsonMapper json;
+    @Autowired MockMvcTester web;
+
+    @BeforeEach
+    void startClean() {
+        busy = false;
+        demo.reset();
+    }
+
+    private static Map<String, byte[]> files() throws IOException {
+        Map<String, byte[]> out = new LinkedHashMap<>();
+        try (ZipInputStream zip = new ZipInputStream(StrangeLayoutsTest.class.getResourceAsStream("/samples/strange-layouts.zip"))) {
+            for (ZipEntry e; (e = zip.getNextEntry()) != null;) if (!e.isDirectory()) out.put(e.getName(), zip.readAllBytes());
+        }
+        return out;
+    }
+
+    private UUID send(String name, byte[] content) {
+        return cases.submit(List.of(new Upload(name, content)), null, false, null, "Test").id();
+    }
+
+    private void finish() {
+        TestDb.waitFor("all runs", 240, () -> db.sql("select count(*) from runs where status in ('QUEUED','RUNNING')").query(Long.class).single() == 0);
+    }
+
+    private String status(UUID id) {
+        return db.sql("select case status when 'PENDING' then 'Pending: ' || case owner when 'VENDOR' then 'waiting for vendor' else 'needs a person' end else status end from cases where id = :c")
+                .param("c", id).query(String.class).single();
+    }
+
+    private JsonNode get(String url) throws Exception {
+        var r = web.get().uri(url).exchange();
+        assertThat(r).as(url).hasStatusOk();
+        return json.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    private static TreeSet<String> marked(JsonNode sheet) {
+        TreeSet<String> out = new TreeSet<>();
+        for (JsonNode d : sheet.path("docs")) {
+            // Without a form there is no page to mark. What is missing on it is then a list.
+            if (d.path("missing").asBoolean()) continue;
+            String paper = switch (d.path("type").asString()) {
+                case "REGISTRATION_FORM" -> "form";
+                case "GST_CERTIFICATE" -> "GST";
+                case "PAN_CARD" -> "PAN";
+                case "BANK_PROOF" -> "bank";
+                default -> "other";
+            };
+            for (JsonNode b : d.path("boxes")) {
+                String state = b.path("state").asString();
+                if (List.of("WRONG", "MISSING", "CHECK").contains(state)) out.add(paper + " " + state + " " + b.path("label").asString() + (b.path("box").isNull() ? " nowhere" : ""));
+            }
+        }
+        return out;
+    }
+
+    @Test
+    void everyPlantedMistakeIsFoundAndMarked() throws Exception {
+        Map<String, byte[]> files = files();
+        JsonNode expected = json.readTree(files.remove("answers.json"));
+        assertThat(files).hasSize(11);
+        Map<UUID, String> sent = new LinkedHashMap<>();
+        files.forEach((name, content) -> sent.put(send(name, content), name));
+        finish();
+        List<String> wrong = new ArrayList<>();
+        for (var e : sent.entrySet()) {
+            String name = e.getValue();
+            JsonNode sheet = get("/api/cases/" + e.getKey() + "/sheet");
+            if (!status(e.getKey()).equals(expected.path(name).get(1).asString())) wrong.add(name + " is " + status(e.getKey()));
+            TreeSet<String> should = new TreeSet<>(MARKED.get(name.substring(0, 2)));
+            if (!marked(sheet).equals(should)) wrong.add(name + " marks " + marked(sheet) + ", expected " + should);
+            for (JsonNode d : sheet.path("docs")) for (JsonNode b : d.path("boxes")) {
+                if (name.startsWith("01") && b.path("notes").toString().contains("Privte") && !b.path("notes").toString().contains("should probably be \\\"Private\\\"")) wrong.add(name + " does not name the word: " + b);
+                // The name of the account is beside the account number, not in the title of the poster.
+                if (name.startsWith("08") && b.path("field").asString("").equals("accountHolder") && !b.path("printed").asString("").equals("PAY TO")) wrong.add(name + " account holder: " + b);
+            }
+            String mail = expected.path(name).get(3).asString();
+            boolean delivered = db.sql("select to_address is not null from emails where case_id = :c").param("c", e.getKey()).query(Boolean.class).single();
+            if (delivered == mail.startsWith("Saved in the case")) wrong.add(name + " mail delivered: " + delivered);
+            // The report shows the same boxes on the pages.
+            var report = web.get().uri("/api/cases/" + e.getKey() + "/report.pdf").exchange();
+            assertThat(report).hasStatusOk();
+            try (var pdf = Loader.loadPDF(report.getResponse().getContentAsByteArray())) {
+                int pictures = 0;
+                for (var page : pdf.getPages()) for (var x : page.getResources().getXObjectNames()) if (page.getResources().isImageXObject(x)) pictures++;
+                int pages = sheet.path("files").get(0).path("pages").asInt();
+                if (pictures < pages) wrong.add(name + " report shows " + pictures + " of " + pages + " pages");
+            }
+        }
+        System.out.println("RESULT STRANGE LAYOUTS: " + (sent.size() - wrong.size()) + " of " + sent.size() + " as written");
+        assertThat(wrong).isEmpty();
+    }
+
+    /** Google was too busy for the list of every detail. It is asked again by itself, and what it shows then still counts. */
+    @Test
+    void theListOfDetailsIsAskedForAgain() throws Exception {
+        String name = "09-hindi-and-english-mixed.pdf", twoTypes = "More than one business type is ticked";
+        busy = true;
+        UUID id = send(name, files().get(name));
+        finish();
+        assertThat(cases.findings(id).stream().map(Finding::title)).doesNotContain(twoTypes);
+        assertThat(get("/api/cases/" + id + "/sheet").path("short").get(0).asString()).isEqualTo(name);
+        db.sql("update runs set finished_at = now() - interval '3 minutes'").update();
+        sheets.catchUp();
+        assertThat(get("/api/cases/" + id + "/sheet").path("short")).as("still busy").hasSize(1);
+
+        busy = false;
+        sheets.catchUp();
+        finish();
+        assertThat(cases.findings(id).stream().map(Finding::title)).contains(twoTypes);
+        assertThat(get("/api/cases/" + id + "/sheet").path("short")).isEmpty();
+        assertThat(db.sql("select action from audit_log where case_id = :c").param("c", id).query(String.class).list()).contains("DETAILS_LISTED", "RUN_AGAIN");
+        int runs = db.sql("select count(*) from runs").query(Integer.class).single();
+        db.sql("update runs set finished_at = now() - interval '3 minutes'").update();
+        sheets.catchUp();
+        assertThat(db.sql("select count(*) from runs").query(Integer.class).single()).as("only once").isEqualTo(runs);
+    }
+
+    /** The button on a case that was checked before every detail was listed. */
+    @Test
+    void thePersonCanAskForTheList() throws Exception {
+        String name = "06-a-spreadsheet-with-extra-lines.pdf";
+        busy = true;
+        UUID id = send(name, files().get(name));
+        finish();
+        var failed = web.post().uri("/api/cases/" + id + "/look").exchange();
+        assertThat(failed).hasStatus(503);
+        assertThat(failed.getResponse().getContentAsString()).contains("Google is busy");
+        busy = false;
+        String before = status(id);
+        assertThat(web.post().uri("/api/cases/" + id + "/look").exchange()).hasStatusOk();
+        assertThat(marked(get("/api/cases/" + id + "/sheet"))).containsAll(MARKED.get("06"));
+        assertThat(status(id)).isEqualTo(before);
+    }
+}

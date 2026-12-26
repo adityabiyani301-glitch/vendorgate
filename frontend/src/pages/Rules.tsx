@@ -1,0 +1,70 @@
+const GROUPS: [string, string, string[]][] = [
+  ['Rejected', 'Only when a fact is confirmed. A rejected case cannot be reopened.', [
+    'The tax registry says the GST registration is cancelled.',
+    'The PAN or bank account is on the blocklist, even under a new business name.',
+    'The vendor is already onboarded and nothing has changed, or the exact same file was already sent.',
+  ]],
+  ['Pending: needs a person', 'When it could be fraud or could be innocent, and only a person can tell.', [
+    'The business is in none of our records. This is so even when everything on its papers is right.',
+    'The bank account of such a new business is in another name than its own.',
+    'A detail that decides who is paid was crossed out or written over, or AI read the account number in two ways and no other paper shows it.',
+    'One of the documents has expired.',
+    'A known vendor asks to be paid into a different bank account. Someone must call the number already on file.',
+    'The bank says the account belongs to another business, or cannot confirm it.',
+    'The bank account already belongs to another vendor.',
+    'The GSTIN is not in the registry, or is registered to another business.',
+    'A detail on the form differs from the original details in our database.',
+    'The signature or company stamp does not look like the one in our database.',
+    'The hidden text in the PDF differs from what is printed on the page.',
+    'A scan, a photo or an unknown form design could not be read because AI was not available.',
+    'The business is outside India, and the tax and bank registers do not know it.',
+    'A name is in one alphabet on the form and in another on a document, so it cannot be compared letter by letter.',
+    'One case holds the forms of several businesses, for example two vendors in one PDF.',
+  ]],
+  ['Pending: waiting for the vendor', 'When the vendor can fix it. They get an email with an upload link, and the same case continues.', [
+    'A document is missing, is the wrong kind, or cannot be read.',
+    'A needed detail is blank on the form and no other document shows it.',
+    'The form is not signed, or the declaration is not ticked.',
+    'An ID has the wrong format, or its check character shows a typing mistake. This includes tax and bank numbers of the United States, United Kingdom, Germany, France, Spain, Mexico and China.',
+    'The GSTIN contains a different PAN, or belongs to a different state.',
+    'A name or number on the form differs from the supporting document.',
+    'A phone number, email address, PIN code or date cannot be right: too short, a letter in it, gmail.con, 31 November.',
+    'The IFSC belongs to another bank than the one on the form, or the PIN code is in another state.',
+    'Two business types are ticked, the type does not fit the name, or the country does not fit the tax number.',
+    'The account number is the phone number or a row of digits such as 1234567890. Words such as "N/A" or "xxx" count as blank.',
+  ]],
+  ['Approved', 'When every check passes. Small things are noted but do not hold up a good vendor.', [
+    'A detail is blank on the form, but the PAN record, GST certificate, tax document, cheque or bank letter shows it. It is then taken from there.',
+    'The bank account is in the trading name registered for tax.',
+    'A name has a small spelling difference, or a legal form is written out: GmbH, SARL, S.L., प्रा. लि.',
+    'There is no company stamp.',
+    'A word is misspelt, the city is not in the state, or the PAN does not fit the name. This is marked in orange on the page, so you can look at it.',
+  ]],
+]
+
+export default function Rules() {
+  return (
+    <>
+      <header className="page"><div><h1>How it decides</h1>
+        <p>AI only reads documents. These fixed rules make every decision, so the same file always gets the same answer.</p></div></header>
+      <div className="rules">{GROUPS.map(([title, why, items]) => (
+        <section key={title} className="card pad"><h2>{title}</h2><p>{why}</p><ul>{items.map((i) => <li key={i}>{i}</li>)}</ul></section>))}
+      </div>
+      <section className="card pad"><h2>What this demo assumes</h2><ul>
+        <li>The tax registry, bank confirmation and blocklist are made-up tables. In real use they would be outside services.</li>
+        <li>Every registration form is a vendor. Papers without a form go to the form with the same PAN, tax number, account or name, or to the only form in their folder that still misses a paper. So a folder with many vendors gives one case for each, with its own decision and email.</li>
+        <li>A step with nothing to compare is shown in grey, never as passed. For example, an invoice has no PAN to check.</li>
+        <li>Every case has a tab "All details". It lists every detail on every page, also the ones that nobody asked for, and draws a box around each: red is wrong, dashed pink is missing, orange needs a look, green was checked, and grey was only read.</li>
+        <li>The layout does not matter. When there is no form, a letter, an email or a chat message with the vendor's details is checked like one. An invoice or a quotation is not a registration, so the form is still asked for.</li>
+        <li>AI goes through every page twice, once for the usual details and once for everything on it. Where both differ, check digits decide or a person is told. AI can still misread bad handwriting.</li>
+        <li>A business outside India is asked for a tax document of its own country instead of PAN and GST papers. When the registers confirm its tax number and bank account, it can be approved like an Indian one.</li>
+        <li>Documents can be in any language. Names and addresses stay in their own alphabet and are never translated.</li>
+        <li>Signatures and stamps are compared by shape with the ones in our database. A good copy would still pass, so this does not prove who signed.</li>
+        <li>Emails say why something is held up and what to send. They never mention the blocklist, other vendors or signs of an edited file, so a dishonest sender does not learn what gave them away.</li>
+        <li>Every email, for one vendor or a bulk upload, is listed under Mailboxes and saved in the database. With an email service set up, a copy of each goes to your own inbox and never to a vendor.</li>
+        <li>If we hold original details for a business, emails go to that address and never to the one on the new form.</li>
+        <li>A vendor who does not answer gets reminders. Opening the link restarts the clock, and after the last reminder a person takes over. If no email address is known, a person takes over without reminders.</li>
+      </ul></section>
+    </>
+  )
+}

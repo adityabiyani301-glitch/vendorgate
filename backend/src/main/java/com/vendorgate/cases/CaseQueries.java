@@ -1,0 +1,300 @@
+package com.vendorgate.cases;
+
+import static com.vendorgate.model.Model.DocType.BANK_PROOF;
+import static com.vendorgate.model.Model.DocType.GST_CERTIFICATE;
+import static com.vendorgate.model.Model.DocType.PAN_CARD;
+import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
+import static com.vendorgate.model.Model.DocType.TAX_DOCUMENT;
+
+import com.vendorgate.cases.CaseService.Problem;
+import com.vendorgate.docs.Marks;
+import com.vendorgate.model.Model.DocRead;
+import com.vendorgate.model.Model.DocType;
+import com.vendorgate.model.Model.Vendor;
+import com.vendorgate.rules.Names;
+import com.vendorgate.rules.Packet;
+import com.vendorgate.rules.RuleEngine;
+import com.vendorgate.rules.TaxIds;
+import java.awt.image.BufferedImage;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.stream.Stream;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/** Read-only views for the screens and the PDF report. */
+@Component
+public class CaseQueries {
+    private static final List<String> FIELDS = List.of("requestType", "legalName", "tradeName", "entityType", "address", "state",
+            "pan", "gstin", "contactName", "email", "phone", "bankName", "accountHolder", "accountNumber", "ifsc", "signed",
+            "stamped", "declaration");
+    private static final List<String> CODES = List.of("pan", "gstin", "accountNumber", "ifsc", "taxNumber", "bankCode");
+    private static final List<String> ONLY_INDIA = List.of("pan", "gstin", "ifsc"), ONLY_ABROAD = List.of("taxNumber", "bankCode");
+
+    /** The country is always there, so a person can set it when a form does not say it. */
+    private static List<String> fields(Packet p) {
+        return Stream.concat(FIELDS.stream(), Stream.concat(Stream.of("country"), ONLY_ABROAD.stream()))
+                .filter(f -> !(p.foreign() ? ONLY_INDIA : ONLY_ABROAD).contains(f)).toList();
+    }
+
+    private final JdbcClient db;
+    private final JsonMapper json;
+    private final CaseService cases;
+    private final DbReference reference;
+    private final Reminders reminders;
+    private final MarkCheck markCheck;
+
+    public CaseQueries(JdbcClient db, JsonMapper json, CaseService cases, DbReference reference, Reminders reminders,
+                       MarkCheck markCheck) {
+        this.markCheck = markCheck;
+        this.db = db;
+        this.reminders = reminders;
+        this.json = json;
+        this.cases = cases;
+        this.reference = reference;
+    }
+
+    /** For a search with ilike. The signs with a special meaning there are searched for like any other. */
+    public static String like(String q) {
+        return q == null || q.isBlank() ? null : "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+    }
+
+    public Map<String, Object> list(String status, String owner, UUID batch, String q, int page, int size) {
+        String where = " " + """
+                where (cast(:status as text) is null or c.status = :status)
+                   and (cast(:owner as text) is null or c.owner = :owner)
+                   and (cast(:batch as uuid) is null or c.batch_id = :batch)
+                   and (cast(:q as text) is null or c.vendor_name ilike :q or c.ref ilike :q)""";
+        String like = like(q);
+        long total = db.sql("select count(*) from cases c" + where).param("status", status).param("owner", owner)
+                .param("batch", batch).param("q", like).query(Long.class).single();
+        List<Map<String, Object>> rows = db.sql("""
+                select c.id, c.ref, c.vendor_name as "vendorName", c.status, c.owner, c.summary, c.batch_id as "batchId",
+                       c.round, c.decided_by as "decidedBy", c.created_at as "createdAt", c.updated_at as "updatedAt",
+                       (select extract(epoch from (r.finished_at - r.started_at)) from runs r where r.case_id = c.id
+                        order by r.queued_at desc limit 1) as "seconds",
+                       (select f.file_name from case_files f where f.case_id = c.id order by f.uploaded_at limit 1) as "fileName"
+                from cases c""" + where + " order by c.created_at desc, c.ref desc limit :size offset :skip")
+                .param("status", status).param("owner", owner).param("batch", batch).param("q", like)
+                .param("size", size).param("skip", page * size).query().listOfRows();
+        return Map.of("total", total, "rows", rows);
+    }
+
+    public Map<String, Object> stats() {
+        Map<String, Object> out = new LinkedHashMap<>(db.sql("""
+                select count(*) as "total",
+                       count(*) filter (where status = 'APPROVED') as "approved",
+                       count(*) filter (where status = 'REJECTED') as "rejected",
+                       count(*) filter (where status = 'PENDING' and owner = 'VENDOR') as "waitingVendor",
+                       count(*) filter (where status = 'FAILED' or (status = 'PENDING' and owner = 'REVIEWER')) as "waitingReviewer",
+                       count(*) filter (where status = 'PROCESSING') as "processing",
+                       count(*) filter (where decided_by = 'Rules' and (status in ('APPROVED','REJECTED')
+                                        or (status = 'PENDING' and owner = 'VENDOR'))) as "handledAutomatically"
+                from cases""").query().singleRow());
+        out.put("sorting", db.sql("""
+                select count(*) as "files", count(*) filter (where f.seen) as "read" from upload_files f join uploads u on u.id = f.upload_id where u.status = 'SORTING'""")
+                .query().singleRow());
+        out.put("medianSeconds", db.sql("""
+                select percentile_cont(0.5) within group (order by extract(epoch from (finished_at - started_at)))
+                from runs where status = 'DONE'""").query(Double.class).optional().orElse(null));
+        out.put("reasons", db.sql("""
+                select f->>'title' as "title", count(distinct r.case_id) as "count"
+                from cases c
+                join lateral (select * from runs where case_id = c.id order by queued_at desc limit 1) r on true
+                cross join lateral jsonb_array_elements(r.findings) f
+                where f->>'outcome' in ('VENDOR_ACTION','REVIEW','REJECT')
+                group by 1 order by 2 desc, 1 limit 6""").query().listOfRows());
+        return out;
+    }
+
+    public Map<String, Object> detail(UUID id) {
+        var found = db.sql("""
+                select id, ref, vendor_name as "vendorName", status, owner, summary, decided_by as "decidedBy", round,
+                       batch_id as "batchId", deep_read as "deepRead", sample, created_at as "createdAt", updated_at as "updatedAt"
+                from cases where id = :id""").param("id", id).query().listOfRows();
+        if (found.isEmpty()) throw new Problem(404, "This case does not exist");
+        Map<String, Object> out = new LinkedHashMap<>(found.getFirst());
+
+        List<Map<String, Object>> runs = new ArrayList<>();
+        for (Map<String, Object> row : db.sql("""
+                select id, round, trigger, actor, status, decision, owner, error, queued_at as "queuedAt", started_at as "startedAt",
+                       finished_at as "finishedAt", findings::text as "findings", read_result::text as "read"
+                from runs where case_id = :id order by queued_at desc""").param("id", id).query().listOfRows()) {
+            Map<String, Object> run = new LinkedHashMap<>(row);
+            run.put("findings", json.readTree((String) row.get("findings")));
+            JsonNode read = row.get("read") == null ? null : json.readTree((String) row.get("read"));
+            // The long list of details has an address of its own. The screen asks for this answer every few seconds.
+            if (read instanceof ObjectNode o) o.remove("looks");
+            run.put("read", read);
+            run.put("stages", db.sql("""
+                    select code, title, status, summary, started_at as "startedAt", finished_at as "finishedAt"
+                    from run_stages where run_id = :r order by idx""").param("r", row.get("id")).query().listOfRows());
+            runs.add(run);
+        }
+        out.put("runs", runs);
+        out.put("files", db.sql("""
+                select id, round, file_name as "fileName", size_bytes as "size", pages, uploaded_at as "uploadedAt", original_kind as "originalKind"
+                from case_files where case_id = :id order by round, uploaded_at, file_name""").param("id", id).query().listOfRows());
+        out.put("emails", db.sql("""
+                select id, kind, to_address as "to", subject, body, status, detail, created_at as "createdAt", copy_status as "copyStatus",
+                       copy_to as "copyTo", copy_sent_at as "copySentAt", copy_next as "copyNext", copy_problem as "copyProblem"
+                from emails where case_id = :id order by created_at desc""").param("id", id).query().listOfRows());
+        out.put("reminders", reminders.forCase(id));
+        out.put("vendorSeenAt", db.sql("select vendor_seen_at from cases where id = :c").param("c", id).query().singleRow().get("vendor_seen_at"));
+        out.put("audit", db.sql("select id, at, actor, action, detail from audit_log where case_id = :id order by id")
+                .param("id", id).query().listOfRows());
+
+        Packet p = cases.packet(id);
+        Vendor known = reference.known(p).orElse(null);
+        // Once approved, the vendor's record is this submission, so there is nothing older to compare with.
+        UUID source = known == null ? null : db.sql("select source_case_id from vendors where id = :v").param("v", known.id())
+                .query((rs, i) -> rs.getObject(1, UUID.class)).list().getFirst();
+        out.put("onFile", known == null || id.equals(source) ? null : known);
+        out.put("comparison", comparison(p, id.equals(source) ? null : known, id));
+        out.put("foreign", p.foreign());
+        out.put("missingDocuments", RuleEngine.documentsFor(p).stream()
+                .filter(t -> !p.has(t)).map(Enum::name).toList());
+        return out;
+    }
+
+    /**
+     * Reads the original details from the database at this moment and marks every field on the form that is missing or
+     * different. Runs when a person clicks the button, so a change made in the database shows up straight away.
+     *
+     * @param typed a PAN, GSTIN, account or name to look up instead of what the form says; may be null
+     */
+    public Map<String, Object> original(UUID id, String typed) {
+        int round = db.sql("select round from cases where id = :c").param("c", id).query(Integer.class).optional()
+                .orElseThrow(() -> new Problem(404, "This case does not exist"));
+        Packet p = cases.packet(id);
+        var found = typed == null || typed.isBlank() ? reference.original(p, id) : reference.lookUp(typed, id);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("found", found.isPresent());
+        out.put("fetchedAt", Instant.now().toString());
+        if (found.isEmpty()) return out;
+        Vendor v = found.get().vendor();
+        List<String> changed = RuleEngine.changedFields(p, v);
+        String pan = p.code(REGISTRATION_FORM, "pan");
+        List<Map<String, Object>> marks = new ArrayList<>();
+        Map<String, Object> fields = new LinkedHashMap<>();
+        for (MarkCheck.Compared m : markCheck.compare(id, round, p, v.pan())) {
+            String f = m.kind().field;
+            boolean there = m.onForm(p);
+            String state = !there ? (f.equals("signed") ? "MISSING" : "OPTIONAL") : m.original() == null ? "NOT_RECORDED"
+                    : m.form() == null ? "UNCLEAR" : m.same() ? "SAME" : "DIFFERENT";
+            Map<String, Object> mark = new LinkedHashMap<>();
+            mark.put("label", RuleEngine.label(f));
+            mark.put("state", state);
+            mark.put("form", there ? picture(m.form()) : null);
+            mark.put("original", picture(m.original()));
+            mark.put("likeness", m.mark().likeness());
+            mark.put("needed", m.mark().needed());
+            marks.add(mark);
+            Map<String, Object> field = new LinkedHashMap<>();
+            field.put("value", m.original() == null ? null : "On file, shown above");
+            field.put("state", state);
+            fields.put(f, field);
+        }
+        for (String f : fields(p)) {
+            if (fields.containsKey(f)) continue;
+            String value = RuleEngine.onFile(v, f), form = p.get(REGISTRATION_FORM, f);
+            boolean tick = f.equals("signed") || f.equals("declaration");
+            if (tick) value = "yes";
+            if (value == null && form == null) continue;
+            boolean different = f.equals("pan") ? pan != null && !pan.equals(v.pan()) : changed.contains(f);
+            String state = tick ? (p.yes(REGISTRATION_FORM, f) ? "SAME" : "MISSING")
+                    : form == null ? "MISSING" : different ? "DIFFERENT" : value == null ? "NOT_RECORDED" : "SAME";
+            // A trading name is optional, so leaving it out is not a mistake.
+            if (f.equals("tradeName") && form == null) state = "OPTIONAL";
+            Map<String, Object> field = new LinkedHashMap<>();
+            field.put("value", tick ? "Required" : value);
+            field.put("state", state);
+            fields.put(f, field);
+        }
+        out.put("table", found.get().heldIn());
+        out.put("matchedBy", found.get().matchedBy());
+        out.put("code", v.vendorCode());
+        out.put("legalName", v.legalName());
+        out.put("fields", fields);
+        out.put("marks", marks);
+        return out;
+    }
+
+    /** The signature and stamp as they look on the form, for the column with the form's details. */
+    public Map<String, String> marksOnForm(UUID id) {
+        int round = db.sql("select round from cases where id = :c").param("c", id).query(Integer.class).optional()
+                .orElseThrow(() -> new Problem(404, "This case does not exist"));
+        Packet p = cases.packet(id);
+        String pan = reference.original(p, id).map(o -> o.vendor().pan()).orElse(null);
+        Map<String, String> out = new LinkedHashMap<>();
+        for (MarkCheck.Compared m : markCheck.compare(id, round, p, pan)) {
+            if (m.onForm(p) && m.form() != null) out.put(m.kind().field, picture(m.form()));
+        }
+        return out;
+    }
+
+    private static String picture(BufferedImage image) {
+        return image == null ? null : "data:image/png;base64," + Base64.getEncoder().encodeToString(Marks.png(image));
+    }
+
+    /** One row per field: what the form says, what each document says, and what we already hold. */
+    private List<Map<String, Object>> comparison(Packet p, Vendor known, UUID caseId) {
+        Map<String, String> overrides = db.sql("select overrides::text from cases where id = :c").param("c", caseId)
+                .query(String.class).optional().map(s -> json.readValue(s, new tools.jackson.core.type.TypeReference<Map<String, String>>() {}))
+                .orElse(Map.of());
+        List<String> changed = known == null ? List.of() : RuleEngine.changedFields(p, known);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        boolean noForm = !p.has(REGISTRATION_FORM);
+        for (String f : fields(p)) {
+            String form = p.written(REGISTRATION_FORM, f), used = p.get(REGISTRATION_FORM, f);
+            DocType from = p.takenFrom(f);
+            List<Map<String, Object>> documents = new ArrayList<>();
+            for (DocType t : List.of(GST_CERTIFICATE, PAN_CARD, TAX_DOCUMENT, BANK_PROOF)) {
+                String v = p.get(t, f);
+                if (v != null) {
+                    documents.add(Map.of("type", t.name(), "label", t.label, "value", v, "match", noForm || t == from ? "NONE" : same(p, t, f, used, v),
+                            "corrected", overrides.containsKey(t.name() + "." + f)));
+                }
+            }
+            for (DocRead d : p.others()) {
+                if (d.get(f) == null || List.of("signed", "stamped", "declaration").contains(f)) continue;
+                // Not a document we accept, so its values are shown but never judged.
+                documents.add(Map.of("type", "OTHER", "label", "Page " + d.page() + ", " + RuleEngine.describe(d), "value", d.get(f), "match", "NONE", "corrected", false));
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("field", f);
+            row.put("label", RuleEngine.label(f));
+            row.put("form", form);
+            // Blank on the form, but another document shows it.
+            row.put("taken", from == null ? null : Map.of("value", used, "label", from.label));
+            row.put("corrected", form != null && overrides.containsKey("REGISTRATION_FORM." + f));
+            row.put("documents", documents);
+            row.put("onFile", known == null ? null : RuleEngine.onFile(known, f));
+            row.put("changed", changed.contains(f));
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private static String same(Packet p, DocType type, String field, String a, String b) {
+        // On a bank letter these belong to the bank, so they are shown but not judged.
+        if (List.of("contactName", "email", "phone").contains(field)) return "NONE";
+        // Every country and language has its own words for these, and no rule depends on them.
+        if (p.foreign() && List.of("entityType", "state", "bankName").contains(field)) return "NONE";
+        // Leaving out something optional is not a difference.
+        if (a == null) return List.of("tradeName", "bankName", "country").contains(field) ? "NONE" : "DIFFERENT";
+        if (CODES.contains(field)) return Objects.equals(p.code(REGISTRATION_FORM, field), p.code(type, field)) ? "SAME" : "DIFFERENT";
+        if (field.equals("country")) return TaxIds.country(a).equalsIgnoreCase(TaxIds.country(b)) ? "SAME" : "DIFFERENT";
+        if (field.equals("address")) return "SAME"; // written too many ways to compare fairly; shown for a person to judge
+        return Names.compare(a, b).name();
+    }
+}

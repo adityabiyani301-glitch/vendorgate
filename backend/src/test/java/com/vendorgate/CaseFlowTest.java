@@ -1,0 +1,1030 @@
+package com.vendorgate;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.sun.net.httpserver.HttpServer;
+import com.vendorgate.cases.CaseService;
+import com.vendorgate.cases.CaseService.Problem;
+import com.vendorgate.cases.CaseService.Upload;
+import com.vendorgate.cases.DemoData;
+import com.vendorgate.cases.MailService;
+import com.vendorgate.cases.Reminders;
+import com.vendorgate.config.AppProperties;
+import com.vendorgate.docs.AiReader.Unavailable;
+import com.vendorgate.docs.GeminiReader;
+import com.vendorgate.model.Model.DocType;
+import com.vendorgate.model.Model.Finding;
+import com.vendorgate.model.Model.Vendor;
+import com.vendorgate.synth.PacketFactory;
+import com.vendorgate.synth.Scenario;
+import com.vendorgate.synth.TestPacket;
+import com.vendorgate.synth.World;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** What people do with cases, and what happens when things go wrong. Runs without any AI key. */
+@SpringBootTest(properties = {"app.ai.api-key=", "app.admin-pin=4321", "app.mail.api-key=", "app.reminders.after=3h", "app.reminders.max=5"})
+@AutoConfigureMockMvc
+class CaseFlowTest {
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry r) {
+        String url = TestDb.start();
+        r.add("app.database-url", () -> url);
+    }
+
+    @Autowired CaseService cases;
+    @Autowired com.vendorgate.cases.Pipeline pipeline;
+    @Autowired DemoData demo;
+    @Autowired Reminders reminders;
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
+    @Autowired JdbcClient db;
+    @Autowired JsonMapper json;
+    @Autowired MockMvcTester web;
+
+    @BeforeEach
+    void startClean() {
+        demo.reset();
+    }
+
+    private UUID submit(Scenario s, int variant) {
+        UUID id = cases.submit(List.of(new Upload(PacketFactory.fileName(s, variant), PacketFactory.build(s, variant))), null, false, null, "Test").id();
+        settle(id);
+        return id;
+    }
+
+    private void settle(UUID id) {
+        TestDb.waitFor("the run", 30, () -> db.sql("select count(*) from runs where case_id = :c and status in ('QUEUED','RUNNING')")
+                .param("c", id).query(Long.class).single() == 0);
+    }
+
+    private String status(UUID id) {
+        return db.sql("select status || coalesce(':' || owner, '') from cases where id = :c").param("c", id).query(String.class).single();
+    }
+
+    private List<String> codes(UUID id) {
+        return cases.findings(id).stream().map(Finding::code).toList();
+    }
+
+    private JsonNode get(String url) throws Exception {
+        var r = web.get().uri(url).exchange();
+        assertThat(r).hasStatusOk();
+        return json.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void someoneElsesSignatureOrStampGoesToAPerson() throws Exception {
+        Vendor v = World.fresh(Scenario.CLEAN, 5), other = World.existing(7);
+        UUID forged = submitted("forged.pdf", TestPacket.draw(v, other, v, ""));
+        assertThat(status(forged)).isEqualTo("PENDING:REVIEWER");
+        assertThat(codes(forged)).contains("SIGNATURE_DIFFERS", "STAMP_MATCHES");
+        JsonNode marks = get("/api/cases/" + forged + "/original").get("marks");
+        assertThat(marks.get(0).get("state").asString()).isEqualTo("DIFFERENT");
+        assertThat(marks.get(0).get("form").asString()).startsWith("data:image/png;base64,");
+        assertThat(marks.get(0).get("original").asString()).startsWith("data:image/png;base64,").isNotEqualTo(marks.get(0).get("form").asString());
+        assertThat(marks.get(1).get("state").asString()).isEqualTo("SAME");
+        // The mail says what to send. It goes to the address on file, so it reaches the real business.
+        assertThat(db.sql("select kind || ' ' || to_address || ' ' || body from emails where case_id = :c").param("c", forged).query(String.class).single())
+                .contains("INFO_NEEDED " + v.email(), "signed by your authorised signatory", "at the earliest");
+
+        UUID stamp = submitted("stamp.pdf", TestPacket.draw(v, v, other, ""));
+        assertThat(status(stamp)).isEqualTo("PENDING:REVIEWER");
+        assertThat(codes(stamp)).contains("SIGNATURE_MATCHES", "STAMP_DIFFERS");
+        cases.decide(stamp, false, "Reviewer", "Stamp was wrong", false, true);
+        assertThat(db.sql("select body from emails where case_id = :c and kind = 'REJECTED'").param("c", stamp).query(String.class).single())
+                .contains("Reason:", "Stamp was wrong", "apply again", "your company's own stamp");
+        cases.decide(forged, false, "Reviewer", "I suspect fraud", false, false);
+        assertThat(db.sql("select body from emails where case_id = :c and kind = 'REJECTED'").param("c", forged).query(String.class).single())
+                .doesNotContainIgnoringCase("fraud").doesNotContainIgnoringCase("signature");
+
+        UUID right = submitted("right.pdf", TestPacket.draw(v, v, v, ""));
+        assertThat(status(right)).isEqualTo("APPROVED");
+        assertThat(codes(right)).contains("SIGNATURE_MATCHES", "STAMP_MATCHES");
+    }
+
+    private UUID good() {
+        return submit(Scenario.CLEAN, 2);
+    }
+
+    private String stages(UUID id) {
+        return db.sql("""
+                select string_agg(s.code || '=' || s.status, ' ' order by s.idx) from run_stages s
+                where s.run_id = (select id from runs where case_id = :c order by queued_at desc limit 1)""").param("c", id).query(String.class).single();
+    }
+
+    /** An invoice has nothing to check on it. No step may claim that its checks passed. */
+    @Test
+    void stepsWithNothingToCheckAreNeverGreen() throws Exception {
+        UUID id = submitted("invoice.pdf", ToPdfTest.textPdf("Tarnwick Fasteners Co.", "905 Foundry Lane, Toledo, OH 43612", "INVOICE TF-41421", "Total due USD 3,450.00"));
+        // Without AI nobody knows that this is an invoice, so a person looks first.
+        assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
+        assertThat(mails(id)).doesNotContain("INFO_NEEDED");
+        cases.correct(id, Map.of("BANK_PROOF.bankName", "Toledo Sample Bank"), "Reviewer", null);
+        settle(id);
+        assertThat(status(id)).isEqualTo("PENDING:VENDOR");
+        assertThat(stages(id)).contains("COMPLETENESS=ATTENTION", "FORMAT=SKIPPED", "CROSS_CHECK=SKIPPED", "DATABASE=SKIPPED");
+        assertThat(codes(id)).doesNotContain("FORMATS_OK", "DOCUMENTS_AGREE", "DATABASE_OK");
+        // A complete file still shows what was really compared.
+        UUID good = submit(Scenario.CLEAN, 1);
+        assertThat(stages(good)).doesNotContain("SKIPPED", "ATTENTION");
+        assertThat(db.sql("select string_agg(summary, '|') from run_stages where run_id = (select id from runs where case_id = :c)").param("c", good)
+                .query(String.class).single()).contains("PAN, GSTIN, IFSC code, account number, email, phone, state and date are well formed", "The GST registration is active");
+    }
+
+    /** After a restart, open work is picked up again. That must not repeat work that is already going on or done. */
+    @Test
+    void aRunIsNeverProcessedTwice() {
+        UUID id = cases.submit(List.of(new Upload("a.pdf", PacketFactory.build(Scenario.UNSIGNED, 3))), null, false, null, "Test").id();
+        UUID run = db.sql("select id from runs where case_id = :c").param("c", id).query(UUID.class).single();
+        pipeline.submit(run);
+        settle(id);
+        pipeline.submit(run);
+        UUID next = submit(Scenario.UNSIGNED, 4); // by then the repeated one would have written its mail
+        assertThat(status(next)).isEqualTo("PENDING:VENDOR");
+        assertThat(mails(id)).containsExactly("INFO_NEEDED");
+        assertThat(stages(id)).doesNotContain("RUNNING", "WAITING");
+    }
+
+    /** No PAN, GSTIN or IFSC is asked for, and a person always confirms it, because our registers only cover India. */
+    @Test
+    void aBusinessOutsideIndiaIsCheckedByWhatItHas() throws Exception {
+        UUID id = submitted("invoice.pdf", ToPdfTest.textPdf("Tarnwick Fasteners Co.", "905 Foundry Lane, Toledo, OH 43612", "INVOICE TF-41421", "Total due USD 3,450.00"));
+        String f = "REGISTRATION_FORM.";
+        Map<String, String> typed = new LinkedHashMap<>(Map.of(f + "legalName", "Tarnwick Fasteners Co.", f + "country", "USA", f + "email", "pay@tarnwick.example"));
+        cases.correct(id, typed, "Reviewer", null);
+        settle(id);
+        assertThat(status(id)).isEqualTo("PENDING:VENDOR");
+        String mail = db.sql("select body from emails where case_id = :c order by created_at desc limit 1").param("c", id).query(String.class).single();
+        assertThat(mail).contains("tax registration document", "Tax number", "Bank code").doesNotContain("GST certificate", "PAN record", "IFSC code", "State,");
+        assertThat(stages(id)).contains("DATABASE=SKIPPED");
+
+        typed.putAll(Map.of(f + "entityType", "Corporation", f + "address", "905 Foundry Lane, Toledo", f + "contactName", "Sam Lee", f + "phone", "+1 419 555 0100",
+                f + "taxNumber", "00-1138402", f + "bankName", "First Maumee Bank", f + "accountHolder", "Tarnwick Fasteners Co.", f + "accountNumber", "4400718265",
+                f + "bankCode", "991200444"));
+        typed.putAll(Map.of(f + "signed", "yes", f + "declaration", "yes", "TAX_DOCUMENT.taxNumber", "001138402", "TAX_DOCUMENT.legalName", "Tarnwick Fasteners Co",
+                "BANK_PROOF.accountNumber", "4400718265", "BANK_PROOF.accountHolder", "Tarnwick Fasteners Co."));
+        cases.correct(id, typed, "Reviewer", null);
+        settle(id);
+        assertThat(codes(id)).contains("BANK_CODE_FORMAT").doesNotContain("PAN_FORMAT", "MISSING_FIELDS", "MISSING_DOCUMENT", "WRONG_DOCUMENT");
+
+        cases.correct(id, Map.of(f + "bankCode", "991200443"), "Reviewer", null);
+        settle(id);
+        assertThat(status(id)).as(codes(id).toString()).isEqualTo("PENDING:REVIEWER");
+        assertThat(codes(id)).contains("FOREIGN_NOT_CONFIRMED", "DOCUMENTS_AGREE", "FORMATS_OK");
+        JsonNode d = get("/api/cases/" + id);
+        assertThat(d.path("comparison").findValuesAsString("field")).contains("country", "taxNumber", "bankCode").doesNotContain("pan", "gstin", "ifsc");
+        cases.decide(id, true, "Reviewer", "Checked with the bank", false, true);
+        assertThat(db.sql("select country || ' ' || tax_number || ' ' || bank_code from vendors where legal_name ilike 'tarnwick%'").query(String.class).single())
+                .isEqualTo("United States 001138402 991200443");
+        assertThat(get("/api/cases/" + id).path("status").asString()).isEqualTo("APPROVED");
+        assertThat(get("/api/vendors?q=tarnwick").size()).isEqualTo(1);
+
+        assertThat(get("/api/cases/" + good() + "/original?q=00-1138402").path("legalName").asString()).isEqualTo("Tarnwick Fasteners Co.");
+
+        // The same business again with only another bank code: someone may be trying to redirect the payments.
+        UUID again = submitted("again.pdf", ToPdfTest.textPdf("Tarnwick Fasteners Co.", "905 Foundry Lane, Toledo, OH 43612", "INVOICE TF-41422", "Total due USD 10.00"));
+        typed.put(f + "bankCode", "021000021");
+        cases.correct(again, typed, "Reviewer", null);
+        settle(again);
+        assertThat(codes(again)).contains("BANK_DETAILS_CHANGED");
+        typed.put(f + "bankCode", "991200443");
+        cases.correct(again, typed, "Reviewer", null);
+        settle(again);
+        assertThat(status(again)).isEqualTo("REJECTED");
+        assertThat(codes(again)).contains("ALREADY_ONBOARDED");
+    }
+
+    @Test
+    void photosAndWordFilesAreAcceptedAndKept() throws Exception {
+        byte[] photo = ToPdfTest.picture("jpg", 900, 1270), word = ToPdfTest.word("<w:p><w:r><w:t>VENDOR REGISTRATION FORM for a small test company</w:t></w:r></w:p>");
+        List<UUID> sent = upload(1, List.of("old.doc"), null, new MockMultipartFile("files", "photo.jpg", "image/jpeg", photo), new MockMultipartFile("files", "form.docx", "application/octet-stream", word),
+                new MockMultipartFile("files", "old.doc", "application/msword", new byte[] {(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, 0, 0}));
+        assertThat(sent).hasSize(2);
+        for (int i = 0; i < 2; i++) {
+            UUID id = sent.get(i);
+            JsonNode file = get("/api/cases/" + id).path("files").get(0);
+            assertThat(file.path("originalKind").asString()).isEqualTo(i == 0 ? "JPEG" : "WORD");
+            var shown = web.get().uri("/api/files/" + file.path("id").asString()).exchange().getResponse();
+            assertThat(shown.getContentType()).isEqualTo("application/pdf");
+            assertThat(new String(shown.getContentAsByteArray(), 0, 5, StandardCharsets.ISO_8859_1)).isEqualTo("%PDF-");
+            var original = web.get().uri("/api/files/" + file.path("id").asString() + "/original").exchange().getResponse();
+            assertThat(original.getContentAsByteArray()).isEqualTo(i == 0 ? photo : word);
+            assertThat(original.getHeader("Content-Disposition")).startsWith("attachment");
+        }
+        // The same photo again is still recognised.
+        UUID twice = submitted("copy.jpg", photo);
+        assertThat(codes(twice)).contains("DUPLICATE_FILE");
+    }
+
+    /** Before sending, the website shows a file the way it would be checked. After that, every page is a picture with boxes on it. */
+    @Test
+    void aFileCanBeLookedAtBeforeAndAfterItIsSent() throws Exception {
+        byte[] word = ToPdfTest.word("<w:p><w:r><w:t>VENDOR REGISTRATION FORM for a small test company</w:t></w:r></w:p>");
+        var shown = web.post().uri("/api/preview").multipart().file(new MockMultipartFile("file", "form.docx", "application/octet-stream", word)).exchange();
+        assertThat(shown).hasStatusOk();
+        assertThat(new String(shown.getResponse().getContentAsByteArray(), 0, 5, StandardCharsets.ISO_8859_1)).isEqualTo("%PDF-");
+        var broken = web.post().uri("/api/preview").multipart().file(new MockMultipartFile("file", "broken.pdf", "application/pdf", new byte[] {1, 2, 3})).exchange();
+        assertThat(broken).hasStatus(400);
+        assertThat(db.sql("select count(*) from cases").query(Long.class).single()).isZero();
+
+        UUID id = submit(Scenario.UNSIGNED, 1);
+        JsonNode sheet = get("/api/cases/" + id + "/sheet");
+        String file = sheet.path("files").get(0).path("id").asString();
+        var page = web.get().uri("/api/files/" + file + "/page/1").exchange();
+        assertThat(page).hasStatusOk();
+        assertThat(page.getResponse().getContentType()).isEqualTo("image/jpeg");
+        assertThat(web.get().uri("/api/files/" + file + "/page/99").exchange()).hasStatus(404);
+        JsonNode signed = sheet.path("docs").get(0).path("boxes").valueStream().filter(b -> b.path("field").asString("").equals("signed")).findFirst().orElseThrow();
+        assertThat(signed.path("state").asString()).isEqualTo("MISSING");
+        assertThat(signed.path("box")).hasSize(4);
+        assertThat(web.get().uri("/api/cases/" + UUID.randomUUID() + "/sheet").exchange()).hasStatus(404);
+    }
+
+    /** The way the website sends a folder or many files. @return the cases that came out of it, in their order */
+    private List<UUID> upload(int parts, List<String> refused, List<String> folders, MockMultipartFile... files) throws Exception {
+        UUID upload = UUID.randomUUID();
+        List<String> bad = new java.util.ArrayList<>();
+        int size = (files.length + parts - 1) / parts;
+        for (int from = 0; from < files.length; from += size) {
+            int to = Math.min(files.length, from + size);
+            var request = web.post().uri("/api/uploads/" + upload + "/files").multipart();
+            for (int i = from; i < to; i++) request = request.file(files[i]);
+            if (folders != null) request = request.param("folders", json.writeValueAsString(folders.subList(from, to)));
+            var r = request.exchange();
+            assertThat(r).hasStatusOk();
+            json.readTree(r.getResponse().getContentAsString()).path("refused").forEach(f -> bad.add(f.path("fileName").asString()));
+        }
+        assertThat(bad).isEqualTo(refused);
+        assertThat(get("/api/uploads/" + upload).path("status").asString()).isEqualTo("RECEIVING");
+        assertThat(web.post().uri("/api/uploads/" + upload + "/start").exchange()).hasStatusOk();
+        TestDb.waitFor("the sorting", 60, () -> db.sql("select status from uploads where id = :u").param("u", upload).query(String.class).single().equals("DONE"));
+        List<UUID> out = db.sql("select id from cases where batch_id = :u order by ref").param("u", upload).query(UUID.class).list();
+        out.forEach(this::settle);
+        JsonNode state = get("/api/uploads/" + upload);
+        assertThat(state.path("files").asInt()).isEqualTo(files.length - refused.size());
+        assertThat(state.path("vendors").asInt()).isEqualTo(out.size());
+        assertThat(db.sql("select count(*) from upload_files").query(Long.class).single()).isZero();
+        return out;
+    }
+
+    private static MockMultipartFile file(String name, byte[] pdf) {
+        return new MockMultipartFile("files", name, "application/pdf", pdf);
+    }
+
+    private List<String> filesOf(UUID id) {
+        return db.sql("select file_name from case_files where case_id = :c order by file_name").param("c", id).query(String.class).list();
+    }
+
+    /** What happened on 26 December: 17 files of 14 vendors were uploaded as one, and only one vendor was checked. */
+    @Test
+    void severalVendorsUploadedAsOneGetACaseEach() throws Exception {
+        Vendor v = World.fresh(Scenario.CLEAN, 6);
+        List<Upload> files = List.of(new Upload("bank.pdf", TestPacket.pages(v, "BANK")), new Upload("unsigned.pdf", PacketFactory.build(Scenario.UNSIGNED, 1)),
+                new Upload("form.pdf", TestPacket.pages(v, "FORM")), new Upload("clean.pdf", PacketFactory.build(Scenario.CLEAN, 1)),
+                new Upload("gst.pdf", TestPacket.pages(v, "GST")), new Upload("pan.pdf", TestPacket.pages(v, "PAN")));
+        UUID first = cases.submit(files, null, false, null, "Test").id();
+        settle(first);
+        UUID batch = db.sql("select batch_id from cases where id = :c").param("c", first).query(UUID.class).single();
+        List<UUID> all = db.sql("select id from cases where batch_id = :b order by ref").param("b", batch).query(UUID.class).list();
+        all.forEach(this::settle);
+        assertThat(all).hasSize(3).startsWith(first);
+        assertThat(all.stream().map(this::filesOf).toList()).containsExactly(List.of("clean.pdf"), List.of("bank.pdf", "form.pdf", "gst.pdf", "pan.pdf"), List.of("unsigned.pdf"));
+        assertThat(all.stream().map(this::status).toList()).containsExactly("APPROVED", "APPROVED", "PENDING:VENDOR");
+        assertThat(db.sql("select count(distinct to_address) from emails").query(Integer.class).single()).isEqualTo(3);
+        assertThat(db.sql("select detail from audit_log where case_id = :c and action = 'SORTED_BY_VENDOR'").param("c", first).query(String.class).single())
+                .startsWith("6 files belong to 3 vendors");
+        assertThat(get("/api/uploads/" + batch).path("vendors").asInt()).isEqualTo(3);
+
+        // Two files are read in one go, and are told apart just the same.
+        UUID two = cases.submit(List.of(new Upload("a.pdf", PacketFactory.build(Scenario.CLEAN, 8)), new Upload("b.pdf", PacketFactory.build(Scenario.CLEAN, 9))), null, false, null, "Test").id();
+        settle(two);
+        assertThat(filesOf(two)).containsExactly("a.pdf");
+        assertThat(db.sql("select count(*) from cases").query(Integer.class).single()).isEqualTo(5);
+    }
+
+    @Test
+    void everyVendorInAFolderIsCheckedOnItsOwn() throws Exception {
+        Vendor v = World.fresh(Scenario.CLEAN, 6), w = World.fresh(Scenario.CLEAN, 7);
+        List<UUID> all = upload(3, List.of("notes.pdf"), List.of("", "one, first", "one, first", "", "two", "two", "one, first", "two", "two", "one, first"),
+                file("clean.pdf", PacketFactory.build(Scenario.CLEAN, 1)), file("form.pdf", TestPacket.pages(v, "FORM")), file("gst.pdf", TestPacket.pages(v, "GST")),
+                file("notes.pdf", "hello".getBytes()), file("form.pdf", TestPacket.pages(w, "FORM")), file("bank.pdf", TestPacket.pages(w, "BANK")),
+                file("bank.pdf", TestPacket.pages(v, "BANK")), file("gst.pdf", TestPacket.pages(w, "GST")), file("pan.pdf", TestPacket.pages(w, "PAN")), file("pan.pdf", TestPacket.pages(v, "PAN")));
+        assertThat(all).hasSize(3);
+        assertThat(all.stream().map(this::status).toList()).containsOnly("APPROVED");
+        assertThat(all.stream().map(c -> filesOf(c).size()).toList()).containsExactly(1, 4, 4);
+        assertThat(db.sql("select detail from audit_log where case_id = :c and action = 'SUBMITTED'").param("c", all.get(1)).query(String.class).single())
+                .isEqualTo("one, first/form.pdf, one, first/gst.pdf, one, first/bank.pdf, one, first/pan.pdf");
+        assertThat(db.sql("select count(distinct case_id) from emails").query(Integer.class).single()).isEqualTo(3);
+        assertThat(get("/api/stats").path("sorting").path("files").asInt()).isZero();
+        assertThat(web.get().uri("/api/uploads/" + UUID.randomUUID()).exchange()).hasStatus(404);
+    }
+
+    /** One PDF that holds two vendors, and a case from before files were sorted. Neither may be approved without a word. */
+    @Test
+    void formsOfSeveralBusinessesInOneCaseGoToAPerson() throws Exception {
+        byte[] one = PacketFactory.build(Scenario.CLEAN, 1), other = PacketFactory.build(Scenario.CLEAN, 3), both;
+        try (var a = org.apache.pdfbox.Loader.loadPDF(one); var b = org.apache.pdfbox.Loader.loadPDF(other); var out = new java.io.ByteArrayOutputStream()) {
+            new org.apache.pdfbox.multipdf.PDFMergerUtility().appendDocument(a, b);
+            a.save(out);
+            both = out.toByteArray();
+        }
+        UUID stack = submitted("stack.pdf", both);
+        assertThat(status(stack)).isEqualTo("PENDING:REVIEWER");
+        assertThat(codes(stack)).contains("SEVERAL_VENDORS");
+        assertThatThrownBy(() -> cases.split(stack, "Reviewer")).hasMessageContaining("one file for each vendor");
+        assertThat(db.sql("select body from emails where case_id = :c").param("c", stack).query(String.class).single()).doesNotContain("different business");
+
+        // The files of another vendor arrive later in an open case.
+        UUID open = submit(Scenario.MISSING_DOCUMENT, 2);
+        cases.resubmit(open, List.of(new Upload("wrong.pdf", PacketFactory.build(Scenario.CLEAN, 4))), "Vendor");
+        settle(open);
+        assertThat(status(open)).isEqualTo("PENDING:REVIEWER");
+        assertThat(codes(open)).contains("SEVERAL_VENDORS");
+        assertThat(cases.split(open, "Reviewer")).isEqualTo(1);
+        UUID added = db.sql("select id from cases order by ref desc limit 1").query(UUID.class).single();
+        settle(open);
+        settle(added);
+        assertThat(filesOf(added)).containsExactly("wrong.pdf");
+        assertThat(status(added)).isEqualTo("APPROVED");
+        assertThat(filesOf(open)).hasSize(1);
+        assertThat(status(open)).isEqualTo("PENDING:VENDOR");
+        assertThat(codes(open)).contains("MISSING_DOCUMENT").doesNotContain("SEVERAL_VENDORS");
+
+        // An approved case with files that nobody looked at, as it could happen before.
+        UUID old = submit(Scenario.CLEAN, 5), donor = cases.submit(List.of(new Upload("left-out.pdf", PacketFactory.build(Scenario.CLEAN, 10))), null, false, null, "Test").id();
+        settle(donor);
+        db.sql("""
+                update runs set read_result = jsonb_set(read_result, '{docs}', (select r.read_result -> 'docs' from runs r where r.case_id = :d) || (read_result -> 'docs')) where case_id = :o""")
+                .param("d", donor).param("o", old).update();
+        db.sql("update case_files set case_id = :o where case_id = :d").param("o", old).param("d", donor).update();
+        db.sql("delete from vendors where source_case_id = :d").param("d", donor).update();
+        String vendor = db.sql("select vendor_name from cases where id = :c").param("c", old).query(String.class).single();
+        assertThat(cases.split(old, "Reviewer")).isEqualTo(1);
+        UUID found = db.sql("select id from cases order by ref desc limit 1").query(UUID.class).single();
+        settle(found);
+        assertThat(status(found)).isEqualTo("APPROVED");
+        assertThat(filesOf(found)).containsExactly("left-out.pdf");
+        assertThat(status(old)).isEqualTo("APPROVED");
+        assertThat(filesOf(old)).doesNotContain("left-out.pdf").hasSize(1);
+        assertThat(cases.packet(old).read.docs()).hasSize(4);
+        assertThat(db.sql("select vendor_name from cases where id = :c").param("c", old).query(String.class).single()).isEqualTo(vendor);
+        assertThat(db.sql("select count(*) from emails where case_id = :c").param("c", old).query(Integer.class).single()).isEqualTo(1);
+    }
+
+    private UUID submitted(String name, byte[] pdf) {
+        UUID id = cases.submit(List.of(new Upload(name, pdf)), null, false, null, "Test").id();
+        settle(id);
+        return id;
+    }
+
+    @Test
+    void resubmittingTheMissingPartFinishesTheSameCase() {
+        UUID id = submit(Scenario.WRONG_DOCUMENT, 0);
+        // There is no AI in this test. Nobody knows what the last page is, so the vendor is not told that it is wrong.
+        assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
+        assertThat(codes(id)).contains("MANUAL_READ_NEEDED");
+        cases.resubmit(id, List.of(new Upload("corrected.pdf", PacketFactory.buildCorrected(Scenario.WRONG_DOCUMENT, 0))), "Vendor");
+        settle(id);
+        assertThat(status(id)).isEqualTo("APPROVED");
+        assertThat(db.sql("select count(*) from runs where case_id = :c").param("c", id).query(Long.class).single()).isEqualTo(2);
+        assertThatThrownBy(() -> cases.resubmit(id, List.of(new Upload("x.pdf", PacketFactory.build(Scenario.CLEAN, 0))), "Vendor"))
+                .isInstanceOf(Problem.class).hasMessageContaining("already closed");
+    }
+
+    @Test
+    void bankChangeNeedsAPhoneCallAndKeepsHistory() {
+        Vendor before = World.existing(2);
+        UUID id = submit(Scenario.BANK_CHANGE, 2);
+        assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
+        assertThat(db.sql("select account_number from vendors where pan = :p").param("p", before.pan()).query(String.class).single())
+                .isEqualTo(before.accountNumber());
+        assertThat(db.sql("select kind || ' ' || to_address from emails where case_id = :c").param("c", id).query(String.class).single())
+                .isEqualTo("BANK_CHANGE_ALERT " + before.email());
+
+        assertThatThrownBy(() -> cases.decide(id, true, "Reviewer", "ok", false, true)).hasMessageContaining("called the vendor");
+        assertThatThrownBy(() -> cases.decide(id, true, " ", "ok", true, true)).hasMessageContaining("your name");
+        assertThatThrownBy(() -> cases.decide(id, true, "Reviewer", "", true, true)).hasMessageContaining("reason");
+        cases.decide(id, true, "Reviewer", "Confirmed by phone", true, true);
+        assertThat(status(id)).isEqualTo("APPROVED");
+        assertThat(db.sql("select account_number from vendors where pan = :p").param("p", before.pan()).query(String.class).single())
+                .isNotEqualTo(before.accountNumber());
+        assertThat(db.sql("select old_value from vendor_history where field = 'accountNumber'").query(String.class).single())
+                .isEqualTo(before.accountNumber());
+    }
+
+    /** Nobody knows this business. Its mistake goes back to the vendor. Without one, a person confirms it, and from then on it is known. */
+    @Test
+    void aNewBusinessIsConfirmedByAPersonAndThenKnown() throws Exception {
+        Vendor v = TestPacket.unknown(0);
+        UUID id = submitted("new.pdf", TestPacket.draw(v, v, v, ""));
+        assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
+        assertThat(codes(id)).contains("NEW_BUSINESS").doesNotContain("ACCOUNT_NOT_CONFIRMED", "GSTIN_NOT_REGISTERED");
+        assertThat(db.sql("select kind from emails where case_id = :c").param("c", id).query(String.class).single()).isEqualTo("UNDER_REVIEW");
+        JsonNode boxes = get("/api/cases/" + id + "/sheet").path("counts");
+        assertThat(boxes.has("WRONG") || boxes.has("MISSING") || boxes.has("CHECK")).isFalse();
+        cases.decide(id, true, "Reviewer", "GST portal and bank confirmed it", false, true);
+        assertThat(status(id)).isEqualTo("APPROVED");
+        assertThat(db.sql("select legal_name from vendors where pan = :p").param("p", v.pan()).query(String.class).single()).isEqualTo(v.legalName());
+        assertThat(db.sql("select kind from emails where case_id = :c order by created_at").param("c", id).query(String.class).list()).last().isEqualTo("APPROVED");
+
+        Vendor w = TestPacket.unknown(1);
+        UUID wrong = submitted("wrong.pdf", TestPacket.draw(TestPacket.with(w, "phone", "+91 00000 1"), w, w, ""));
+        assertThat(status(wrong)).isEqualTo("PENDING:VENDOR");
+        assertThat(codes(wrong)).contains("NEW_BUSINESS", "PHONE_FORMAT");
+    }
+
+    @Test
+    void aReviewerCannotApproveWhileSomethingIsMissing() {
+        UUID id = submit(Scenario.UNSIGNED, 0);
+        assertThatThrownBy(() -> cases.decide(id, true, "Reviewer", "looks fine", false, true)).hasMessageContaining("not signed");
+        assertThat(status(id)).isEqualTo("PENDING:VENDOR");
+    }
+
+    @Test
+    void rejectedCasesStayClosed() {
+        UUID id = submit(Scenario.BLOCKED_ACCOUNT, 0);
+        assertThat(status(id)).isEqualTo("REJECTED");
+        assertThatThrownBy(() -> cases.decide(id, true, "Reviewer", "please", true, true)).hasMessageContaining("already closed");
+    }
+
+    @Test
+    void correctingATypoRunsAllChecksAgain() {
+        UUID id = submit(Scenario.GSTIN_TYPO, 0);
+        cases.correct(id, Map.of("REGISTRATION_FORM.gstin", World.fresh(Scenario.GSTIN_TYPO, 0).gstin()), "Reviewer", "Read from the certificate");
+        settle(id);
+        assertThat(status(id)).isEqualTo("APPROVED");
+        assertThat(db.sql("select detail from audit_log where action = 'CORRECTED'").query(String.class).single())
+                .contains("GSTIN on the Vendor registration form");
+        assertThatThrownBy(() -> cases.correct(submit(Scenario.UNSIGNED, 1), Map.of("REGISTRATION_FORM.hack", "x"), "R", null))
+                .hasMessageContaining("Unknown field");
+    }
+
+    @Test
+    void withoutAiAScanGoesToAPersonWhoCanTypeItIn() {
+        UUID id = submit(Scenario.CLEAN_SCAN, 0);
+        assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
+        assertThat(codes(id)).containsExactly("MANUAL_READ_NEEDED");
+        assertThatThrownBy(() -> cases.decide(id, true, "Reviewer", "ok", false, true)).hasMessageContaining("unread pages");
+
+        Vendor v = World.fresh(Scenario.CLEAN_SCAN, 0);
+        Map<String, String> typed = new LinkedHashMap<>();
+        String f = DocType.REGISTRATION_FORM + ".";
+        typed.put(f + "legalName", v.legalName());
+        typed.put(f + "entityType", v.entityType());
+        typed.put(f + "address", v.address());
+        typed.put(f + "state", v.state());
+        typed.put(f + "pan", v.pan());
+        typed.put(f + "gstin", v.gstin());
+        typed.put(f + "contactName", v.contactName());
+        typed.put(f + "email", v.email());
+        typed.put(f + "phone", v.phone());
+        typed.put(f + "accountHolder", v.accountHolder());
+        typed.put(f + "accountNumber", v.accountNumber());
+        typed.put(f + "ifsc", v.ifsc());
+        typed.put(f + "signed", "yes");
+        typed.put(f + "declaration", "yes");
+        typed.put("GST_CERTIFICATE.gstin", v.gstin());
+        typed.put("GST_CERTIFICATE.legalName", v.legalName());
+        typed.put("PAN_CARD.pan", v.pan());
+        typed.put("PAN_CARD.legalName", v.legalName());
+        typed.put("BANK_PROOF.accountNumber", v.accountNumber());
+        typed.put("BANK_PROOF.ifsc", v.ifsc());
+        typed.put("BANK_PROOF.accountHolder", v.accountHolder());
+        cases.correct(id, typed, "Reviewer", null);
+        settle(id);
+        assertThat(status(id)).as(codes(id).toString()).isEqualTo("APPROVED");
+    }
+
+    @Test
+    void theSameFileTwiceIsRejectedAndTheSameVendorTwiceIsNotAddedTwice() {
+        UUID first = submit(Scenario.UNSIGNED, 2);
+        UUID second = submit(Scenario.UNSIGNED, 2);
+        assertThat(status(first)).isEqualTo("PENDING:VENDOR");
+        assertThat(codes(second)).contains("DUPLICATE_FILE");
+        assertThat(status(second)).isEqualTo("REJECTED");
+
+        // Two different files for one vendor, sent at the same moment.
+        byte[] a = PacketFactory.build(Scenario.CLEAN, 4), b = PacketFactory.buildCorrected(Scenario.CLEAN, 4);
+        UUID x = cases.submit(List.of(new Upload("a.pdf", a)), null, false, null, "Test").id();
+        UUID y = cases.submit(List.of(new Upload("b.pdf", b)), null, false, null, "Test").id();
+        settle(x);
+        settle(y);
+        assertThat(List.of(status(x), status(y))).containsExactlyInAnyOrder("APPROVED", "REJECTED");
+        assertThat(db.sql("select count(*) from vendors where pan = :p").param("p", World.fresh(Scenario.CLEAN, 4).pan())
+                .query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void theAuditTrailCannotBeChanged() {
+        submit(Scenario.CLEAN, 0);
+        assertThatThrownBy(() -> db.sql("update audit_log set actor = 'nobody'").update()).hasMessageContaining("append-only");
+        assertThatThrownBy(() -> db.sql("delete from audit_log").update()).hasMessageContaining("append-only");
+    }
+
+    @Test
+    void theWebApiWorksEndToEnd() throws Exception {
+        var good = new MockMultipartFile("files", "../a/good.pdf", "application/pdf", PacketFactory.build(Scenario.MISSING_DOCUMENT, 3));
+        var bad = new MockMultipartFile("files", "notes.pdf", "application/pdf", "hello".getBytes());
+        var broken = new MockMultipartFile("files", "broken.pdf", "application/pdf", "%PDF-1.7 nothing here".getBytes());
+        assertThat(web.post().uri("/api/cases").multipart().file(bad).exchange()).hasStatus(400);
+        UUID id = upload(1, List.of("notes.pdf", "broken.pdf"), null, good, bad, broken).getFirst();
+
+        JsonNode d = get("/api/cases/" + id);
+        assertThat(d.path("runs").get(0).path("stages").size()).isEqualTo(8);
+        assertThat(d.path("missingDocuments").get(0).asString()).isEqualTo("BANK_PROOF");
+        assertThat(d.path("files").get(0).path("fileName").asString()).isEqualTo("good.pdf");
+        assertThat(get("/api/cases?status=PENDING&owner=VENDOR&q=vo-").path("total").asInt()).isEqualTo(1);
+        assertThat(get("/api/cases?q=100%25").path("total").asInt()).isZero();
+        assertThat(get("/api/stats").path("waitingVendor").asInt()).isEqualTo(1);
+        assertThat(get("/api/vendors?q=V-1001").size()).isEqualTo(1);
+        assertThat(get("/api/samples").size()).isEqualTo(15);
+        assertThat(get("/api/status").path("aiReady").asBoolean()).isFalse();
+
+        var report = web.get().uri("/api/cases/" + id + "/report.pdf").exchange();
+        assertThat(report).hasStatusOk();
+        try (var pdf = Loader.loadPDF(report.getResponse().getContentAsByteArray())) {
+            assertThat(new PDFTextStripper().getText(pdf)).contains("waiting for the vendor", "Audit trail", "Cancelled cheque or bank letter is missing");
+        }
+
+        String token = db.sql("select respond_token from cases where id = :c").param("c", id).query(String.class).single();
+        JsonNode vendorView = get("/api/respond/" + token);
+        assertThat(vendorView.path("needed").size()).isEqualTo(1);
+        assertThat(web.get().uri("/api/respond/nonsense")).hasStatus(404);
+        assertThat(web.get().uri("/api/cases/not-an-id")).hasStatus(404);
+        assertThat(web.get().uri("/api/cases/" + UUID.randomUUID())).hasStatus(404);
+
+        assertThat(web.post().uri("/api/admin/reset").contentType(MediaType.APPLICATION_JSON).content("{\"pin\":\"1\"}")).hasStatus(403);
+        assertThat(web.post().uri("/api/admin/reset").contentType(MediaType.APPLICATION_JSON).content("{\"pin\":\"4321\"}")).hasStatusOk();
+        assertThat(get("/api/stats").path("total").asInt()).isZero();
+    }
+
+    @Test
+    void theVendorIsToldWhatToSendButNotWhatWeKnow() throws Exception {
+        UUID id = submit(Scenario.SHARED_ACCOUNT, 0);
+        String realHolder = World.existing(World.EXISTING - 1).legalName();
+        assertThat(cases.findings(id).toString()).contains(realHolder);
+        String token = db.sql("select respond_token from cases where id = :c").param("c", id).query(String.class).single();
+        String page = get("/api/respond/" + token).path("needed").toString(), mail = db.sql("select body from emails").query(String.class).single();
+        assertThat(List.of(page, mail)).allMatch(x -> x.contains("not in your business name") && !x.contains(realHolder) && !x.contains("another vendor"));
+        // Nobody learns from the mail that they are on the blocklist.
+        submit(Scenario.BLOCKED_ACCOUNT, 0);
+        assertThat(db.sql("select body from emails where kind = 'REJECTED'").query(String.class).single()).doesNotContain("block").doesNotContain("Reason");
+    }
+
+    /** Changing a value in the database, for example with DBeaver, changes both the decision and what the button shows. */
+    @Test
+    void theFormIsComparedWithTheOriginalDetailsInTheDatabase() throws Exception {
+        String pan = World.fresh(Scenario.CLEAN, 6).pan();
+        db.sql("update applicant_records set phone = '+91 00000 55555' where pan = :p").param("p", pan).update();
+        UUID id = submit(Scenario.CLEAN, 6);
+        assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
+        assertThat(codes(id)).contains("ORIGINAL_DIFFERS");
+
+        JsonNode o = get("/api/cases/" + id + "/original");
+        assertThat(o.path("table").asString()).isEqualTo("applicant_records");
+        assertThat(o.path("fields").path("phone").path("state").asString()).isEqualTo("DIFFERENT");
+        assertThat(o.path("fields").path("phone").path("value").asString()).isEqualTo("+91 00000 55555");
+        assertThat(o.path("fields").path("address").path("state").asString()).isEqualTo("SAME");
+        assertThat(get("/api/cases/" + id + "/original?q=V-1003").path("table").asString()).isEqualTo("vendors");
+        assertThat(get("/api/cases/" + id + "/original?q=nobody").path("found").asBoolean()).isFalse();
+
+        db.sql("update applicant_records set phone = :v where pan = :p").param("v", World.fresh(Scenario.CLEAN, 6).phone()).param("p", pan).update();
+        assertThat(get("/api/cases/" + id + "/original").path("fields").path("phone").path("state").asString()).isEqualTo("SAME");
+        cases.rerun(id, "Reviewer");
+        settle(id);
+        assertThat(status(id)).isEqualTo("APPROVED");
+        assertThat(get("/api/cases/" + id + "/original").path("table").asString()).as("not the copy this case made").isEqualTo("applicant_records");
+    }
+
+    @Test
+    void theRequestGoesToTheOriginalAddressNotTheOneOnTheForm() {
+        UUID id = submit(Scenario.UNSIGNED, 3);
+        String original = World.fresh(Scenario.UNSIGNED, 3).email();
+        cases.correct(id, Map.of("REGISTRATION_FORM.email", "thief@else.example"), "Reviewer", null);
+        settle(id);
+        assertThat(db.sql("select distinct to_address from emails where case_id = :c").param("c", id).query(String.class).list()).containsExactly(original);
+    }
+
+    private void hoursPass(UUID id) {
+        db.sql("update emails set created_at = created_at - interval '4 hours' where case_id = :c").param("c", id).update();
+        db.sql("update cases set vendor_seen_at = vendor_seen_at - interval '4 hours' where id = :c").param("c", id).update();
+    }
+
+    private List<String> mails(UUID id) {
+        return db.sql("select kind from emails where case_id = :c order by created_at").param("c", id).query(String.class).list();
+    }
+
+    @Test
+    void aSilentVendorIsRemindedUntilTheyAnswer() throws Exception {
+        UUID id = submit(Scenario.MISSING_DOCUMENT, 1), done = submit(Scenario.CLEAN, 1);
+        assertThat(reminders.sendDue()).as("too early").isZero();
+        hoursPass(id);
+        hoursPass(done);
+        assertThat(reminders.sendDue()).isEqualTo(1);
+        assertThat(reminders.sendDue()).as("not twice in a row").isZero();
+        assertThat(mails(done)).containsExactly("APPROVED");
+
+        // Opening the link restarts the clock.
+        hoursPass(id);
+        String token = db.sql("select respond_token from cases where id = :c").param("c", id).query(String.class).single();
+        get("/api/respond/" + token);
+        assertThat(reminders.sendDue()).isZero();
+        hoursPass(id);
+        assertThat(reminders.sendDue()).isEqualTo(1);
+        assertThat(mails(id)).containsExactly("INFO_NEEDED", "REMINDER", "REMINDER");
+        assertThat(get("/api/cases/" + id).path("reminders").path("sent").asInt()).isEqualTo(2);
+
+        cases.resubmit(id, List.of(new Upload("corrected.pdf", PacketFactory.buildCorrected(Scenario.MISSING_DOCUMENT, 1))), "Vendor");
+        settle(id);
+        hoursPass(id);
+        assertThat(reminders.sendDue()).isZero();
+        assertThat(mails(id)).endsWith("APPROVED");
+        assertThat(db.sql("select subject from emails where case_id = :c and kind = 'APPROVED'").param("c", id).query(String.class).single())
+                .startsWith("Onboarding successful");
+    }
+
+    @Test
+    void afterTheLastReminderAPersonTakesOver() {
+        UUID id = submit(Scenario.UNSIGNED, 4);
+        for (int i = 0; i < 5; i++) {
+            hoursPass(id);
+            assertThat(reminders.sendDue()).isEqualTo(1);
+        }
+        hoursPass(id);
+        assertThat(reminders.sendDue()).isEqualTo(1);
+        assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
+        hoursPass(id);
+        assertThat(reminders.sendDue()).isZero();
+        assertThat(mails(id)).hasSize(6);
+    }
+
+    /** Opening or refreshing any page directly must show the website, not an error. */
+    @Test
+    void everyPageOpensDirectly() {
+        for (String page : List.of("/new", "/cases/1", "/vendors", "/mailboxes", "/rules", "/respond/1")) {
+            assertThat(web.get().uri(page)).as(page).hasStatusOk().hasForwardedUrl("/index.html");
+        }
+    }
+
+    @Test
+    void emailsReachTheVendorsSyntheticMailbox() throws Exception {
+        UUID id = submit(Scenario.UNSIGNED, 0);
+        var mail = db.sql("select to_address, status from emails where case_id = :c").param("c", id).query().singleRow();
+        assertThat(mail.get("status")).isEqualTo("DELIVERED");
+        JsonNode boxes = get("/api/mailboxes").path("boxes");
+        assertThat(boxes.size()).isEqualTo(1);
+        assertThat(boxes.get(0).path("address").asString()).isEqualTo(mail.get("to_address"));
+        JsonNode inbox = get("/api/mailboxes/messages?address=" + mail.get("to_address")).path("rows");
+        assertThat(inbox.size()).isEqualTo(1);
+        assertThat(inbox.get(0).path("body").asString()).contains("/respond/");
+        assertThat(get("/api/mailboxes/messages?address=nobody@else.example").path("total").asInt()).isZero();
+    }
+
+    /** A cheque alone names no email address. The mail must still show up on the Mailboxes page, and a person has to take over. */
+    @Test
+    void everyMailIsListedAlsoWithoutAnAddress() throws Exception {
+        UUID id = submitted("cheque.pdf", TestPacket.pages(World.fresh(Scenario.CLEAN, 3), "BANK")), other = submit(Scenario.UNSIGNED, 0);
+        assertThat(status(id)).isEqualTo("PENDING:VENDOR");
+        assertThat(stages(id)).contains("COMMUNICATE=ATTENTION");
+        JsonNode page = get("/api/mailboxes");
+        assertThat(page.path("total").asInt()).isEqualTo(2);
+        assertThat(page.path("boxes").findValuesAsString("address")).containsExactlyInAnyOrder("none", World.fresh(Scenario.UNSIGNED, 0).email());
+        JsonNode none = get("/api/mailboxes/messages?address=none").path("rows");
+        assertThat(none).hasSize(1);
+        assertThat(none.get(0).path("caseId").asString()).isEqualTo(id.toString());
+        assertThat(none.get(0).path("detail").asString()).startsWith("No valid email address was given");
+        assertThat(get("/api/mailboxes/messages").path("rows")).hasSize(2);
+        String ref = db.sql("select ref from cases where id = :c").param("c", other).query(String.class).single();
+        assertThat(get("/api/mailboxes/messages?q=" + ref).path("rows").findValuesAsString("ref")).containsExactly(ref);
+
+        assertThat(get("/api/cases/" + id).path("reminders").path("reached").asBoolean()).isFalse();
+        hoursPass(id);
+        assertThat(reminders.sendDue()).isEqualTo(1);
+        assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
+        assertThat(db.sql("select summary from cases where id = :c").param("c", id).query(String.class).single()).startsWith("The vendor could not be emailed");
+        assertThat(reminders.sendDue()).as("said once").isZero();
+        assertThat(mails(id)).containsExactly("INFO_NEEDED");
+    }
+
+    private String mailBody(UUID id) {
+        return db.sql("select body from emails where case_id = :c order by created_at desc limit 1").param("c", id).query(String.class).single();
+    }
+
+    /** The other papers show the numbers, so nobody asks for them again. They are checked like numbers on the form. */
+    @Test
+    void blankFieldsAreTakenFromTheOtherDocuments() throws Exception {
+        Vendor v = World.fresh(Scenario.CLEAN, 7);
+        UUID id = submitted("blank.pdf", TestPacket.blank(v, v, v, v, List.of("FORM", "GST", "PAN", "BANK"), "pan", "gstin", "accountHolder", "accountNumber", "ifsc", "bankName"));
+        assertThat(status(id)).as(codes(id).toString()).isEqualTo("APPROVED");
+        assertThat(codes(id)).contains("TAKEN_FROM_DOCUMENTS", "GSTIN_PAN_OK", "ORIGINAL_MATCHES", "SIGNATURE_MATCHES", "DATABASE_OK").doesNotContain("MISSING_FIELDS");
+        assertThat(db.sql("select pan || ' ' || gstin || ' ' || account_number || ' ' || ifsc || ' ' || bank_name from vendors where source_case_id = :c").param("c", id)
+                .query(String.class).single()).isEqualTo(v.pan() + " " + v.gstin() + " " + v.accountNumber() + " " + v.ifsc() + " " + v.bankName());
+        assertThat(mailBody(id)).contains("blank on your form", "PAN, GSTIN, Account holder name, Account number, IFSC code");
+        for (JsonNode row : get("/api/cases/" + id).path("comparison")) {
+            if (!row.path("field").asString().equals("pan")) continue;
+            assertThat(row.path("form").isNull()).isTrue();
+            assertThat(row.path("taken").path("value").asString()).isEqualTo(v.pan());
+            assertThat(row.path("taken").path("label").asString()).isEqualTo("PAN record");
+            assertThat(row.path("documents").get(0).path("match").asString()).isEqualTo("NONE");
+        }
+        assertThat(get("/api/cases/" + id + "/original").path("fields").path("pan").path("state").asString()).isEqualTo("SAME");
+        assertThat(web.get().uri("/api/cases/" + id + "/report.pdf")).hasStatusOk();
+
+        // Legal name, business type, address and state are on the certificate.
+        Vendor w = World.fresh(Scenario.CLEAN, 8);
+        UUID certificate = submitted("name.pdf", TestPacket.blank(w, w, w, w, List.of("FORM", "GST", "PAN", "BANK"), "legalName", "entityType", "address", "state"));
+        assertThat(status(certificate)).as(codes(certificate).toString()).isEqualTo("APPROVED");
+        assertThat(codes(certificate)).contains("DOCUMENTS_AGREE");
+        assertThat(db.sql("select vendor_name from cases where id = :c").param("c", certificate).query(String.class).single()).isEqualTo(w.legalName());
+    }
+
+    @Test
+    void blankFieldsThatNoDocumentShowsAreStillAskedFor() {
+        Vendor v = World.fresh(Scenario.CLEAN, 9);
+        UUID id = submitted("a.pdf", TestPacket.blank(v, v, v, v, List.of("FORM", "GST", "BANK"), "pan", "accountNumber", "phone"));
+        assertThat(status(id)).isEqualTo("PENDING:VENDOR");
+        assertThat(codes(id)).contains("MISSING_DOCUMENT", "MISSING_FIELDS", "TAKEN_FROM_DOCUMENTS");
+        assertThat(mailBody(id)).contains("PAN record", "on the registration form: PAN, Phone.").doesNotContain("Account number");
+        // The missing paper alone is enough. The vendor need not write the PAN on the form as well.
+        cases.resubmit(id, List.of(new Upload("pan.pdf", TestPacket.pages(v, "PAN"))), "Vendor");
+        settle(id);
+        assertThat(mailBody(id)).contains("on the registration form: Phone.").doesNotContain("PAN");
+    }
+
+    /** A paper of another business proves nothing about this one, and a blank box is no way around the bank check. */
+    @Test
+    void nothingIsTakenFromAPaperThatDoesNotFitTheForm() {
+        Vendor v = World.fresh(Scenario.CLEAN, 10), other = World.existing(3);
+        UUID id = submitted("other.pdf", TestPacket.blank(v, v, other, v, List.of("FORM", "GST", "PAN", "BANK"), "pan"));
+        assertThat(status(id)).isEqualTo("PENDING:VENDOR");
+        assertThat(codes(id)).contains("NAME_MISMATCH", "MISSING_FIELDS").doesNotContain("TAKEN_FROM_DOCUMENTS", "ALREADY_ONBOARDED");
+        assertThat(db.sql("select to_address from emails where case_id = :c").param("c", id).query(String.class).single()).as("not the other business").isEqualTo(v.email());
+
+        Vendor known = World.existing(4);
+        String account = World.changedAccount(known);
+        UUID bank = submitted("bank.pdf", TestPacket.blank(known, known, known, TestPacket.with(known, "accountNumber", account), List.of("FORM", "GST", "PAN", "BANK"), "accountNumber"));
+        assertThat(status(bank)).isEqualTo("PENDING:REVIEWER");
+        assertThat(codes(bank)).contains("BANK_DETAILS_CHANGED");
+        assertThat(cases.findings(bank).toString()).contains(account);
+        assertThat(mails(bank)).containsExactly("BANK_CHANGE_ALERT");
+
+        // Two digits of another account: the IFSC on that cheque says nothing about the account on the form.
+        Vendor w = World.fresh(Scenario.CLEAN, 11);
+        UUID mixed = submitted("mixed.pdf", TestPacket.blank(w, w, w, World.existing(6), List.of("FORM", "GST", "PAN", "BANK"), "ifsc"));
+        assertThat(codes(mixed)).contains("DOCUMENT_MISMATCH", "MISSING_FIELDS").doesNotContain("TAKEN_FROM_DOCUMENTS");
+    }
+
+    /** The same for a business outside India: the tax paper and the bank letter show what the form leaves out. */
+    @Test
+    void blankFieldsAbroadAreTakenFromTheOtherDocuments() throws Exception {
+        UUID id = submitted("invoice.pdf", ToPdfTest.textPdf("Tarnwick Fasteners Co.", "905 Foundry Lane, Toledo, OH 43612", "INVOICE TF-41421", "Total due USD 3,450.00"));
+        String f = "REGISTRATION_FORM.";
+        Map<String, String> typed = new LinkedHashMap<>(Map.of(f + "legalName", "Tarnwick Fasteners Co.", f + "country", "USA", f + "email", "pay@tarnwick.example",
+                f + "contactName", "Sam Lee", f + "phone", "+1 419 555 0100", f + "signed", "yes", f + "declaration", "yes"));
+        typed.putAll(Map.of("TAX_DOCUMENT.taxNumber", "00-1138402", "TAX_DOCUMENT.legalName", "Tarnwick Fasteners Co", "TAX_DOCUMENT.address", "905 Foundry Lane, Toledo",
+                "BANK_PROOF.accountNumber", "4400718265", "BANK_PROOF.accountHolder", "Tarnwick Fasteners Co.", "BANK_PROOF.bankCode", "991200443"));
+        cases.correct(id, typed, "Reviewer", null);
+        settle(id);
+        assertThat(codes(id)).contains("TAKEN_FROM_DOCUMENTS", "FORMATS_OK", "FOREIGN_NOT_CONFIRMED").doesNotContain("MISSING_FIELDS", "DOCUMENT_MISMATCH");
+        cases.decide(id, true, "Reviewer", "Checked with the bank", false, true);
+        assertThat(db.sql("select tax_number || ' ' || account_number || ' ' || bank_code || ' ' || address from vendors where legal_name ilike 'tarnwick%'").query(String.class).single())
+                .isEqualTo("001138402 4400718265 991200443 905 Foundry Lane, Toledo");
+        assertThat(mailBody(id)).contains("blank on your form", "Tax number");
+    }
+
+    /** Someone could upload a form with a real address on it. That must never count as delivered. */
+    @Test
+    void aRealLookingAddressHasNoSyntheticMailbox() throws Exception {
+        db.sql("delete from applicant_records").update(); // otherwise the original address would be used
+        UUID id = submit(Scenario.UNSIGNED, 0);
+        cases.correct(id, Map.of("REGISTRATION_FORM.email", "someone@company.in"), "Reviewer", null);
+        settle(id);
+        assertThat(db.sql("select status || ' ' || detail from emails where case_id = :c and to_address = 'someone@company.in'").param("c", id)
+                .query(String.class).single()).isEqualTo("RECORDED This is not a made-up address, so nothing was sent to it");
+        assertThat(get("/api/mailboxes").path("boxes").size()).isEqualTo(2);
+    }
+
+    /** Stand-in servers for Google and Brevo. Nothing leaves the computer. */
+    @Test
+    void aBackupModelTakesOverWhenTheFirstOneIsUsedUp() throws Exception {
+        List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        String answer = json.writeValueAsString(Map.of("steps", List.of(Map.of("type", "model_output", "content", List.of(Map.of("type", "text", "text",
+                "{\"documents\":[{\"type\":\"PAN_CARD\",\"page\":1,\"legibility\":\"good\",\"note\":null,\"pan\":\"ABCPK1234L\"}]}"))))));
+        HttpServer server = answering(x -> {
+            String model = json.readTree(x).path("model").asString();
+            asked.add(model);
+            return model.equals("first") ? Map.entry(429, "{}") : Map.entry(200, answer);
+        });
+        try {
+            db.sql("delete from ai_calls").update();
+            var props = new AppProperties("", "", "", 1, 15, 25,
+                    new AppProperties.Ai("test-key", "first", List.of("second", " first ", ""), url(server), 2, 5), null, null);
+            GeminiReader reader = new GeminiReader(props, db, json);
+            assertThat(reader.limitToday()).isEqualTo(4);
+            assertThat(reader.read("a.pdf", "a".getBytes()).getFirst().readBy()).isEqualTo("Gemini (second)");
+            assertThat(asked).containsExactly("first", "second");
+            reader.read("b.pdf", "b".getBytes());
+            assertThat(asked).containsExactly("first", "second", "first", "second");
+            // Both models now have their two calls of the day behind them, so nothing more is sent.
+            assertThatThrownBy(() -> reader.read("c.pdf", "c".getBytes())).isInstanceOf(Unavailable.class).hasMessageContaining("each of 2 models");
+            assertThat(asked).hasSize(4);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /** Google also limits the calls per minute and says how long to wait. That must never send a file to a person. */
+    @Test
+    void aFullMinuteIsWaitedForAndNotCounted() throws Exception {
+        List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        String answer = json.writeValueAsString(Map.of("steps", List.of(Map.of("type", "model_output", "content", List.of(Map.of("type", "text", "text",
+                "{\"documents\":[{\"type\":\"PAN_CARD\",\"page\":1,\"legibility\":\"good\",\"note\":null,\"pan\":\"ABCPK1234L\"}]}"))))));
+        HttpServer server = answering(x -> {
+            asked.add(json.readTree(x).path("model").asString());
+            return asked.size() <= 6 ? Map.entry(429, "{\"error\":{\"message\":\"limit: 15 requests per minute. Please retry in 200ms or\"}}") : Map.entry(200, answer);
+        });
+        try {
+            db.sql("delete from ai_calls").update();
+            GeminiReader reader = new GeminiReader(new AppProperties("", "", "", 1, 15, 25,
+                    new AppProperties.Ai("test-key", "first", List.of("second"), url(server), 5, 5), null, null), db, json);
+            assertThat(reader.read("m.pdf", "minute".getBytes())).hasSize(1);
+            assertThat(asked).startsWith("first", "second").hasSize(7);
+            assertThat(reader.usedToday()).isEqualTo(1);
+
+            // Used up for the day: the other model does everything from now on, and nobody asks the first one again.
+            db.sql("delete from ai_calls").update();
+            asked.clear();
+            HttpServer daily = answering(x -> {
+                String model = json.readTree(x).path("model").asString();
+                asked.add(model);
+                return model.equals("first") ? Map.entry(429, "{\"error\":{\"message\":\"limit: 20 requests per day. Please retry in 9h18m57s or\"}}") : Map.entry(200, answer);
+            });
+            GeminiReader next = new GeminiReader(new AppProperties("", "", "", 1, 15, 25,
+                    new AppProperties.Ai("test-key", "first", List.of("second"), url(daily), 5, 5), null, null), db, json);
+            next.read("n.pdf", "day one".getBytes());
+            next.read("o.pdf", "day two".getBytes());
+            assertThat(asked).containsExactly("first", "second", "second");
+            daily.stop(0);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private long copies(String status) {
+        return db.sql("select count(*) from emails where copy_status is not distinct from :s").param("s", status, java.sql.Types.VARCHAR).query(Long.class).single();
+    }
+
+    @Test
+    void realCopiesGoOnlyToYourInboxAndProblemsAreExplained() throws Exception {
+        UUID id = submit(Scenario.CLEAN, 0);
+        List<JsonNode> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AtomicInteger code = new AtomicInteger(201);
+        HttpServer server = answering(x -> {
+            sent.add(json.readTree(x));
+            return Map.entry(code.get(), code.get() == 201 ? "{\"messageId\":\"1\"}" : code.get() == 400 ? "{\"code\":\"invalid_parameter\",\"message\":\"subject is wrong\"}"
+                    : "{\"code\":\"not_enough_credits\",\"message\":\"Daily limit reached\"}");
+        });
+        try {
+            var props = new AppProperties("", "http://localhost", "", 1, 15, 25, null,
+                    new AppProperties.Mail("test-key", "from@demo.test", "me@demo.test", url(server)), null);
+            var copies = new com.vendorgate.cases.InboxCopies(props, db, json, tx);
+            MailService mail = new MailService(props, db, copies);
+            var message = new MailService.Message("INFO_NEEDED", "accounts@vendor.example", "Hello", "Text");
+            assertThat(mail.deliver(id, message)).isEqualTo("Email delivered to accounts@vendor.example: Hello. A copy goes to your inbox");
+            TestDb.waitFor("the copy", 10, () -> copies("SENT") == 1);
+            assertThat(sent.getFirst().path("to").toString()).contains("me@demo.test").doesNotContain("vendor.example");
+            assertThat(sent.getFirst().path("textContent").asString()).contains("written for accounts@vendor.example");
+            assertThat(db.sql("select detail from audit_log where action = 'EMAIL_COPY_SENT'").query(String.class).single()).contains("Hello", "me@demo.test");
+
+            // The daily limit is reached. Nothing is lost: everything waits, and only one is tried instead of all three.
+            code.set(402);
+            for (int i = 0; i < 3; i++) mail.deliver(id, new MailService.Message("INFO_NEEDED", i == 2 ? null : "accounts@vendor.example", "Later " + i, "Text"));
+            TestDb.waitFor("the refusal", 10, () -> db.sql("select count(*) from emails where copy_problem is not null").query(Long.class).single() > 0);
+            assertThat(copies("WAITING")).isEqualTo(3);
+            JsonNode state = get("/api/mailboxes").path("inbox");
+            assertThat(copies.state().get("problem").toString()).contains("402: Daily limit reached");
+            assertThat(state.path("sent").asInt()).isEqualTo(1);
+            // The vendor's mailbox inside the app has all of them at once.
+            JsonNode inbox = get("/api/mailboxes/messages?address=accounts@vendor.example").path("rows");
+            assertThat(inbox).hasSize(3);
+            assertThat(inbox.get(2).get("detail").asString()).isEqualTo("Delivered to the synthetic mailbox. A no-reply copy was sent to me@demo.test");
+            assertThat(get("/api/mailboxes/messages").toString()).contains("was not sent yet and is tried again. Brevo answered with error 402");
+
+            // The next day.
+            code.set(201);
+            db.sql("update emails set copy_next = now() where copy_status = 'WAITING'").update();
+            copies.wake();
+            TestDb.waitFor("the waiting copies", 10, () -> copies("SENT") == 4);
+            assertThat(sent.getLast().path("textContent").asString()).contains("no email address is known for this vendor");
+            // The very first mail was written before an email service was set up. The button sends it as well.
+            assertThat(copies(null)).isEqualTo(1);
+            assertThat(copies.sendMissing()).isEqualTo(1);
+            TestDb.waitFor("the missing copy", 10, () -> copies("SENT") == 5);
+            assertThat(copies.sendMissing()).as("never twice").isZero();
+
+            // One mail that the service calls wrong does not hold up the others, and is given up after three tries.
+            code.set(400);
+            mail.deliver(id, message);
+            TestDb.waitFor("the end", 20, () -> {
+                db.sql("update emails set copy_next = now() where copy_status = 'WAITING'").update();
+                copies.wake();
+                return copies("FAILED") == 1;
+            });
+            assertThat(db.sql("select copy_tries from emails where copy_status = 'FAILED'").query(Integer.class).single()).isEqualTo(3);
+            assertThat(copies("SENT")).isEqualTo(5);
+
+            // A request for missing documents and its reminder both ask to send them soon.
+            UUID missing = submit(Scenario.MISSING_DOCUMENT, 0);
+            db.sql("update emails set created_at = created_at - interval '4 hours' where case_id = :c").param("c", missing).update();
+            assertThat(reminders.sendDue()).isEqualTo(1);
+            assertThat(db.sql("select body from emails where case_id = :c").param("c", missing).query(String.class).list())
+                    .hasSize(2).allMatch(x -> x.contains("at the earliest"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private HttpServer answering(java.util.function.Function<byte[], Map.Entry<Integer, String>> reply) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", x -> {
+            var r = reply.apply(x.getRequestBody().readAllBytes());
+            byte[] body = r.getValue().getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(r.getKey(), body.length);
+            x.getResponseBody().write(body);
+            x.close();
+        });
+        server.start();
+        return server;
+    }
+
+    private static String url(HttpServer server) {
+        return "http://localhost:" + server.getAddress().getPort();
+    }
+
+    /** A stand-in for Google's server, answering in the documented format. */
+    @Test
+    void geminiCallsRetryAreSavedAndRespectTheDailyLimit() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<JsonNode> request = new AtomicReference<>();
+        String answer = json.writeValueAsString(Map.of("steps", List.of(
+                Map.of("type", "thought"),
+                Map.of("type", "model_output", "content", List.of(Map.of("type", "text", "text",
+                        "{\"documents\":[{\"type\":\"PAN_CARD\",\"page\":1,\"legibility\":\"good\",\"note\":null,\"pan\":\"ABCPK1234L\",\"legalName\":null}]}"))))));
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/v1beta/interactions", x -> {
+            request.set(json.readTree(x.getRequestBody().readAllBytes()));
+            boolean busy = calls.incrementAndGet() == 1;
+            byte[] body = (busy ? "{}" : answer).getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(busy ? 429 : 200, body.length);
+            x.getResponseBody().write(body);
+            x.close();
+        });
+        server.start();
+        try {
+            db.sql("delete from ai_calls").update();
+            var props = new AppProperties("", "", "", 1, 15, 25,
+                    new AppProperties.Ai("test-key", "test-model", List.of(), "http://localhost:" + server.getAddress().getPort(), 2, 5), null, null);
+            GeminiReader reader = new GeminiReader(props, db, json);
+            var pause = GeminiReader.class.getDeclaredField("retryPauseMillis");
+            pause.setAccessible(true);
+            pause.set(reader, 1L);
+            byte[] pdf = "one".getBytes();
+            var docs = reader.read("a.pdf", pdf);
+            assertThat(docs).hasSize(1);
+            assertThat(docs.getFirst().get("pan")).isEqualTo("ABCPK1234L");
+            assertThat(docs.getFirst().get("legalName")).isNull();
+            assertThat(calls.get()).isEqualTo(2);
+            assertThat(request.get().path("input").get(0).path("mime_type").asString()).isEqualTo("application/pdf");
+            assertThat(request.get().path("response_format").path("mime_type").asString()).isEqualTo("application/json");
+
+            reader.read("same file again.pdf", pdf);
+            assertThat(calls.get()).as("the same file is not sent twice").isEqualTo(2);
+            assertThatThrownBy(() -> reader.read("b.pdf", "two".getBytes())).isInstanceOf(Unavailable.class).hasMessageContaining("daily AI limit");
+        } finally {
+            server.stop(0);
+        }
+    }
+}

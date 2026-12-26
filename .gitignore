@@ -1,0 +1,17 @@
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+
+# Build output and downloads
+node_modules/
+dist/
+*.tsbuildinfo
+target/
+backend/src/main/resources/static/
+test-data/
+
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log

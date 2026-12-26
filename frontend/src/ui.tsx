@@ -1,0 +1,126 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, Check, CircleX, Clock3, FolderOpen, Loader, Mail, MailCheck, MailX, UploadCloud, UserRoundSearch, X } from 'lucide-react'
+import { when, type Email, type Owner, type Status } from './api'
+
+export function StatusBadge({ status, owner }: { status: Status; owner?: Owner }) {
+  const [cls, Icon, label] =
+    status === 'APPROVED' ? (['ok', Check, 'Approved'] as const)
+    : status === 'REJECTED' ? (['bad', CircleX, 'Rejected'] as const)
+    : status === 'FAILED' ? (['bad', AlertTriangle, 'Stopped with an error'] as const)
+    : status === 'PROCESSING' ? (['run', Loader, 'Processing'] as const)
+    : owner === 'REVIEWER' ? (['person', UserRoundSearch, 'Pending: needs a person'] as const)
+    : (['wait', Clock3, 'Pending: waiting for vendor'] as const)
+  return <span className={`badge ${cls}`}><Icon size={14} className={status === 'PROCESSING' ? 'spin' : ''} aria-hidden />{label}</span>
+}
+
+export function ErrorNote({ children }: { children: ReactNode }) {
+  return children ? <p className="error" role="alert"><AlertTriangle size={16} aria-hidden />{children}</p> : null
+}
+
+export function Dialog({ title, onClose, wide = false, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const id = useId()
+  useEffect(() => { ref.current?.showModal() }, [])
+  return (
+    <dialog ref={ref} className={wide ? 'wide' : ''} aria-labelledby={id} onClose={onClose}>
+      <header><h2 id={id}>{title}</h2>
+        <button className="icon" onClick={() => ref.current?.close()} aria-label="Close"><X size={18} /></button></header>
+      {children}
+    </dialog>
+  )
+}
+
+/** What can be uploaded. The server looks at the content as well, because a name can be wrong. */
+export const isAccepted = (f: File) => /\.(pdf|jpe?g|png|docx)$/i.test(f.name)
+export const ACCEPT = '.pdf,.jpg,.jpeg,.png,.docx'
+
+/** Where a file was inside the folder that was chosen: "" for the folder itself. */
+const folders = new WeakMap<File, string>()
+/** Null for a file that was chosen on its own. */
+export const folderOf = (f: File) => folders.get(f) ?? null
+export const pathOf = (f: File) => (folderOf(f) ? `${folderOf(f)}/${f.name}` : f.name)
+/** For a file that takes the place of another one. */
+export const keepFolder = (from: File, to: File) => { const where = folders.get(from); if (where !== undefined) folders.set(to, where) }
+
+/** Files that the computer puts into folders by itself. */
+const isOwnFile = (f: File) => !/^(\.|~\$|thumbs\.db$|desktop\.ini$)/i.test(f.name)
+
+/** Everything inside a dropped folder, also in the folders inside it. */
+async function filesIn(entry: FileSystemEntry): Promise<[File, string][]> {
+  if (entry.isFile) return [[await new Promise<File>((ok, no) => (entry as FileSystemFileEntry).file(ok, no)), entry.fullPath]]
+  const reader = (entry as FileSystemDirectoryEntry).createReader(), out: [File, string][] = []
+  // The browser hands over at most 100 at a time.
+  for (;;) {
+    const some = await new Promise<FileSystemEntry[]>((ok, no) => reader.readEntries(ok, no))
+    if (some.length === 0) return out
+    for (const e of some) out.push(...(await filesIn(e)))
+  }
+}
+
+export function DropZone({ onFiles, hint, folder = false }: { onFiles: (f: File[]) => void; hint: string; folder?: boolean }) {
+  const [over, setOver] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const take = (list: FileList | null) => {
+    const files = [...(list ?? [])]
+    files.forEach((f) => { if (f.webkitRelativePath) folders.set(f, f.webkitRelativePath.split('/').slice(1, -1).join('/')) })
+    const own = files.filter((f) => !f.webkitRelativePath || isOwnFile(f))
+    if (own.length) onFiles(own)
+    if (input.current) input.current.value = ''
+  }
+  const drop = async (data: DataTransfer) => {
+    const entries = [...data.items].map((i) => i.webkitGetAsEntry()).filter((e) => e !== null)
+    const dirs = entries.filter((e) => e.isDirectory)
+    if (dirs.length === 0) return take(data.files)
+    const all = (await Promise.all(entries.map(filesIn))).flat()
+    // With one folder, the paths start inside it. With several, each of them counts as a folder inside.
+    all.forEach(([f, path]) => folders.set(f, path.split('/').slice(entries.length === 1 ? 2 : 1, -1).join('/')))
+    onFiles(all.map(([f]) => f).filter(isOwnFile))
+  }
+  return (
+    <label className={`drop ${over ? 'over' : ''}`}
+      onDragOver={(e) => { e.preventDefault(); setOver(true) }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); void drop(e.dataTransfer) }}>
+      {folder ? <FolderOpen size={28} aria-hidden /> : <UploadCloud size={28} aria-hidden />}
+      <strong>{folder ? 'Drop a folder here, or click to choose one' : 'Drop files here, or click to choose'}</strong>
+      <span>PDF, JPEG, PNG or Word (.docx)</span>
+      <span>{hint}</span>
+      <input key={String(folder)} ref={input} type="file" multiple onChange={(e) => take(e.target.files)}
+        {...(folder ? { webkitdirectory: '' } : { accept: ACCEPT })} />
+    </label>
+  )
+}
+
+/** Links open on this website, whatever address the email was written with. */
+export function EmailBody({ text }: { text: string }) {
+  return <pre>{text.split(/(https?:\/\/\S+)/).map((part, i) => (i % 2 ? <a key={i} href={part.replace(/^https?:\/\/[^/]+/, '')}>{part}</a> : part))}</pre>
+}
+
+type Look = [cls: string, icon: typeof Check, word: string]
+
+/** Did the email reach the made-up vendor? */
+export function vendorMail(m: Email): Look {
+  return !m.to ? ['wait', MailX, 'No address'] : m.detail?.includes('synthetic mailbox') ? ['ok', Check, 'Delivered'] : ['note', Mail, 'Not a made-up address']
+}
+
+/** Did the copy reach your own inbox? */
+export function copyWord(m: Email): Look {
+  return m.copyStatus === 'SENT' ? ['ok', MailCheck, 'Sent'] : m.copyStatus === 'FAILED' ? ['bad', MailX, 'Not sent']
+    : m.copyStatus === 'WAITING' ? (m.copyProblem ? ['wait', Clock3, 'Tried again later'] : ['run', Clock3, 'On its way']) : ['note', Mail, 'No copy']
+}
+
+export function CopyNote({ m }: { m: Email }) {
+  const [cls, Icon] = copyWord(m), inbox = m.copyTo ?? 'your inbox'
+  return (
+    <p className={`copy small ${cls}`}><Icon size={15} aria-hidden />{m.copyStatus === 'SENT' ? `A no-reply copy was sent to ${inbox}${m.copySentAt ? `, ${when(m.copySentAt)}` : ''}.`
+      : m.copyStatus === 'FAILED' ? `The copy to ${inbox} was not sent. ${m.copyProblem ?? ''}`
+      : m.copyStatus === 'WAITING' ? (m.copyProblem ? `The copy to ${inbox} has not gone out yet. ${m.copyProblem}. ${m.copyNext ? `Next try ${when(m.copyNext)}.` : ''}` : `A no-reply copy to ${inbox} is on its way.`)
+      : 'No copy was sent to a real inbox.'}</p>
+  )
+}
+
+/** Remembers the reviewer's name on this computer. */
+export function useReviewer(): [string, (s: string) => void] {
+  const [name, set] = useState(() => localStorage.getItem('reviewer') ?? '')
+  return [name, (s) => { set(s); localStorage.setItem('reviewer', s) }]
+}
