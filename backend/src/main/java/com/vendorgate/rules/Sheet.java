@@ -7,6 +7,7 @@ import static com.vendorgate.model.Model.DocType.PAN_CARD;
 import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
 import static com.vendorgate.model.Model.DocType.TAX_DOCUMENT;
 
+import com.vendorgate.docs.TextReader;
 import com.vendorgate.model.Model.Conflict;
 import com.vendorgate.model.Model.Detail;
 import com.vendorgate.model.Model.DocRead;
@@ -56,14 +57,14 @@ public final class Sheet {
             BANK_PROOF, Set.of("accountHolder", "accountNumber", "ifsc"));
     private static final Set<String> ONLY_INDIA = Set.of("pan", "gstin", "ifsc", "msme", "state", "entityType"), ONLY_ABROAD = Set.of("taxNumber", "bankCode"),
             OPTIONAL = Set.of("requestType", "tradeName", "msme", "bankName", "date", "stamped"), TICKS = Set.of("signed", "stamped", "declaration");
-    private static final List<String> NOT_SHOWN = List.of("language");
+    private static final List<String> NOT_SHOWN = List.of("language", TextReader.TYPED, Readings.SEEN_ONCE);
 
     /** Findings that are always about the same details of the vendor. All others say it themselves. */
     private static final Map<String, List<String>> ABOUT = Map.ofEntries(Map.entry("PAN_FORMAT", List.of("pan")), Map.entry("GSTIN_FORMAT", List.of("gstin")), Map.entry("GSTIN_CHECKSUM", List.of("gstin")),
             Map.entry("GSTIN_STATE_CODE", List.of("gstin")), Map.entry("IFSC_FORMAT", List.of("ifsc")), Map.entry("ACCOUNT_FORMAT", List.of("accountNumber")), Map.entry("EMAIL_FORMAT", List.of("email")),
             Map.entry("TAX_NUMBER_FORMAT", List.of("taxNumber")), Map.entry("TAX_NUMBER_OTHER_COUNTRY", List.of("taxNumber", "country")), Map.entry("BANK_CODE_FORMAT", List.of("bankCode")),
             Map.entry("GSTIN_PAN_MISMATCH", List.of("pan", "gstin")), Map.entry("GSTIN_STATE_MISMATCH", List.of("gstin", "state")), Map.entry("ENTITY_TYPE_MISMATCH", List.of("entityType", "pan")),
-            Map.entry("NOT_SIGNED", List.of("signed")), Map.entry("DECLARATION_NOT_TICKED", List.of("declaration")), Map.entry("GSTIN_NOT_REGISTERED", List.of("gstin")), Map.entry("GST_CANCELLED", List.of("gstin")),
+            Map.entry("NOT_SIGNED", List.of("signed")), Map.entry("SIGNED_ELECTRONICALLY", List.of("signed")), Map.entry("SIGNATURE_LOOKS_TYPED", List.of("signed")), Map.entry("SIGNATURE_NOT_FOUND", List.of("signed")), Map.entry("DECLARATION_NOT_TICKED", List.of("declaration")), Map.entry("GSTIN_NOT_REGISTERED", List.of("gstin")), Map.entry("GST_CANCELLED", List.of("gstin")),
             Map.entry("GSTIN_OTHER_BUSINESS", List.of("gstin", "legalName")), Map.entry("ACCOUNT_NOT_CONFIRMED", List.of("accountNumber", "ifsc")), Map.entry("ACCOUNT_OTHER_BUSINESS", List.of("accountNumber", "accountHolder")),
             Map.entry("HOLDER_NAME_WRONG", List.of("accountHolder")), Map.entry("ACCOUNT_IN_TRADE_NAME", List.of("accountHolder")), Map.entry("ACCOUNT_USED_BY_OTHER_VENDOR", List.of("accountNumber")),
             Map.entry("TAX_CANCELLED", List.of("taxNumber")), Map.entry("TAX_NUMBER_OTHER_BUSINESS", List.of("taxNumber", "legalName")), Map.entry("BANK_CODE_OTHER", List.of("bankCode")),
@@ -97,7 +98,7 @@ public final class Sheet {
     }
 
     /** The boxes a finding is about, such as "REGISTRATION_FORM.pan". */
-    private static Set<String> keys(Packet p, Finding f) {
+    static Set<String> keys(Packet p, Finding f) {
         Set<String> out = new LinkedHashSet<>(f.fields());
         for (String field : ABOUT.getOrDefault(f.code(), List.of())) out.add(FieldChecks.doc(p, field) + "." + field);
         if (f.code().equals("BLOCKLISTED")) {
@@ -186,9 +187,9 @@ public final class Sheet {
             notes.add(said(x, value, seen == null ? null : seen.value()));
         }
         for (Conflict c : p.read.conflicts()) {
-            if (c.type() != d.type() || !c.field().equals(f)) continue;
+            if (c.type() != d.type() || !c.field().equals(f) || p.corrected(c.type(), f)) continue;
             state = state == State.WRONG ? state : State.CHECK;
-            notes.add("The text inside the PDF says " + c.hiddenText() + ", but the page shows " + c.visible() + ".");
+            notes.add("The text inside the PDF says " + c.hiddenText() + ", but AI sees " + c.visible() + " on the page.");
         }
         boolean no = TICKS.contains(f) && !"yes".equalsIgnoreCase(raw);
         if (value == null || no) {

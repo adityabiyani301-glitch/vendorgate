@@ -12,29 +12,32 @@ import com.vendorgate.cases.Intake;
 import com.vendorgate.cases.MailService;
 import com.vendorgate.cases.Sheets;
 import com.vendorgate.config.AppProperties;
+import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.GeminiReader;
 import com.vendorgate.docs.PagePictures;
-import com.vendorgate.model.Model.Finding;
 import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.Scenario;
 import com.vendorgate.synth.TestPack;
 import com.vendorgate.synth.World;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -47,7 +50,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -64,9 +67,11 @@ public class ApiController {
     private final Intake intake;
     private final JsonMapper json;
     private final Sheets sheets;
+    private final Downloads downloads;
 
     public ApiController(CaseService cases, CaseQueries queries, DemoData demo, GeminiReader ai, AppProperties props, JdbcClient db, InboxCopies copies,
-                         Intake intake, JsonMapper json, Sheets sheets) {
+                         Intake intake, JsonMapper json, Sheets sheets, Downloads downloads) {
+        this.downloads = downloads;
         this.sheets = sheets;
         this.copies = copies;
         this.intake = intake;
@@ -104,8 +109,8 @@ public class ApiController {
     /** All files are one vendor. If their forms say something else, every vendor gets a case. */
     @PostMapping("/cases")
     Accepted submit(@RequestParam("files") List<MultipartFile> files, @RequestParam(defaultValue = "false") boolean deepRead,
-                    @RequestParam(defaultValue = "false") boolean stepMode) {
-        return cases.submit(uploads(files), null, deepRead, null, "Uploader", stepMode);
+                    @RequestParam(defaultValue = "false") boolean stepMode) throws IOException {
+        return take(files, uploads -> cases.submit(uploads, null, deepRead, null, "Uploader", stepMode));
     }
 
     public record Received(int accepted, List<Refused> refused) {}
@@ -117,12 +122,23 @@ public class ApiController {
      */
     @PostMapping("/uploads/{id}/files")
     Received receive(@PathVariable UUID id, @RequestParam("files") List<MultipartFile> files, @RequestParam(required = false) String folders,
-                     @RequestParam(defaultValue = "false") boolean deepRead) {
-        List<Upload> uploads = uploads(files);
-        List<String> where = folders == null ? null : json.readValue(folders, new TypeReference<List<String>>() {}).stream().map(f -> f == null ? "" : f).toList();
-        if (where != null && where.size() != uploads.size()) throw new Problem(400, "Every file needs its folder");
-        List<Refused> refused = intake.add(id, uploads, where, deepRead);
-        return new Received(uploads.size() - refused.size(), refused);
+                     @RequestParam(defaultValue = "false") boolean deepRead) throws IOException {
+        List<String> where = folders == null ? null : folders(folders);
+        if (where != null && where.size() != files.size()) throw new Problem(400, "Every file needs its folder");
+        return take(files, uploads -> {
+            List<Refused> refused = intake.add(id, uploads, where, deepRead);
+            return new Received(uploads.size() - refused.size(), refused);
+        });
+    }
+
+    private List<String> folders(String list) {
+        try {
+            List<String> all = json.readValue(list, new TypeReference<List<String>>() {});
+            if (all != null) return all.stream().map(f -> f == null ? "" : Clean.text(f, 500)).toList();
+        } catch (JacksonException e) {
+            // Not a list, so it did not come from the website.
+        }
+        throw new Problem(400, "Every file needs its folder");
     }
 
     /** All parts are here: read the files, sort them by vendor and check every vendor. */
@@ -156,19 +172,19 @@ public class ApiController {
 
     /** The "Fetch original details" button. */
     @GetMapping("/cases/{id}/original")
-    Map<String, Object> original(@PathVariable UUID id, @RequestParam(required = false) String q) {
-        return queries.original(id, q);
+    Map<String, Object> original(@PathVariable UUID id, @RequestParam(required = false) String q) throws IOException {
+        return Room.FILES.withBytes(memoryFor(id), () -> queries.original(id, q));
     }
 
     @GetMapping("/cases/{id}/marks")
-    Map<String, String> marks(@PathVariable UUID id) {
-        return queries.marksOnForm(id);
+    Map<String, String> marks(@PathVariable UUID id) throws IOException {
+        return Room.FILES.withBytes(memoryFor(id), () -> queries.marksOnForm(id));
     }
 
     /** Every detail of every document, with what is known about it and its place on the page. */
     @GetMapping("/cases/{id}/sheet")
-    Map<String, Object> sheet(@PathVariable UUID id) {
-        return sheets.of(id);
+    Map<String, Object> sheet(@PathVariable UUID id) throws IOException {
+        return Room.FILES.withBytes(memoryFor(id), () -> sheets.of(id));
     }
 
     /** The button "List every detail with AI". */
@@ -178,31 +194,49 @@ public class ApiController {
     }
 
     @GetMapping("/cases/{id}/report.pdf")
-    ResponseEntity<byte[]> report(@PathVariable UUID id) throws IOException {
+    void report(@PathVariable UUID id, HttpServletResponse answer) throws IOException {
         Map<String, Object> d = queries.detail(id);
-        return pdf(ReportPdf.build(d, sheets.of(id), (file, page) -> PagePictures.jpeg(content(file), page, SCREEN_DPI)), d.get("ref") + "-report.pdf", true);
+        Room.REPORTS.with(() -> Room.FILES.withBytes(memoryFor(id), () -> {
+            byte[] report = ReportPdf.build(d, sheets.of(id), (file, page) -> PagePictures.jpeg(content(file), page, SCREEN_DPI));
+            return write(answer, MediaType.APPLICATION_PDF, ContentDisposition.attachment(), d.get("ref") + "-report.pdf", report);
+        }));
     }
 
     @GetMapping("/files/{id}")
-    ResponseEntity<byte[]> file(@PathVariable UUID id) {
-        var rows = db.sql("select file_name, content from case_files where id = :id").param("id", id).query().listOfRows();
-        if (rows.isEmpty()) throw new Problem(404, "This file does not exist");
-        String name = (String) rows.getFirst().get("file_name");
-        return pdf((byte[]) rows.getFirst().get("content"), name.toLowerCase().endsWith(".pdf") ? name : name + ".pdf", false);
+    void file(@PathVariable UUID id, HttpServletResponse answer) throws IOException {
+        String name = fileName(id);
+        Room.FILES.withBytes(memoryFor(id), () -> write(answer, MediaType.APPLICATION_PDF, ContentDisposition.inline(), name.toLowerCase().endsWith(".pdf") ? name : name + ".pdf", content(id)));
     }
 
     private static final int SCREEN_DPI = 110;
+
+    private String fileName(UUID file) {
+        return db.sql("select file_name from case_files where id = :id").param("id", file).query(String.class).optional().orElseThrow(() -> new Problem(404, "This file does not exist"));
+    }
 
     private byte[] content(UUID file) {
         return db.sql("select content from case_files where id = :id").param("id", file).query(byte[].class).optional().orElseThrow(() -> new Problem(404, "This file does not exist"));
     }
 
+    /** Bytes of memory that are needed to show the largest file of a case, or one file. The database sends it as text, which is twice as long, and both are there for a moment. */
+    private long memoryFor(UUID caseOrFile) {
+        return 3 * db.sql("select coalesce(max(greatest(octet_length(content), octet_length(original))), 0) from case_files where case_id = :id or id = :id").param("id", caseOrFile).query(Long.class).single();
+    }
+
+    /** The answer keeps it on the disk, so the memory is free again before the first letter is sent. */
+    private static Void write(HttpServletResponse answer, MediaType type, ContentDisposition.Builder how, String name, byte[] content) throws IOException {
+        answer.setContentType(type.toString());
+        answer.setHeader(HttpHeaders.CONTENT_DISPOSITION, how.filename(name, StandardCharsets.UTF_8).build().toString());
+        answer.getOutputStream().write(content);
+        return null;
+    }
+
     @GetMapping("/files/{id}/page/{page}")
     ResponseEntity<byte[]> page(@PathVariable UUID id, @PathVariable int page) {
-        byte[] pdf = content(id);
         try {
+            byte[] picture = Room.FILES.withBytes(memoryFor(id), () -> PagePictures.jpeg(content(id), page, SCREEN_DPI));
             // A stored file never changes, so the browser may keep the picture.
-            return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).cacheControl(CacheControl.maxAge(Duration.ofDays(7)).cachePrivate()).body(PagePictures.jpeg(pdf, page, SCREEN_DPI));
+            return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).cacheControl(CacheControl.maxAge(Duration.ofDays(7)).cachePrivate()).body(picture);
         } catch (IOException e) {
             throw new Problem(404, "This page cannot be shown");
         }
@@ -210,39 +244,45 @@ public class ApiController {
 
     /** A photo or Word file as the PDF that would be checked, so it can be looked at before it is sent. Nothing is saved. */
     @PostMapping("/preview")
-    ResponseEntity<byte[]> preview(@RequestParam("file") MultipartFile file) {
-        Upload u = uploads(List.of(file)).getFirst();
-        return pdf(cases.preview(u), u.name() + ".pdf", false);
+    ResponseEntity<byte[]> preview(@RequestParam("file") MultipartFile file) throws IOException {
+        return take(List.of(file), uploads -> pdf(cases.preview(uploads.getFirst()), uploads.getFirst().name() + ".pdf", false));
     }
 
     /** The photo or Word file exactly as it was sent. Always a download, never opened inside this website. */
     @GetMapping("/files/{id}/original")
-    ResponseEntity<byte[]> originalFile(@PathVariable UUID id) {
-        var rows = db.sql("select file_name, coalesce(original, content) as content from case_files where id = :id").param("id", id).query().listOfRows();
-        if (rows.isEmpty()) throw new Problem(404, "This file does not exist");
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Content-Type-Options", "nosniff")
-                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
-                        .filename((String) rows.getFirst().get("file_name"), java.nio.charset.StandardCharsets.UTF_8).build().toString())
-                .body((byte[]) rows.getFirst().get("content"));
+    void originalFile(@PathVariable UUID id, HttpServletResponse answer) throws IOException {
+        String name = fileName(id);
+        Room.FILES.withBytes(memoryFor(id), () -> write(answer, MediaType.APPLICATION_OCTET_STREAM, ContentDisposition.attachment(), name,
+                db.sql("select coalesce(original, content) from case_files where id = :id").param("id", id).query(byte[].class).single()));
     }
 
     @PostMapping("/cases/{id}/files")
-    void addFiles(@PathVariable UUID id, @RequestParam("files") List<MultipartFile> files) {
-        cases.resubmit(id, uploads(files), "Uploader");
+    void addFiles(@PathVariable UUID id, @RequestParam("files") List<MultipartFile> files) throws IOException {
+        take(files, uploads -> {
+            cases.resubmit(id, uploads, "Uploader");
+            return null;
+        });
     }
 
-    public record Correction(Map<String, String> fields, String reviewer, String note) {}
+    /** Run is the one that was on the screen. */
+    public record Correction(UUID run, Map<String, String> fields, String reviewer, String note) {}
 
     @PostMapping("/cases/{id}/corrections")
     void correct(@PathVariable UUID id, @RequestBody Correction c) {
-        cases.correct(id, c.fields() == null ? Map.of() : c.fields(), c.reviewer(), c.note());
+        cases.correct(id, shown(c.run()), c.fields() == null ? Map.of() : c.fields(), c.reviewer(), c.note());
     }
 
-    public record DecisionRequest(boolean approve, String reviewer, String note, boolean calledVendor, boolean tellVendor) {}
+    public record DecisionRequest(UUID run, boolean approve, String reviewer, String note, boolean calledVendor, boolean tellVendor) {}
 
     @PostMapping("/cases/{id}/decision")
     void decide(@PathVariable UUID id, @RequestBody DecisionRequest d) {
-        cases.decide(id, d.approve(), d.reviewer(), d.note(), d.calledVendor(), d.tellVendor());
+        cases.decide(id, shown(d.run()), d.approve(), d.reviewer(), d.note(), d.calledVendor(), d.tellVendor());
+    }
+
+    /** A case page that was opened before an update does not say what is on the screen. */
+    private static UUID shown(UUID run) {
+        if (run == null) throw new Problem(409, "This page is out of date. Reload it and look at the case once more");
+        return run;
     }
 
     public record RerunRequest(String reviewer) {}
@@ -258,20 +298,28 @@ public class ApiController {
     @GetMapping("/respond/{token}")
     Map<String, Object> respondInfo(@PathVariable String token) {
         UUID id = cases.byToken(token);
-        db.sql("update cases set vendor_seen_at = now() where id = :id and status = 'PENDING'").param("id", id).update();
         var c = db.sql("select ref, vendor_name, status from cases where id = :id").param("id", id).query().singleRow();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ref", c.get("ref"));
         out.put("vendorName", c.get("vendor_name"));
         out.put("status", c.get("status"));
-        out.put("needed", "PENDING".equals(c.get("status"))
-                ? cases.findings(id).stream().map(Finding::vendorMessage).filter(Objects::nonNull).distinct().toList() : List.of());
+        out.put("needed", cases.needed(id));
         return out;
     }
 
+    /** A person has the page open. A chat or mail program that only looks at the link does not count, because that would hold back the reminders. */
+    @PostMapping("/respond/{token}/seen")
+    void seen(@PathVariable String token) {
+        db.sql("update cases set vendor_seen_at = now() where id = :id and status = 'PENDING'").param("id", cases.byToken(token)).update();
+    }
+
     @PostMapping("/respond/{token}")
-    void respond(@PathVariable String token, @RequestParam("files") List<MultipartFile> files) {
-        cases.resubmit(cases.byToken(token), uploads(files), "Vendor");
+    void respond(@PathVariable String token, @RequestParam("files") List<MultipartFile> files) throws IOException {
+        UUID id = cases.byToken(token);
+        take(files, uploads -> {
+            cases.resubmit(id, uploads, CaseService.VENDOR);
+            return null;
+        });
     }
 
     // ---------------------------------------------------------------- vendors
@@ -284,8 +332,8 @@ public class ApiController {
                        v.account_number as "accountNumber", v.ifsc, v.country, v.tax_number as "taxNumber", v.bank_code as "bankCode", v.onboarded_at as "onboardedAt", v.source_case_id as "caseId",
                        (select count(*) from vendor_history h where h.vendor_id = v.id) as "changes"
                 from vendors v
-                where v.legal_name ilike :q or v.trade_name ilike :q or v.pan ilike :q or v.vendor_code ilike :q
-                order by v.id desc limit 300""").param("q", "%" + q.strip() + "%").query().listOfRows();
+                where cast(:q as text) is null or v.legal_name ilike :q or v.trade_name ilike :q or v.pan ilike :q or v.vendor_code ilike :q
+                order by v.id desc limit 300""").param("q", like(q)).query().listOfRows();
     }
 
     @GetMapping("/vendors/{id}/history")
@@ -335,7 +383,7 @@ public class ApiController {
 
     private JdbcClient.StatementSpec mail(String sql, String address, String q, UUID batch) {
         var s = db.sql(sql).param("q", like(q)).param("b", batch);
-        return address == null || address.equals(NO_ADDRESS) ? s : s.param("a", address);
+        return address == null || address.equals(NO_ADDRESS) ? s : s.param("a", Clean.value(address));
     }
 
     private static String like(String q) {
@@ -384,41 +432,43 @@ public class ApiController {
 
     /** All test files plus the expected answers, for trying the bulk upload. */
     @GetMapping("/samples/pack.zip")
-    ResponseEntity<StreamingResponseBody> pack(@RequestParam(defaultValue = "15") int perScenario) {
+    ResponseEntity<Resource> pack(@RequestParam(defaultValue = "15") int perScenario) throws IOException {
         int n = Math.clamp(perScenario, 1, World.VARIANTS);
-        StreamingResponseBody body = out -> {
-            try (ZipOutputStream zip = new ZipOutputStream(out)) {
-                StringBuilder answers = new StringBuilder("file,expected_status,waiting_for,main_reason\n");
-                for (Scenario s : Scenario.values()) {
-                    for (int v = 0; v < n; v++) {
-                        zip.putNextEntry(new ZipEntry(PacketFactory.fileName(s, v)));
-                        zip.write(PacketFactory.build(s, v));
-                        zip.closeEntry();
-                        answers.append(PacketFactory.fileName(s, v)).append(',').append(s.expected).append(',')
-                                .append(s.expectedOwner == null ? "" : s.expectedOwner).append(',').append(s.expectedCode).append('\n');
-                    }
+        return zip("test-submissions.zip", downloads.get("pack " + n, out -> writePack(out, n)));
+    }
+
+    private static void writePack(OutputStream out, int n) throws IOException {
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            StringBuilder answers = new StringBuilder("file,expected_status,waiting_for,main_reason\n");
+            for (Scenario s : Scenario.values()) {
+                for (int v = 0; v < n; v++) {
+                    zip.putNextEntry(new ZipEntry(PacketFactory.fileName(s, v)));
+                    zip.write(PacketFactory.build(s, v));
+                    zip.closeEntry();
+                    answers.append(PacketFactory.fileName(s, v)).append(',').append(s.expected).append(',')
+                            .append(s.expectedOwner == null ? "" : s.expectedOwner).append(',').append(s.expectedCode).append('\n');
                 }
-                zip.putNextEntry(new ZipEntry("expected-answers.csv"));
-                zip.write(answers.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                zip.closeEntry();
             }
-        };
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/zip"))
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"test-submissions.zip\"").body(body);
+            zip.putNextEntry(new ZipEntry("expected-answers.csv"));
+            zip.write(answers.toString().getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
     }
 
     /** Hundreds of right, wrong and incomplete submissions for testing by hand, with a checklist. */
     @GetMapping("/samples/test-cases.zip")
-    ResponseEntity<StreamingResponseBody> testCases() {
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/zip"))
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"test-cases.zip\"").body(TestPack::write);
+    ResponseEntity<Resource> testCases() throws IOException {
+        return zip("test-cases.zip", downloads.get("test cases", TestPack::write));
     }
 
     /** Made-up businesses from other countries and in other languages, in many designs, with a checklist. */
     @GetMapping("/samples/foreign-test-cases.zip")
-    ResponseEntity<ClassPathResource> foreignTestCases() {
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/zip"))
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"foreign-test-cases.zip\"").body(new ClassPathResource("samples/foreign-test-cases.zip"));
+    ResponseEntity<Resource> foreignTestCases() {
+        return zip("foreign-test-cases.zip", new ClassPathResource("samples/foreign-test-cases.zip"));
+    }
+
+    private static ResponseEntity<Resource> zip(String name, Resource content) {
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/zip")).header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + "\"").body(content);
     }
 
     // ------------------------------------------------------------------- demo
@@ -427,36 +477,61 @@ public class ApiController {
 
     @PostMapping("/admin/reset")
     void reset(@RequestBody ResetRequest r) {
+        checkPin(r.pin());
+        if (!demo.resetWhenIdle()) throw new Problem(409, "Some cases are still being processed. Try again when they finish");
+    }
+
+    private static final int GUESSES = 5;
+    private int wrongPins;
+    private Instant nextGuess = Instant.MIN;
+
+    /** After every five wrong ones there is a pause, and each pause is twice as long as the last one. Otherwise a program could try them all. */
+    private synchronized void checkPin(String typed) {
         String pin = props.adminPin();
-        if (!pin.isBlank() && !MessageDigest.isEqual(pin.getBytes(), String.valueOf(r.pin()).getBytes())) {
-            throw new Problem(403, "That PIN is not right");
+        if (pin == null || pin.isBlank()) {
+            if (props.online()) throw new Problem(403, "This is switched off until the server has an ADMIN_PIN, because anyone could use it");
+            return;
         }
-        if (db.sql("select count(*) from runs where status in ('QUEUED','RUNNING')").query(Long.class).single() > 0) {
-            throw new Problem(409, "Some cases are still being processed. Try again when they finish");
+        Duration left = Duration.between(Instant.now(), nextGuess);
+        if (left.isPositive()) throw new Problem(429, "Too many wrong PINs. Try again in " + (left.toMinutes() + 1) + " min");
+        if (MessageDigest.isEqual(pin.getBytes(StandardCharsets.UTF_8), String.valueOf(typed).getBytes(StandardCharsets.UTF_8))) {
+            wrongPins = 0;
+            return;
         }
-        demo.reset();
+        if (++wrongPins % GUESSES == 0) nextGuess = Instant.now().plus(Duration.ofMinutes(1L << Math.min(6, wrongPins / GUESSES - 1)));
+        throw new Problem(403, "That PIN is not right");
     }
 
     // ---------------------------------------------------------------- helpers
 
-    private List<Upload> uploads(List<MultipartFile> files) {
+    /** Takes files in once there is room for them in the memory. Until then they wait on the disk. */
+    private <T> T take(List<MultipartFile> files, Function<List<Upload>, T> work) throws IOException {
         if (files.size() > props.maxFilesPerRequest()) throw new Problem(400, "Send at most " + props.maxFilesPerRequest() + " files at a time");
+        return Room.FILES.withBytes(files.stream().mapToLong(MultipartFile::getSize).sum(), () -> work.apply(uploads(files)));
+    }
+
+    private static List<Upload> uploads(List<MultipartFile> files) {
         return files.stream().map(f -> {
             try {
-                String name = f.getOriginalFilename() == null ? "document.pdf" : f.getOriginalFilename().replaceAll(".*[/\\\\]", "");
-                name = name.replaceAll("[\\p{Cntrl}\"]", "_");
-                return new Upload(name.length() > 120 ? name.substring(name.length() - 120) : name, f.getBytes());
+                return new Upload(safeName(f.getOriginalFilename()), f.getBytes());
             } catch (IOException e) {
                 throw new Problem(400, "A file could not be received. Try again");
             }
         }).toList();
     }
 
+    private static final int NAME = 120;
+
+    /** Only the name, without folders and without signs that do harm in a file name. Of a long one the end stays, because the kind of file is there. */
+    static String safeName(String sent) {
+        String name = sent == null ? "" : sent.substring(Math.max(sent.lastIndexOf('/'), sent.lastIndexOf('\\')) + 1).replaceAll("[\\p{Cntrl}\"]", "_");
+        name = Clean.text(name.length() > NAME ? name.substring(name.length() - NAME) : name, NAME).strip();
+        return name.isEmpty() ? "document.pdf" : name;
+    }
+
     private static ResponseEntity<byte[]> pdf(byte[] content, String name, boolean download) {
-        ContentDisposition d = (download ? ContentDisposition.attachment() : ContentDisposition.inline())
-                .filename(name, java.nio.charset.StandardCharsets.UTF_8).build();
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).header(HttpHeaders.CONTENT_DISPOSITION, d.toString())
-                .header("X-Content-Type-Options", "nosniff").body(content);
+        ContentDisposition d = (download ? ContentDisposition.attachment() : ContentDisposition.inline()).filename(name, StandardCharsets.UTF_8).build();
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).header(HttpHeaders.CONTENT_DISPOSITION, d.toString()).body(content);
     }
 
     private static String blankToNull(String s) {

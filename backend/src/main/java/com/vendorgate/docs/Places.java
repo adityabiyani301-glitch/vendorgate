@@ -11,15 +11,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import org.apache.pdfbox.Loader;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
 
 /** Finds where a value is printed on a page that contains real text. Places are parts of the page, from 0 to 1: top, left, bottom, right. */
 public final class Places {
 
-    private record Glyph(String text, double x0, double y0, double x1, double y1, double base, double size) {}
+    /** @param plain only its letters and digits, in small letters */
+    private record Glyph(String text, String plain, double x0, double y0, double x1, double y1, double base, double size) {}
 
     /** Letters that stand together, without a wide gap between them. */
     private record Piece(String text, List<Glyph> glyphs) {}
@@ -28,35 +26,35 @@ public final class Places {
     public record Pair(String label, String value, double[] box) {}
 
     private final List<List<Piece>> lines = new ArrayList<>();
+    /** "+49" and "(040)" begin with a sign that is not searched for. */
+    private final List<Glyph> signs = new ArrayList<>();
     private float width = 1, height = 1;
 
     /** Null for a page without text, such as a scan. */
     public static Places of(byte[] pdf, int page) throws IOException {
-        try (PDDocument doc = Loader.loadPDF(pdf)) {
+        return SafePdf.open(pdf, doc -> {
             if (page < 1 || page > doc.getNumberOfPages() || !TextReader.hasText(doc, page)) return null;
             Places p = new Places();
             List<Glyph> all = new ArrayList<>();
-            PDFTextStripper reader = new PDFTextStripper() {
+            new SafePdf.Text(page) {
                 @Override
                 protected void writeString(String text, List<TextPosition> positions) {
                     for (TextPosition t : positions) {
                         if (t.getUnicode() == null || t.getUnicode().isBlank()) continue;
                         double h = Math.max(t.getHeightDir(), t.getFontSizeInPt() * 0.7);
-                        all.add(new Glyph(t.getUnicode(), t.getXDirAdj(), t.getYDirAdj() - h, t.getXDirAdj() + t.getWidthDirAdj(), t.getYDirAdj() + h * 0.25, t.getYDirAdj(), Math.max(4, t.getFontSizeInPt())));
+                        all.add(new Glyph(t.getUnicode(), plain(t.getUnicode()), t.getXDirAdj(), t.getYDirAdj() - h, t.getXDirAdj() + t.getWidthDirAdj(), t.getYDirAdj() + h * 0.25, t.getYDirAdj(), Math.max(4, t.getFontSizeInPt())));
                         p.width = t.getPageWidth();
                         p.height = t.getPageHeight();
                     }
                 }
-            };
-            reader.setStartPage(page);
-            reader.setEndPage(page);
-            reader.getText(doc);
+            }.getText(doc);
             p.arrange(all);
             return p;
-        }
+        });
     }
 
     private void arrange(List<Glyph> all) {
+        all.stream().filter(g -> "+(".contains(g.text())).forEach(signs::add);
         all.sort(Comparator.comparingDouble(Glyph::base));
         List<List<Glyph>> rows = new ArrayList<>();
         for (Glyph g : all) {
@@ -138,6 +136,7 @@ public final class Places {
         return Math.abs(a[0] + a[2] - b[0] - b[2]) / 2 + Math.abs(a[1] - b[1]) / 4;
     }
 
+    /** Longer texts are not searched for, and "1" can be on a page a thousand times. */
     private static final int MOST = 400;
 
     private List<double[]> search(List<List<Piece>> where, String wanted, double before) {
@@ -148,14 +147,12 @@ public final class Places {
         for (List<Piece> line : where) {
             for (Piece piece : line) {
                 for (Glyph g : piece.glyphs()) {
-                    for (char c : plain(g.text()).toCharArray()) {
-                        text.append(c);
-                        at.add(g);
-                    }
+                    text.append(g.plain());
+                    for (int n = 0; n < g.plain().length(); n++) at.add(g);
                 }
             }
         }
-        for (int i = text.indexOf(wanted); i >= 0; i = text.indexOf(wanted, i + 1)) {
+        for (int i = text.indexOf(wanted); i >= 0 && out.size() < MOST; i = text.indexOf(wanted, i + 1)) {
             double x0 = 1e9, y0 = 1e9, x1 = 0, y1 = 0;
             for (Glyph g : at.subList(i, i + wanted.length())) {
                 x0 = Math.min(x0, g.x0());
@@ -163,11 +160,9 @@ public final class Places {
                 x1 = Math.max(x1, g.x1());
                 y1 = Math.max(y1, g.y1());
             }
-            // "+49" and "(040)" begin with a sign that was not searched for.
             Glyph first = at.get(i);
             double start = x0;
-            for (List<Piece> line : where) for (Piece piece : line) for (Glyph g : piece.glyphs())
-                if ("+(".contains(g.text()) && Math.abs(g.base() - first.base()) < 2 && g.x1() <= start + 1 && g.x1() > start - 4) x0 = Math.min(x0, g.x0());
+            for (Glyph g : signs) if (Math.abs(g.base() - first.base()) < 2 && g.x1() <= start + 1 && g.x1() > start - 4) x0 = Math.min(x0, g.x0());
             out.add(box(x0 - before, y0 - 2, x1 + 3, y1 + 2));
         }
         return out;
@@ -237,7 +232,7 @@ public final class Places {
             String first = line.getFirst().text().strip();
             if (line.size() < 2 || TextReader.isLabel(type, first) || first.length() > 60 || first.matches("(?i)authorised signature.*|date|pay|page \\d.*|[\\W\\d]+")) continue;
             List<Glyph> value = line.subList(1, line.size()).stream().flatMap(p -> p.glyphs().stream()).toList();
-            String text = String.join(" ", line.subList(1, line.size()).stream().map(Piece::text).toList()).strip();
+            String text = Clean.text(String.join(" ", line.subList(1, line.size()).stream().map(Piece::text).toList()), 1000).strip();
             Glyph a = value.getFirst(), b = value.getLast();
             out.add(new Pair(first.replaceFirst("\\s*:$", ""), text, box(a.x0() - 3, a.y0() - 2, b.x1() + 3, a.y1() + 2)));
         }

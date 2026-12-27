@@ -5,7 +5,9 @@ import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
 import com.vendorgate.docs.AiReader;
 import com.vendorgate.docs.Marks;
 import com.vendorgate.docs.Marks.Kind;
+import com.vendorgate.model.Model.Detail;
 import com.vendorgate.model.Model.DocRead;
+import com.vendorgate.model.Model.Doubt;
 import com.vendorgate.model.Model.Mark;
 import com.vendorgate.model.Model.ReadResult;
 import com.vendorgate.rules.Packet;
@@ -13,6 +15,7 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,10 +32,11 @@ public class MarkCheck {
      * @param form     what is on the form, or null
      * @param original what the database holds, or null
      * @param seen     true when AI pointed at it, so it is certainly there
+     * @param doubt    why it may be no signature at all, or null
      */
-    record Compared(Kind kind, BufferedImage form, BufferedImage original, double score, boolean seen) {
+    record Compared(Kind kind, BufferedImage form, BufferedImage original, double score, boolean seen, Doubt doubt) {
         Compared(Kind kind, BufferedImage form, BufferedImage original, double score) {
-            this(kind, form, original, score, false);
+            this(kind, form, original, score, false, null);
         }
 
         /** Whether the form has it. A stamp that was pointed at counts, even if the first reading missed it. */
@@ -45,7 +49,7 @@ public class MarkCheck {
         }
 
         Mark mark() {
-            return new Mark(kind.field, original != null, form != null, percent(score), percent(kind.same), same());
+            return new Mark(kind.field, original != null, form != null, percent(score), percent(kind.same), same(), doubt);
         }
 
         private static int percent(double share) {
@@ -66,15 +70,17 @@ public class MarkCheck {
     List<Compared> compare(UUID caseId, int round, Packet p, String pan) {
         DocRead form = p.doc(REGISTRATION_FORM);
         if (form == null || form.page() < 1 || "unreadable".equals(form.legibility())) return List.of();
-        List<byte[]> file = db.sql("""
-                select content from case_files where case_id = :c and round <= :r and file_name = :f
+        record File(byte[] content, int pages) {}
+        File file = db.sql("""
+                select content, pages from case_files where case_id = :c and round <= :r and file_name = :f
                 order by round desc, uploaded_at desc limit 1""").param("c", caseId).param("r", round).param("f", form.fileName())
-                .query((rs, i) -> rs.getBytes(1)).list();
-        if (file.isEmpty()) return List.of();
+                .query((rs, i) -> new File(rs.getBytes(1), rs.getInt(2))).optional().orElse(null);
+        if (file == null) return List.of();
+        byte[] pdf = file.content();
         List<Compared> out = new ArrayList<>();
         try {
-            Marks.Layout layout = Marks.layout(file.getFirst(), form.page());
-            Map<String, BufferedImage> pointed = null;
+            Marks.Layout layout = Marks.layout(pdf, form.page());
+            Map<Integer, Map<String, double[]>> pointed = new HashMap<>();
             for (Kind kind : Kind.values()) {
                 BufferedImage onForm, original = null;
                 List<byte[]> held = pan == null ? List.of() : db.sql("select image from specimens where pan = :p and kind = :k")
@@ -82,14 +88,24 @@ public class MarkCheck {
                 if (!held.isEmpty()) original = Marks.image(held.getFirst());
                 // Only businesses with our own form have a specimen, so a scan of theirs has the marks in the usual place.
                 boolean ours = layout == Marks.Layout.OURS || layout == Marks.Layout.PICTURE && original != null;
+                Doubt doubt = null;
                 if (ours) {
-                    onForm = Marks.cut(file.getFirst(), form.page(), kind).orElse(null);
+                    onForm = Marks.cut(pdf, form.page(), kind).orElse(null);
                 } else {
-                    if (pointed == null) pointed = pointed(file.getFirst(), form.page());
-                    onForm = pointed.get(kind.field);
+                    // A form can go on overleaf, and then the signature is mostly on its last page.
+                    int listed = p.details(form).stream().filter(d -> kind.field.equals(d.field()) && d.value() != null).mapToInt(Detail::page).findFirst().orElse(0), page = listed > 0 ? listed : form.page();
+                    if (!pointed.containsKey(page)) pointed.put(page, places(pdf, page));
+                    Map<String, double[]> there = pointed.get(page);
+                    double[] place = there == null ? null : there.get(kind.field);
+                    onForm = place == null ? null : Marks.cut(pdf, page, Map.of(kind.field, place)).get(kind.field);
+                    if (kind == Kind.SIGNATURE && original == null) {
+                        boolean onlyPage = Math.min(p.lastPage(form), file.pages()) <= form.page();
+                        if (onForm != null) doubt = Marks.typed(pdf, page, place) ? Doubt.TYPED : null;
+                        else if (there != null && (listed > 0 || onlyPage)) doubt = Doubt.NOT_THERE;
+                    }
                 }
                 double score = onForm == null || original == null ? 0 : Marks.similarity(ours ? onForm : Marks.grey(onForm), original);
-                out.add(new Compared(kind, onForm, original, score, !ours && onForm != null));
+                out.add(new Compared(kind, onForm, original, score, !ours && onForm != null, doubt));
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -97,13 +113,13 @@ public class MarkCheck {
         return out;
     }
 
-    /** The marks on a form in any other layout. Without AI there is no picture, which never decides anything. */
-    private Map<String, BufferedImage> pointed(byte[] pdf, int page) throws IOException {
+    /** Where the marks are on a form in any other layout, or null without AI. Then there is no picture, which never decides anything. */
+    private Map<String, double[]> places(byte[] pdf, int page) {
         try {
-            return Marks.cut(pdf, page, ai.findMarks(pdf, page));
+            return ai.findMarks(pdf, page);
         } catch (AiReader.Unavailable e) {
             log.info("No picture of the signature and stamp: {}", e.getMessage());
-            return Map.of();
+            return null;
         }
     }
 

@@ -1,6 +1,7 @@
 package com.vendorgate.web;
 
 import com.vendorgate.docs.AnyScript;
+import com.vendorgate.docs.Limits;
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -54,6 +55,8 @@ final class ReportPdf implements AutoCloseable {
             "READ", new Look("ONLY READ", SOFT, false), "BLANK", new Look("EMPTY", SOFT, false));
     /** More would make the report too large to send. */
     private static final int MOST_PAGES = 30;
+    /** Some pages take many seconds to draw. After this long, the rest is left out. */
+    private static final long PICTURES_NANOS = 60_000_000_000L;
 
     @SuppressWarnings("unchecked")
     private void details(Map<String, Object> sheet, Pages pages) throws IOException {
@@ -78,12 +81,21 @@ final class ReportPdf implements AutoCloseable {
             }
         }
         int drawn = 0;
+        long end = System.nanoTime() + PICTURES_NANOS;
         for (Map<String, Object> d : docs) {
             if (d.get("fileId") == null) continue;
             for (int page = (Integer) d.get("firstPage"); page <= (Integer) d.get("lastPage") && drawn < MOST_PAGES; page++, drawn++) {
                 newPage();
                 paragraph(bold, 11, INK, LEFT, d.get("title") + ", page " + page + " of " + d.get("fileName"));
-                PDImageXObject image = JPEGFactory.createFromByteArray(doc, pages.picture((UUID) d.get("fileId"), page));
+                PDImageXObject image;
+                try {
+                    if (System.nanoTime() > end) throw new IOException("No time left");
+                    image = JPEGFactory.createFromByteArray(doc, pages.picture((UUID) d.get("fileId"), page));
+                } catch (IOException | Limits.Unreadable | Limits.Busy e) {
+                    // The list above is complete without the picture.
+                    paragraph(regular, 10, SOFT, LEFT, "This page could not be drawn for the report. Open the file on the page of the case to see it.");
+                    continue;
+                }
                 float scale = Math.min((RIGHT - LEFT) / image.getWidth(), (y - BOTTOM) / image.getHeight()), w = image.getWidth() * scale, h = image.getHeight() * scale, top = y + 6;
                 c.drawImage(image, LEFT, top - h, w, h);
                 c.setStrokingColor(new Color(200, 200, 200));
@@ -229,13 +241,22 @@ final class ReportPdf implements AutoCloseable {
         }
     }
 
+    /** More than ever fit on one line. */
+    private static final int MOST_LETTERS = 300;
+
     private List<String> wrap(PDFont font, float size, float width, String s) throws IOException {
         List<String> lines = new ArrayList<>();
         StringBuilder line = new StringBuilder();
         for (String word : s.split(" ")) {
-            while (width(font, size, word) > width) { // a single very long word
-                int cut = word.length();
-                while (cut > 1 && width(font, size, word.substring(0, cut)) > width) cut--;
+            while (word.length() > MOST_LETTERS || width(font, size, word) > width) { // a single very long word
+                int cut = 1, most = Math.min(word.length(), MOST_LETTERS);
+                while (cut < most) {
+                    int half = (cut + most + 1) / 2;
+                    if (width(font, size, word.substring(0, half)) <= width) cut = half;
+                    else most = half - 1;
+                }
+                // Never between the two halves of a letter
+                if (cut > 1 && Character.isHighSurrogate(word.charAt(cut - 1))) cut--;
                 if (!line.isEmpty()) lines.add(line.toString());
                 line.setLength(0);
                 lines.add(word.substring(0, cut));

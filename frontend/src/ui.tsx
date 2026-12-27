@@ -42,6 +42,16 @@ export const pathOf = (f: File) => (folderOf(f) ? `${folderOf(f)}/${f.name}` : f
 /** For a file that takes the place of another one. */
 export const keepFolder = (from: File, to: File) => { const where = folders.get(from); if (where !== undefined) folders.set(to, where) }
 
+const MB = 1024 * 1024
+/** The same limits as on the server. Without them, a large file is sent for minutes before it is refused. */
+export const isTooLarge = (f: File) => f.size > 10 * MB
+/** For files that are sent in one go. */
+export function sizeProblem(files: File[]): string | null {
+  const large = files.find(isTooLarge)
+  if (large) return `${pathOf(large)} has ${Math.ceil(large.size / MB)} MB. Each file can be up to 10 MB.`
+  return files.reduce((n, f) => n + f.size, 0) > 58 * MB ? 'These files are too large to be sent in one go. Together they can have up to 58 MB.' : null
+}
+
 /** Files that the computer puts into folders by itself. */
 const isOwnFile = (f: File) => !/^(\.|~\$|thumbs\.db$|desktop\.ini$)/i.test(f.name)
 
@@ -91,9 +101,15 @@ export function DropZone({ onFiles, hint, folder = false }: { onFiles: (f: File[
   )
 }
 
-/** Links open on this website, whatever address the email was written with. */
+/**
+ * The link to a vendor's own page opens on this website, whatever address the email was written with. Any other address
+ * stays plain text, because it can come from a paper that somebody sent in.
+ */
 export function EmailBody({ text }: { text: string }) {
-  return <pre>{text.split(/(https?:\/\/\S+)/).map((part, i) => (i % 2 ? <a key={i} href={part.replace(/^https?:\/\/[^/]+/, '')}>{part}</a> : part))}</pre>
+  return <pre>{text.split(/(https?:\/\/\S+)/).map((part, i) => {
+    const own = i % 2 ? part.match(/^https?:\/\/[^/]+(\/respond\/[0-9a-f]+)/)?.[1] : null
+    return own ? <a key={i} href={own}>{part}</a> : part
+  })}</pre>
 }
 
 type Look = [cls: string, icon: typeof Check, word: string]
@@ -119,8 +135,12 @@ export function CopyNote({ m }: { m: Email }) {
   )
 }
 
+/** What this browser remembers. Some browsers are set to remember nothing, and then even asking is an error. */
+export const remembered = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
+export const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* then it is typed in again next time */ } }
+
 /** Remembers the reviewer's name on this computer. */
 export function useReviewer(): [string, (s: string) => void] {
-  const [name, set] = useState(() => localStorage.getItem('reviewer') ?? '')
-  return [name, (s) => { set(s); localStorage.setItem('reviewer', s) }]
+  const [name, set] = useState(() => remembered('reviewer') ?? '')
+  return [name, (s) => { set(s); remember('reviewer', s) }]
 }

@@ -1,6 +1,11 @@
 package com.vendorgate.synth;
 
+import com.vendorgate.model.Model.Detail;
+import com.vendorgate.model.Model.DocRead;
+import com.vendorgate.model.Model.Look;
 import com.vendorgate.model.Model.Vendor;
+import com.vendorgate.rules.Readings;
+import com.vendorgate.rules.RuleEngine;
 import java.util.List;
 
 /** Lets tests draw a packet with someone else's signature or stamp, or with white noise on it. */
@@ -26,6 +31,12 @@ public final class TestPacket {
         d.bankProof = bankProof;
         d.blank(fields);
         return PacketFactory.build(d, pages, 1);
+    }
+
+    /** A second look at a file that finds the same numbers as the first one. */
+    public static Look sameAgain(String fileName, List<DocRead> docs) {
+        return new Look(fileName, docs.stream().flatMap(d -> Readings.DECIDING.stream().filter(f -> d.get(f) != null)
+                .map(f -> new Detail(d.page(), RuleEngine.label(f), null, d.get(f), f, "VENDOR", "clear", null))).toList(), List.of(), "AI");
     }
 
     /** A business that is in none of the records. */

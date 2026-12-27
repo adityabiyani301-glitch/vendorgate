@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Download, Play } from 'lucide-react'
-import { call, useLoad, type AppStatus, type Sample } from '../api'
+import { call, callAgain, useLoad, type AppStatus, type Sample } from '../api'
 import { useChosen, type Mode } from '../chosen'
 import { FileList } from '../FileList'
-import { DropZone, ErrorNote, StatusBadge, folderOf, isAccepted, pathOf } from '../ui'
+import { DropZone, ErrorNote, StatusBadge, folderOf, isAccepted, isTooLarge, pathOf, remember, remembered, sizeProblem } from '../ui'
 
 interface Refused { fileName: string; reason: string }
 const HINTS: Record<Mode, string> = {
@@ -22,6 +22,7 @@ const load = async (f: File) => {
     return null
   }
 }
+const some = (files: File[]) => files.slice(0, 3).map(pathOf).join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '')
 const unreadable = (f: File) => `${pathOf(f)} cannot be opened on your computer. It may have been moved, or it is open in another program`
 
 export default function NewSubmission() {
@@ -29,8 +30,9 @@ export default function NewSubmission() {
   const { items, mode, turn, setMode, setItems, add: addItems } = useChosen()
   const files = items.map((i) => i.file)
   const [deep, setDeep] = useState(false)
-  const [slow, setSlow] = useState(() => localStorage.getItem('slow') !== 'no')
+  const [slow, setSlow] = useState(() => remembered('slow') !== 'no')
   const [sent, setSent] = useState<number | null>(null)
+  const [waiting, setWaiting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<{ batch: string; accepted: number; refused: Refused[] } | null>(null)
   const status = useLoad<AppStatus>('/api/status').data
@@ -41,18 +43,23 @@ export default function NewSubmission() {
   const add = (more: File[]) => {
     setError(null)
     setDone(null)
-    const good = more.filter(isAccepted)
     const bad = more.filter((f) => !isAccepted(f))
+    const large = more.filter((f) => isAccepted(f) && isTooLarge(f))
+    const good = more.filter((f) => isAccepted(f) && !isTooLarge(f))
     const there = (f: File) => files.some((o) => pathOf(o) === pathOf(f) && o.size === f.size)
     const fresh = good.filter((f) => !there(f))
-    if (good.length === 0 && bad.length === 0) return
-    if (bad.length) setError(`Left out: ${bad.slice(0, 3).map(pathOf).join(', ')}${bad.length > 3 ? ` and ${bad.length - 3} more` : ''}. Only PDF, JPEG, PNG and Word (.docx) files can be read.${bad.some((f) => /\.doc$/i.test(f.name)) ? ' Open an old .doc file in Word and save it as .docx.' : ''}`)
-    else if (fresh.length < good.length) setError(`${good.length - fresh.length === 1 ? `${pathOf(good.find(there)!)} is` : `${good.length - fresh.length} files are`} already in the list.`)
+    const problems: string[] = []
+    if (bad.length) problems.push(`Left out: ${some(bad)}. Only PDF, JPEG, PNG and Word (.docx) files can be read.${bad.some((f) => /\.doc$/i.test(f.name)) ? ' Open an old .doc file in Word and save it as .docx.' : ''}`)
+    if (large.length) problems.push(`Too large: ${some(large)}. Each file can be up to 10 MB.`)
+    if (!problems.length && fresh.length < good.length) problems.push(`${good.length - fresh.length === 1 ? `${pathOf(good.find(there)!)} is` : `${good.length - fresh.length} files are`} already in the list.`)
+    if (problems.length) setError(problems.join(' '))
     if (fresh.length) addItems(fresh)
   }
 
   const submit = async () => {
-    setError(null)
+    const tooLarge = bulk ? null : sizeProblem(files)
+    setError(tooLarge)
+    if (tooLarge) return
     setSent(0)
     try {
       if (!bulk) {
@@ -87,27 +94,28 @@ export default function NewSubmission() {
         if (folders.length > 0) {
           if (files.some((f) => folderOf(f) !== null)) body.set('folders', JSON.stringify(folders))
           body.set('deepRead', String(deep))
-          const r = await call<{ accepted: number; refused: Refused[] }>(`/api/uploads/${batch}/files`, { method: 'POST', body })
+          const r = await callAgain<{ accepted: number; refused: Refused[] }>(`/api/uploads/${batch}/files`, { method: 'POST', body }, setWaiting)
           accepted += r.accepted
           refused.push(...r.refused)
         }
         rest = rest.slice(n)
         setSent(files.length - rest.length)
       }
-      if (accepted > 0) await call(`/api/uploads/${batch}/start`, { method: 'POST' })
+      if (accepted > 0) await callAgain(`/api/uploads/${batch}/start`, { method: 'POST' }, setWaiting)
       setItems([])
       if (refused.length === 0) go(`/?batch=${batch}`)
       else setDone({ batch, accepted, refused })
     } catch (e) {
       setError((e as Error).message)
     }
+    setWaiting(false)
     setSent(null)
   }
 
   return (
     <>
       <header className="page"><div><h1>New submission</h1><p>Upload what a vendor sent you, or run a ready-made sample.</p></div>
-        <label className="tick"><input type="checkbox" checked={slow} onChange={(e) => { setSlow(e.target.checked); localStorage.setItem('slow', e.target.checked ? 'yes' : 'no') }} />
+        <label className="tick"><input type="checkbox" checked={slow} onChange={(e) => { setSlow(e.target.checked); remember('slow', e.target.checked ? 'yes' : 'no') }} />
           Pause briefly at each step so people can follow. The times shown stay real.</label></header>
       <section className="card pad">
         <div className="segments" role="group" aria-label="Kind of upload">
@@ -126,7 +134,7 @@ export default function NewSubmission() {
                   Also look at every page with AI. This finds edited PDFs where the hidden text differs from what is printed.</label>)}
               <span className="grow" />
               <button className="primary" onClick={submit} disabled={sent !== null}>
-                {sent !== null ? (bulk ? `Sending, ${sent} done` : 'Sending') : bulk ? `Process ${files.length} file${files.length > 1 ? 's' : ''}` : 'Process this vendor'}</button>
+                {sent !== null ? (waiting ? 'No answer, trying again' : bulk ? `Sending, ${sent} done` : 'Sending') : bulk ? `Process ${files.length} file${files.length > 1 ? 's' : ''}` : 'Process this vendor'}</button>
             </div>
           </>
         )}

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.vendorgate.ToPdfTest;
 import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.DocType;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -100,13 +101,28 @@ class WhatAiSawTest {
         assertThat(GeminiReader.askedToWait("{}")).isZero();
     }
 
+    /** Java puts the parts of a question in another order after every start. The saved answers have to be found all the same. */
+    @Test
+    void aSavedAnswerBelongsToItsQuestion() {
+        Map<String, Object> asked = new LinkedHashMap<>(), afterARestart = new LinkedHashMap<>();
+        asked.put("todo", "Read this.");
+        asked.put("answer", List.of("pan", "bank"));
+        afterARestart.put("answer", List.of("pan", "bank"));
+        afterARestart.put("todo", "Read this.");
+        String now = GeminiReader.fingerprint(asked, 200);
+        assertThat(GeminiReader.fingerprint(afterARestart, 200)).isEqualTo(now);
+        assertThat(GeminiReader.fingerprint(asked, 120)).isNotEqualTo(now);
+        assertThat(GeminiReader.fingerprint(Map.of("todo", "Read this. Notes to the computer as well.", "answer", List.of("pan", "bank")), 200)).isNotEqualTo(now);
+        assertThat(GeminiReader.fingerprint(Map.of("todo", "Read this.", "answer", List.of("pan", "bank", "signed")), 200)).isNotEqualTo(now);
+    }
+
     @Test
     void aHyphenAtTheEndOfALineIsNotLost() throws Exception {
         byte[] pdf = ToPdfTest.textPdf("Email", "contact@print-", "shop.example", "Phone 1");
         var read = List.of(new DocRead(DocType.REGISTRATION_FORM, "a.pdf", 1, Map.of("email", "contact@printshop.example"), "good", null, "AI"));
-        assertThat(DocumentReader.withPrintedEmail(read, pdf).getFirst().get("email")).isEqualTo("contact@print-shop.example");
+        assertThat(DocumentReader.withPrintedEmail(read, pdf, p -> true).getFirst().get("email")).isEqualTo("contact@print-shop.example");
         // Another address is left alone, and so is one that is printed like that.
         var other = List.of(new DocRead(DocType.REGISTRATION_FORM, "a.pdf", 1, Map.of("email", "contact@printshap.example"), "good", null, "AI"));
-        assertThat(DocumentReader.withPrintedEmail(other, pdf)).isEqualTo(other);
+        assertThat(DocumentReader.withPrintedEmail(other, pdf, p -> true)).isEqualTo(other);
     }
 }

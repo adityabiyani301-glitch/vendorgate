@@ -2,6 +2,7 @@ package com.vendorgate.cases;
 
 import com.vendorgate.config.AppProperties;
 import com.vendorgate.model.Model.Finding;
+import com.vendorgate.rules.Packet;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -42,17 +43,19 @@ public class Reminders {
     private final CaseService cases;
     private final Pipeline pipeline;
     private final MailService mail;
+    private final DbReference reference;
     private final Duration after;
     private final int max;
     private final Duration checkEvery;
     private Instant nextCheck = Instant.MIN;
 
-    public Reminders(JdbcClient db, TransactionTemplate tx, CaseService cases, Pipeline pipeline, MailService mail, AppProperties props) {
+    public Reminders(JdbcClient db, TransactionTemplate tx, CaseService cases, Pipeline pipeline, MailService mail, DbReference reference, AppProperties props) {
         this.db = db;
         this.tx = tx;
         this.cases = cases;
         this.pipeline = pipeline;
         this.mail = mail;
+        this.reference = reference;
         this.after = props.reminders().after();
         this.max = props.reminders().max();
         // Looking often is fine on a local database. A free online database should be left alone long enough to go to sleep.
@@ -114,8 +117,9 @@ public class Reminders {
         List<String> asks = cases.findings(id).stream().map(Finding::vendorMessage).filter(Objects::nonNull).distinct().toList();
         if (asks.isEmpty()) return false;
         var c = db.sql("select ref, respond_token, vendor_name from cases where id = :c").param("c", id).query().singleRow();
-        MailService.Message m = mail.reminder((String) c.get("ref"), (String) c.get("respond_token"), (String) c.get("vendor_name"),
-                due.toAddress(), asks, due.sent() + 1);
+        Packet p = cases.packet(id);
+        String name = MailService.greeted((String) c.get("vendor_name"), reference.known(p).orElse(null), reference.original(p, id).orElse(null));
+        MailService.Message m = mail.reminder((String) c.get("ref"), (String) c.get("respond_token"), name, due.toAddress(), asks, due.sent() + 1);
         pipeline.audit(id, "System", "EMAIL_REMINDER", mail.deliver(id, m));
         return true;
     }

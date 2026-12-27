@@ -22,7 +22,6 @@ import javax.imageio.ImageReadParam;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 import javax.xml.parsers.DocumentBuilderFactory;
-import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -32,7 +31,6 @@ import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.apache.pdfbox.pdmodel.graphics.image.JPEGFactory;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.rendering.ImageType;
-import org.apache.pdfbox.rendering.PDFRenderer;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
@@ -46,7 +44,7 @@ public final class ToPdf {
     public enum Kind { PDF, JPEG, PNG, WORD }
 
     /** The message continues the file name, as in "scan.png is damaged". */
-    public static final class Refused extends Exception {
+    public static final class Refused extends IOException {
         Refused(String message) {
             super(message);
         }
@@ -54,9 +52,14 @@ public final class ToPdf {
 
     public record Result(byte[] pdf, int pages) {}
 
-    private static final int LONGEST_SIDE = 2500;
-    private static final long MOST_PIXELS = 120_000_000L;
-    private static final long MOST_UNZIPPED = 80_000_000L;
+    private static final int LONGEST_SIDE = 2500, MOST_SIDE = 30_000;
+    private static final long MOST_PIXELS = 120_000_000L, HEAP = Runtime.getRuntime().maxMemory();
+    /** This kind of JPEG has to be in memory as a whole, with six bytes for every pixel. */
+    private static final long MOST_PROGRESSIVE = Math.clamp(HEAP / 20, 12_000_000, 40_000_000);
+    private static final long MOST_UNZIPPED = Math.clamp(HEAP / 5, 40_000_000, 80_000_000);
+    /** Text and tables. It takes many times this in memory. */
+    private static final long MOST_XML = Math.clamp(HEAP / 40, 5_000_000, 12_000_000);
+    private static final int MOST_PARTS = 5000, MOST_PASSES = 100;
 
     /** Looks at the content, because the name of a file can be wrong. */
     public static Kind kind(byte[] b) throws Refused {
@@ -77,36 +80,64 @@ public final class ToPdf {
     }
 
     public static Result convert(byte[] file, Kind kind, int maxPages) throws Refused {
-        try (PDDocument doc = new PDDocument()) {
-            if (kind == Kind.WORD) new Word(doc, maxPages).write(unzip(file));
-            else photo(doc, decode(file));
-            doc.setDocumentId(1L); // otherwise the time of day would be part of the file
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            doc.save(out);
-            return new Result(out.toByteArray(), doc.getNumberOfPages());
-        } catch (IOException | RuntimeException | StackOverflowError e) {
+        try {
+            return Limits.within(Limits.SECONDS, () -> {
+                try (PDDocument doc = new PDDocument()) {
+                    if (kind == Kind.WORD) new Word(doc, maxPages).write(unzip(file));
+                    else photo(doc, decode(file));
+                    doc.setDocumentId(1L); // otherwise the time of day would be part of the file
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    doc.save(out);
+                    return new Result(out.toByteArray(), doc.getNumberOfPages());
+                }
+            });
+        } catch (Refused | Limits.Busy e) {
+            throw e;
+        } catch (Limits.TooHeavy e) {
+            if (!e.always) throw new Limits.Busy();
+            throw new Refused(SafePdf.HEAVY);
+        } catch (IOException | RuntimeException e) {
             throw new Refused("is damaged and cannot be opened");
         }
     }
 
     // ---------------------------------------------------------------- pictures
 
-    /** The same pages as pictures, so whoever reads them sees only what is visible. */
-    static byte[] asPictures(byte[] pdf) throws IOException {
-        try (PDDocument from = Loader.loadPDF(pdf); PDDocument doc = new PDDocument()) {
-            PDFRenderer r = new PDFRenderer(from);
-            for (int i = 0; i < from.getNumberOfPages(); i++) photo(doc, r.renderImageWithDPI(i, 180, ImageType.RGB));
-            doc.setDocumentId(1L);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            doc.save(out);
-            return out.toByteArray();
-        }
+    static final int SEEN_DPI = 200;
+
+    /**
+     * What AI gets of a file. It would also read words that nobody can see: white ones, tiny ones, words beside the page,
+     * under a picture or on a hidden layer. So it gets pictures of the pages, drawn by the same program as those on the screen.
+     */
+    static byte[] asSeen(byte[] pdf) throws IOException {
+        return asSeen(pdf, 1, Integer.MAX_VALUE);
+    }
+
+    static byte[] asSeen(byte[] pdf, int first, int last) throws IOException {
+        return SafePdf.open(pdf, from -> {
+            try (PDDocument doc = new PDDocument()) {
+                for (int i = first; i <= Math.min(last, from.getNumberOfPages()); i++) {
+                    SafePdf.Drawn page = SafePdf.draw(from, i, SEEN_DPI, ImageType.RGB);
+                    // AI would take the gap for an empty place, and nobody would know that something is missing.
+                    if (!page.complete()) throw new IOException("A picture on page " + i + " cannot be shown");
+                    BufferedImage image = page.image();
+                    // In the shape of the page, because AI also says where things stand on it.
+                    photo(doc, image, new PDRectangle(image.getWidth() * 72f / SEEN_DPI, image.getHeight() * 72f / SEEN_DPI));
+                }
+                doc.setDocumentId(1L);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                doc.save(out);
+                return out.toByteArray();
+            }
+        });
     }
 
     /** Fills the page, so a scan of a whole form ends up with everything in its usual place. */
     private static void photo(PDDocument doc, BufferedImage image) throws IOException {
-        PDRectangle size = image.getWidth() > image.getHeight()
-                ? new PDRectangle(PDRectangle.A4.getHeight(), PDRectangle.A4.getWidth()) : PDRectangle.A4;
+        photo(doc, image, image.getWidth() > image.getHeight() ? new PDRectangle(PDRectangle.A4.getHeight(), PDRectangle.A4.getWidth()) : PDRectangle.A4);
+    }
+
+    private static void photo(PDDocument doc, BufferedImage image, PDRectangle size) throws IOException {
         PDPage page = new PDPage(size);
         doc.addPage(page);
         float scale = Math.min(size.getWidth() / image.getWidth(), size.getHeight() / image.getHeight());
@@ -116,8 +147,40 @@ public final class ToPdf {
         }
     }
 
+    private static final String TOO_LARGE = "is too large a picture. Save it with fewer pixels and try again";
+
+    /**
+     * Looks at the size that a JPEG claims to have, before anything is decoded. A few hundred bytes can claim to be a
+     * picture that fills the whole memory.
+     */
+    static void jpegFits(byte[] b) {
+        for (int at = 0; at + 9 < b.length; at++) {
+            int kind = b[at + 1] & 0xFF;
+            if (b[at] != (byte) 0xFF || kind == 0xFF || kind <= 1 || kind >= 0xD0 && kind <= 0xD9) continue;
+            if (kind == 0xDA) { // the picture itself starts here
+                // It can be sent in several passes over the whole picture. Ten are normal, and thousands take hours.
+                int passes = 0;
+                for (int i = at; i + 1 < b.length; i++) if (b[i] == (byte) 0xFF && b[i + 1] == (byte) 0xDA && ++passes > MOST_PASSES) throw Growth.heavy("A picture in it has too many passes");
+                return;
+            }
+            if (kind >= 0xC0 && kind <= 0xCF && kind != 0xC4 && kind != 0xC8 && kind != 0xCC) {
+                long h = number(b, at + 5, 2, false), w = number(b, at + 7, 2, false);
+                boolean progressive = (kind & 3) == 2;
+                if (w * h > (progressive ? MOST_PROGRESSIVE : MOST_PIXELS)) throw Growth.heavy("A picture in it is too large");
+            }
+            at += 1 + number(b, at + 2, 2, false);
+        }
+    }
+
     /** Upright, on white, and no larger than needed to read small print. */
-    private static BufferedImage decode(byte[] b) throws IOException, Refused {
+    private static BufferedImage decode(byte[] b) throws IOException {
+        if (starts(b, 0xFF, 0xD8, 0xFF)) {
+            try {
+                jpegFits(b);
+            } catch (Limits.TooHeavy e) {
+                throw new Refused(TOO_LARGE);
+            }
+        }
         try (ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(b))) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
             if (!readers.hasNext()) throw new Refused("is damaged and cannot be opened");
@@ -125,8 +188,7 @@ public final class ToPdf {
             try {
                 reader.setInput(in, true);
                 int w = reader.getWidth(0), h = reader.getHeight(0);
-                // Checked before decoding: a tiny file can claim to be a picture that fills the whole memory.
-                if ((long) w * h > MOST_PIXELS) throw new Refused("is too large a picture. Save it with fewer pixels and try again");
+                if ((long) w * h > MOST_PIXELS || Math.max(w, h) > MOST_SIDE) throw new Refused(TOO_LARGE);
                 ImageReadParam p = reader.getDefaultReadParam();
                 int step = Math.max(1, Math.max(w, h) / LONGEST_SIDE);
                 p.setSourceSubsampling(step, step, 0, 0);
@@ -200,16 +262,23 @@ public final class ToPdf {
 
     // -------------------------------------------------------------------- Word
 
-    private static Map<String, byte[]> unzip(byte[] file) throws IOException, Refused {
+    private static Map<String, byte[]> unzip(byte[] file) throws IOException {
         Map<String, byte[]> parts = new HashMap<>();
         long total = 0;
+        int count = 0;
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(file))) {
             for (ZipEntry e = zip.getNextEntry(); e != null; e = zip.getNextEntry()) {
-                if (!e.getName().startsWith("word/") || e.isDirectory()) continue;
-                byte[] part = zip.readNBytes((int) (MOST_UNZIPPED - total + 1));
-                total += part.length;
-                if (total > MOST_UNZIPPED) throw new Refused("is too large when unpacked");
-                parts.put(e.getName(), part);
+                boolean needed = e.getName().startsWith("word/") && !e.isDirectory();
+                // Parts that nobody needs are unpacked as well, just to get past them.
+                ByteArrayOutputStream part = new ByteArrayOutputStream();
+                byte[] some = new byte[1 << 14];
+                for (int n; (n = zip.read(some)) >= 0; ) {
+                    Limits.check();
+                    if ((total += n) > MOST_UNZIPPED || e.getName().endsWith(".xml") && part.size() > MOST_XML) throw new Refused("is too large when unpacked");
+                    if (needed) part.write(some, 0, n);
+                }
+                if (++count > MOST_PARTS) throw new Refused("is too large when unpacked");
+                if (needed) parts.put(e.getName(), part.toByteArray());
             }
         }
         if (!parts.containsKey("word/document.xml")) throw new Refused("is not a PDF file, and not a JPEG, PNG or Word (.docx) file either");
@@ -257,7 +326,7 @@ public final class ToPdf {
             }
         }
 
-        void write(Map<String, byte[]> files) throws IOException, Refused {
+        void write(Map<String, byte[]> files) throws IOException {
             parts = files;
             Element root = xml("word/document.xml");
             Map<String, String> main = links("document.xml");
@@ -270,7 +339,7 @@ public final class ToPdf {
         }
 
         /** Headers and footers often hold the letterhead. Each is written once. */
-        private void part(Element root, Map<String, String> main, String reference) throws IOException, Refused {
+        private void part(Element root, Map<String, String> main, String reference) throws IOException {
             Set<String> names = new LinkedHashSet<>();
             var all = root.getElementsByTagNameNS("*", reference);
             for (int i = 0; i < all.getLength(); i++) names.add(main.get(attribute((Element) all.item(i), "id")));
@@ -304,15 +373,16 @@ public final class ToPdf {
 
         // ------------------------------------------------------- reading
 
-        private void blocks(Element parent) throws IOException, Refused {
+        private void blocks(Element parent) throws IOException {
             for (Element e : children(parent)) {
+                Limits.check();
                 if (is(e, "p")) for (Item i : paragraph(e, WIDTH, 0)) draw(i);
                 else if (is(e, "tbl")) table(e);
                 else if (!ignored(e)) blocks(e);
             }
         }
 
-        private void table(Element table) throws IOException, Refused {
+        private void table(Element table) throws IOException {
             List<Float> grid = new ArrayList<>();
             for (Element g : find(table, "tblGrid")) for (Element col : find(g, "gridCol")) grid.add(points(attribute(col, "w")));
             List<Element> rows = find(table, "tr");
@@ -345,6 +415,7 @@ public final class ToPdf {
             List<Item> out = new ArrayList<>();
             if (depth > DEEPEST_TABLE) return out;
             for (Element e : children(parent)) {
+                Limits.check();
                 if (is(e, "p")) out.addAll(paragraph(e, width, depth));
                 else if (is(e, "tbl")) for (Element row : find(e, "tr")) for (Element tc : find(row, "tc")) out.addAll(inside(tc, width, depth + 1));
                 else if (!ignored(e)) out.addAll(inside(e, width, depth));
@@ -392,7 +463,9 @@ public final class ToPdf {
             BufferedImage image;
             try {
                 image = decode(b);
-            } catch (Refused | IOException | RuntimeException e) {
+            } catch (Limits.TooHeavy e) {
+                throw e;
+            } catch (IOException | RuntimeException e) {
                 out.add(new Line("[A picture that cannot be shown]"));
                 return;
             }
@@ -489,13 +562,18 @@ public final class ToPdf {
             text.setLength(0);
             StringBuilder line = new StringBuilder();
             for (String word : s.split("(?<= )")) {
-                if (!line.isEmpty() && width(line + word.stripTrailing()) > width) {
+                Limits.check();
+                // Not even with empty lines would this fit on the pages that are allowed.
+                if (out.size() > maxPages * 130) throw tooLong();
+                if (!line.isEmpty() && (word.length() > 1000 || width(line + word.stripTrailing()) > width)) {
                     out.add(new Line(line.toString().stripTrailing()));
                     line.setLength(0);
                 }
                 for (int cp : word.codePoints().toArray()) {
                     String next = Character.toString(cp);
                     if (cp != ' ' && !line.isEmpty() && width(line + next) > width) { // one word longer than the line
+                        Limits.check();
+                        if (out.size() > maxPages * 130) throw tooLong();
                         out.add(new Line(line.toString()));
                         line.setLength(0);
                     }
@@ -516,15 +594,21 @@ public final class ToPdf {
         /** Tick boxes become [X] and [ ]. A letter that no font on this computer has becomes a question mark. */
         private String printable(String s) {
             StringBuilder out = new StringBuilder();
-            s.codePoints().forEach(cp -> {
+            int narrow = 0;
+            for (int cp : s.codePoints().toArray()) {
+                int type = Character.getType(cp);
+                boolean shapes = cp == 0x200C || cp == 0x200D; // some Hindi letters need these
+                // Letters without a width of their own never fill a line. No language puts many of them together.
+                narrow = shapes || type == Character.NON_SPACING_MARK || type == Character.ENCLOSING_MARK ? narrow + 1 : 0;
+                if (narrow > 8) continue;
                 if ("\u2612\u2611\u2713\u2714\u2717\u2718\u2705".indexOf(cp) >= 0) out.append("[X]");
                 else if ("\u2610\u25A1\u25FB".indexOf(cp) >= 0) out.append("[ ]");
                 else if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) out.append(' ');
-                else if (cp == 0x200C || cp == 0x200D) out.appendCodePoint(cp); // these shape some Hindi letters
-                else if (Character.getType(cp) == Character.CONTROL || Character.getType(cp) == Character.FORMAT) return;
+                else if (shapes) out.appendCodePoint(cp);
+                else if (type == Character.CONTROL || type == Character.FORMAT) continue;
                 else if (written(cp) || AnyScript.canWrite(cp)) out.appendCodePoint(cp);
                 else out.append('?');
-            });
+            }
             return out.toString();
         }
 
@@ -537,8 +621,12 @@ public final class ToPdf {
             }
         }
 
-        private void newPage() throws IOException, Refused {
-            if (doc.getNumberOfPages() == maxPages) throw new Refused("has more than " + maxPages + " pages. The limit is " + maxPages);
+        private Refused tooLong() {
+            return new Refused("has more than " + maxPages + " pages. The limit is " + maxPages);
+        }
+
+        private void newPage() throws IOException {
+            if (doc.getNumberOfPages() == maxPages) throw tooLong();
             if (c != null) c.close();
             PDPage page = new PDPage(PDRectangle.A4);
             doc.addPage(page);
@@ -548,7 +636,7 @@ public final class ToPdf {
             y = TOP;
         }
 
-        private void draw(Item i) throws IOException, Refused {
+        private void draw(Item i) throws IOException {
             if (y - i.height() < MARGIN) newPage();
             draw(i, MARGIN, y);
             y -= i.height();
@@ -565,7 +653,7 @@ public final class ToPdf {
         }
 
         /** One table row. A row that is longer than a page continues on the next one. */
-        private void draw(List<Cell> row) throws IOException, Refused {
+        private void draw(List<Cell> row) throws IOException {
             float tallest = 0;
             for (Cell cell : row) {
                 float h = 2 * PAD;

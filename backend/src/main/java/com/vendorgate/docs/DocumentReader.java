@@ -5,6 +5,7 @@ import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.DocType;
 import com.vendorgate.model.Model.Look;
 import com.vendorgate.model.Model.ReadResult;
+import com.vendorgate.rules.Readings;
 import com.vendorgate.rules.TaxIds;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -18,6 +19,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import java.util.function.IntPredicate;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -29,12 +32,29 @@ import org.springframework.stereotype.Component;
 @Component
 public class DocumentReader {
 
-    /** @param converted true when it was not a PDF, so AI always looks at it: its layout is not one we know */
-    public record InputFile(String name, byte[] content, boolean converted) {}
+    /**
+     * @param source    gives the contents. They are only fetched when it is this file's turn
+     * @param converted true when it was not a PDF, so AI always looks at it: its layout is not one we know
+     * @param typed     true when a person has already typed in what is on it, so nobody has to be asked for that again
+     */
+    public record InputFile(String name, Supplier<byte[]> source, boolean converted, boolean typed) {
+        public InputFile(String name, byte[] content, boolean converted) {
+            this(name, () -> content, converted, false);
+        }
+
+        byte[] content() {
+            return source.get();
+        }
+
+        InputFile loaded() {
+            byte[] content = content();
+            return new InputFile(name, () -> content, converted, typed);
+        }
+    }
 
     private static final List<String> CRITICAL = List.of("pan", "gstin", "accountNumber", "ifsc");
     private static final List<String> NUMBERS = List.of("pan", "gstin", "accountNumber", "ifsc", "taxNumber", "bankCode");
-    private static final List<String> SEEN_NOT_READ = List.of("signed", "stamped");
+    private static final List<String> SEEN_NOT_READ = List.of("signed", "stamped", TextReader.TYPED);
     private static final String AI_READING = "AI reading";
     /** Starts the note about a file whose list of details is not there yet. */
     public static final String NOT_LISTED = "Not every detail was listed for ";
@@ -49,9 +69,11 @@ public class DocumentReader {
     private final Map<String, ReadResult> early = Collections.synchronizedMap(new LinkedHashMap<>() {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, ReadResult> eldest) {
-            return size() > 2000;
+            return size() > EARLY;
         }
     });
+    /** One of them takes about 50 KB. A reading that is not kept is simply made again, with the saved answers of the AI. */
+    private static final long EARLY = Math.clamp(Runtime.getRuntime().maxMemory() >> 20, 100, 2000);
 
     private static String key(InputFile f, boolean deepRead) {
         return Hashes.sha256(f.content()) + f.converted() + deepRead + f.name();
@@ -66,100 +88,173 @@ public class DocumentReader {
     }
 
     public ReadResult read(List<InputFile> files, boolean deepRead) throws IOException {
-        ReadResult known = files.size() == 1 ? early.remove(key(files.getFirst(), deepRead)) : null;
+        ReadResult known = files.size() == 1 && !early.isEmpty() ? early.remove(key(files.getFirst(), deepRead)) : null;
         return known != null ? known : readNow(files, deepRead);
     }
 
+    /** What is known so far about the files of one case. */
+    private static final class Found {
+        final List<DocRead> docs = new ArrayList<>();
+        final List<Conflict> conflicts = new ArrayList<>();
+        final List<String> notes = new ArrayList<>(), unread = new ArrayList<>();
+        final Set<String> methods = new LinkedHashSet<>();
+        final Map<String, List<String>> texts = new LinkedHashMap<>();
+        final List<Look> looks = new ArrayList<>();
+
+        void add(String fileName, String field, Map<Integer, List<String>> found) {
+            if (found.isEmpty()) return;
+            List<DocRead> more = Orders.add(docs, fileName, field, found, TextReader.READ_BY);
+            docs.clear();
+            docs.addAll(more);
+        }
+    }
+
     private ReadResult readNow(List<InputFile> files, boolean deepRead) throws IOException {
-        List<DocRead> docs = new ArrayList<>();
-        List<Conflict> conflicts = new ArrayList<>();
-        List<String> notes = new ArrayList<>(), unread = new ArrayList<>();
-        Set<String> methods = new LinkedHashSet<>();
-        Map<String, List<String>> texts = new LinkedHashMap<>();
-        List<Look> looks = new ArrayList<>();
+        Found all = new Found();
         for (InputFile f : files) {
-            TextReader.Result text = TextReader.read(f.name(), f.content());
-            notes.addAll(text.notes());
-            if (!text.docs().isEmpty()) methods.add(TextReader.READ_BY);
-            boolean unknown = text.docs().stream().anyMatch(d -> d.type() == DocType.OTHER);
-            // Letters that nobody can see. AI reads text inside a PDF as well, so it gets such a file as pictures.
-            List<HiddenText.Page> hidden = f.converted() ? List.of() : HiddenText.find(f.content());
-            boolean invisible = hidden.stream().anyMatch(h -> !h.numbers().isEmpty());
-            boolean wantsAi = deepRead || invisible || f.converted() || maybeAbroad(text.docs()) || !text.picturePages().isEmpty() || unknown || !text.complete();
-            List<DocRead> seen = null;
-            // The full list of details is asked for at the same time, so nobody waits longer for it.
-            FutureTask<Look> inspecting = wantsAi && ai.available() ? new FutureTask<>(() -> ai.inspect(f.name(), f.content(), text.pages())) : null;
-            if (inspecting != null) Thread.startVirtualThread(inspecting);
-            if (wantsAi) {
-                try {
-                    seen = ai.read(f.name(), invisible ? ToPdf.asPictures(f.content()) : f.content());
-                    // A backup model may have done the reading.
-                    methods.add(seen.isEmpty() ? ai.name() : seen.getFirst().readBy());
-                } catch (AiReader.Unavailable e) {
-                    notes.add(AI_READING + " was not used for " + f.name() + ": " + e.getMessage() + ".");
-                }
-            }
-            List<String> printed = invisible ? List.of() : text.pageTexts();
-            if (seen != null && SecondLook.needed(seen, printed)) {
-                try {
-                    List<DocRead> second = ai.readAgain(f.name(), invisible ? ToPdf.asPictures(f.content()) : f.content(), seen.getFirst().readBy());
-                    if (!second.isEmpty()) methods.add(second.getFirst().readBy());
-                    seen = SecondLook.combine(seen, second, printed);
-                } catch (AiReader.Unavailable e) {
-                    notes.add("No second " + AI_READING + " of " + f.name() + ": " + e.getMessage() + ".");
-                }
-            }
-            if (seen != null && !invisible) seen = withPrintedEmail(seen, f.content());
-            if (inspecting != null) {
-                try {
-                    Look look = inspecting.get();
-                    if (!look.details().isEmpty()) {
-                        looks.add(look);
-                        if (seen != null) seen = BothAnswers.together(withoutCustomer(seen, look), look, printed);
-                    }
-                } catch (ExecutionException e) {
-                    // The checks do not depend on it. It can be asked for again on the page of the case.
-                    if (seen != null) notes.add(NOT_LISTED + f.name() + ": " + e.getCause().getMessage() + ".");
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-            if (looks.stream().noneMatch(l -> l.fileName().equals(f.name()))) {
-                Look printedOnes = Places.look(f.name(), f.content(), text.docs());
-                if (printedOnes != null) looks.add(printedOnes);
-            }
-            if (seen == null) {
-                docs.addAll(text.docs());
-                Set<Integer> pages = new TreeSet<>(text.picturePages());
-                // A layout we do not understand is not the vendor's mistake.
-                if (!text.complete()) text.docs().stream().filter(d -> d.type() != DocType.OTHER).forEach(d -> pages.add(d.page()));
-                pages.forEach(p -> unread.add("page " + p + " of " + f.name()));
-            } else if (text.complete()) {
-                List<DocRead> both = merge(text.docs(), seen, conflicts);
-                // On our own form it is known where the pen marks have to be. An empty space there is not a signature.
-                boolean unsigned = !f.converted() && text.docs().stream().anyMatch(d -> d.type() == DocType.REGISTRATION_FORM && "no".equals(d.get("signed")));
-                docs.addAll(unsigned ? both.stream().map(d -> d.type() == DocType.REGISTRATION_FORM ? with(d, "signed", "no") : d).toList() : both);
-            } else {
-                // Not our own layout, so guessing which text belongs to which label would do harm. AI saw the page.
-                docs.addAll(seen);
-                text.docs().stream().filter(t -> t.type() != DocType.OTHER && missing(docs, t.type())).forEach(docs::add);
-            }
-            if (seen != null) texts.put(f.name(), text.pageTexts());
-            if (seen != null && !f.converted()) conflicts.addAll(misread(seen, text.pageTexts(), hidden, conflicts));
-        }
-        for (InputFile f : files) {
-            if (!texts.containsKey(f.name()) || !SecondLook.nameNeeded(docs, f.name(), texts.get(f.name()))) continue;
+            int until = all.unread.size();
             try {
-                List<DocRead> second = ai.readAgain(f.name(), f.content(), firstReader(docs, f.name()));
-                if (!second.isEmpty()) methods.add(second.getFirst().readBy());
-                List<DocRead> better = SecondLook.combineNames(docs, second, texts.get(f.name()));
-                docs.clear();
-                docs.addAll(better);
-            } catch (AiReader.Unavailable e) {
-                notes.add("No second " + AI_READING + " of " + f.name() + ": " + e.getMessage() + ".");
+                readOne(f.loaded(), deepRead, all);
+            } catch (Limits.Unreadable e) {
+                all.unread.add("all of " + f.name() + ", which " + e.is);
+            }
+            if (f.typed()) all.unread.subList(until, all.unread.size()).clear();
+        }
+        for (InputFile f : files) {
+            if (!all.texts.containsKey(f.name()) || !SecondLook.nameNeeded(all.docs, f.name(), all.texts.get(f.name()))) continue;
+            try {
+                List<DocRead> second = onRealPages(ai.readAgain(f.name(), f.content(), firstReader(all.docs, f.name())), all.texts.get(f.name()).size());
+                if (!second.isEmpty()) all.methods.add(second.getFirst().readBy());
+                List<DocRead> better = SecondLook.combineNames(all.docs, second, all.texts.get(f.name()));
+                all.docs.clear();
+                all.docs.addAll(better);
+            } catch (AiReader.Unavailable | Limits.Unreadable e) {
+                all.notes.add("No second " + AI_READING + " of " + f.name() + ": " + e.getMessage() + ".");
             }
         }
-        return new ReadResult(BothAnswers.standIn(docs, looks), conflicts, notes, unread, methods.isEmpty() ? "nobody yet" : String.join(" + ", methods), looks);
+        return new ReadResult(BothAnswers.standIn(all.docs, all.looks), all.conflicts, all.notes, all.unread, all.methods.isEmpty() ? "nobody yet" : String.join(" + ", all.methods), all.looks);
+    }
+
+    private void readOne(InputFile f, boolean deepRead, Found all) throws IOException {
+        TextReader.Result text = TextReader.read(f.name(), f.content());
+        // Letters that nobody can see, and on our own form also letters that look like others.
+        Set<Integer> byText = new TreeSet<>(), doubted = new TreeSet<>();
+        if (text.complete()) text.docs().stream().filter(d -> d.type() != DocType.OTHER).forEach(d -> byText.add(d.page()));
+        List<HiddenText.Page> hidden = f.converted() ? List.of() : HiddenText.find(f.content(), byText);
+        for (int i = 0; i < hidden.size(); i++) if (hidden.get(i).matters()) doubted.add(i + 1);
+        boolean invisible = !doubted.isEmpty();
+        all.notes.addAll(text.notes());
+        if (!text.docs().isEmpty()) all.methods.add(TextReader.READ_BY);
+        boolean unknown = text.docs().stream().anyMatch(d -> d.type() == DocType.OTHER);
+        boolean wantsAi = deepRead || invisible || f.converted() || maybeAbroad(text.docs()) || !text.picturePages().isEmpty() || unknown || !text.complete();
+        List<DocRead> seen = null;
+        // The full list of details is asked for at the same time, so nobody waits longer for it.
+        int pageCount = text.pages();
+        FutureTask<Look> inspecting = wantsAi && ai.available() ? new FutureTask<>(() -> ai.inspect(f.name(), f.content(), pageCount)) : null;
+        if (inspecting != null) Thread.startVirtualThread(inspecting);
+        if (wantsAi) {
+            try {
+                seen = onRealPages(ai.read(f.name(), f.content()), pageCount);
+                // A backup model may have done the reading.
+                all.methods.add(seen.isEmpty() ? ai.name() : seen.getFirst().readBy());
+            } catch (AiReader.Unavailable e) {
+                all.notes.add(AI_READING + " was not used for " + f.name() + ": " + e.getMessage() + ".");
+            }
+        }
+        List<String> printed = invisible ? List.of() : text.pageTexts();
+        if (seen != null && SecondLook.needed(seen, printed)) {
+            try {
+                List<DocRead> second = onRealPages(ai.readAgain(f.name(), f.content(), seen.getFirst().readBy()), pageCount);
+                if (!second.isEmpty()) all.methods.add(second.getFirst().readBy());
+                seen = SecondLook.combine(seen, second, printed);
+            } catch (AiReader.Unavailable e) {
+                all.notes.add("No second " + AI_READING + " of " + f.name() + ": " + e.getMessage() + ".");
+            }
+        }
+        // Not on a page where something is hidden, because that could be the hyphen.
+        if (seen != null && !invisible) seen = withPrintedEmail(seen, f.content(), p -> p > hidden.size() || hidden.get(p - 1).runs().isEmpty());
+        if (inspecting != null) {
+            Look look = new Look(f.name(), List.of(), List.of(), ai.name());
+            boolean answered = false;
+            try {
+                look = inspecting.get();
+                answered = true;
+            } catch (ExecutionException e) {
+                // It is asked for again a minute later. Until then nobody has confirmed the numbers of a scan.
+                if (seen != null) all.notes.add(NOT_LISTED + f.name() + ": " + e.getCause().getMessage() + ".");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            boolean listed = !look.details().isEmpty(), ready = answered;
+            if (seen != null) {
+                look = Readings.owned(look, seen);
+                BothAnswers.Agreed both = BothAnswers.agreed(BothAnswers.together(withoutCustomer(seen, look), look, printed), look, printed, pageCount, p -> ready ? alone(f, p, all.notes) : List.of());
+                seen = both.docs();
+                look = both.look();
+            }
+            // Our own form was read without AI, so what AI misread on it is not a second reading.
+            if (listed && text.complete()) look = BothAnswers.agreed(text.docs().stream().filter(d -> !doubted.contains(d.page())).toList(), look, text.pageTexts(), pageCount, p -> List.of()).look();
+            if (listed) all.looks.add(look);
+        }
+        if (all.looks.stream().noneMatch(l -> l.fileName().equals(f.name()))) {
+            Look printedOnes = Places.look(f.name(), f.content(), text.docs().stream().filter(d -> !doubted.contains(d.page())).toList());
+            if (printedOnes != null) all.looks.add(printedOnes);
+        }
+        if (seen == null) {
+            // What is stored on a page in doubt is not what a person sees there.
+            text.docs().stream().filter(d -> !doubted.contains(d.page())).forEach(all.docs::add);
+            Set<Integer> pages = new TreeSet<>(text.picturePages());
+            // A layout we do not understand is not the vendor's mistake.
+            if (!text.complete()) text.docs().stream().filter(d -> d.type() != DocType.OTHER).forEach(d -> pages.add(d.page()));
+            pages.stream().filter(p -> !doubted.contains(p)).forEach(p -> all.unread.add("page " + p + " of " + f.name()));
+            doubted.forEach(p -> all.unread.add("page " + p + " of " + f.name() + hidden.get(p - 1).why()));
+        } else if (text.complete()) {
+            List<DocRead> both = merge(text.docs(), seen, doubted, all.conflicts);
+            // AI did not find on the page what is stored there, so a person has to look.
+            text.docs().stream().filter(t -> t.type() != DocType.OTHER && doubted.contains(t.page()) && missing(both, t.type()))
+                    .forEach(t -> all.unread.add("page " + t.page() + " of " + f.name() + HiddenText.NOT_THERE));
+            // On our own form it is known where the pen marks have to be. An empty space there is not a signature, and typed letters are none either.
+            DocRead unsigned = f.converted() ? null : text.docs().stream().filter(d -> d.type() == DocType.REGISTRATION_FORM && !"yes".equals(d.get("signed"))).findFirst().orElse(null);
+            all.docs.addAll(unsigned == null ? both : both.stream().map(d -> d.type() == DocType.REGISTRATION_FORM ? signedLike(d, unsigned) : d).toList());
+        } else {
+            // Not our own layout, so guessing which text belongs to which label would do harm. AI saw the page.
+            all.docs.addAll(seen);
+            text.docs().stream().filter(t -> t.type() != DocType.OTHER && !doubted.contains(t.page()) && missing(all.docs, t.type())).forEach(all.docs::add);
+        }
+        Map<Integer, List<String>> orders = new LinkedHashMap<>(), words = new LinkedHashMap<>();
+        for (int i = 0; i < pageCount; i++) {
+            String order = Orders.in(text.pageTexts().get(i));
+            // White letters over other ones are mixed with them on the page, but not in the file.
+            if (order == null) order = Orders.in(text.written().get(i));
+            if (order != null) orders.put(i + 1, List.of(order));
+            if (i < hidden.size() && !hidden.get(i).words().isEmpty()) words.put(i + 1, hidden.get(i).words());
+        }
+        all.add(f.name(), Orders.FIELD, orders);
+        all.add(f.name(), HiddenText.FIELD, words);
+        if (seen != null) all.texts.put(f.name(), text.pageTexts());
+        if (seen != null && !f.converted()) all.conflicts.addAll(misread(seen, text.pageTexts(), hidden, all.conflicts));
+    }
+
+    /** Without it the number stays open, and then a person is asked. */
+    private List<DocRead> alone(InputFile f, int page, List<String> notes) {
+        try {
+            return ai.readAlone(f.name(), f.content(), page);
+        } catch (AiReader.Unavailable e) {
+            notes.add("No third " + AI_READING + " of page " + page + " of " + f.name() + ": " + e.getMessage() + ".");
+            return List.of();
+        }
+    }
+
+    /** The signature as the other reading has it. */
+    private static DocRead signedLike(DocRead d, DocRead other) {
+        DocRead out = with(d, "signed", other.get("signed"));
+        return other.get(TextReader.TYPED) == null ? out : with(out, TextReader.TYPED, other.get(TextReader.TYPED));
+    }
+
+    /** AI sometimes miscounts. A document is always on a page that exists. */
+    private static List<DocRead> onRealPages(List<DocRead> seen, int pages) {
+        return seen.stream().map(d -> d.page() >= 1 && d.page() <= pages ? d
+                : new DocRead(d.type(), d.fileName(), Math.clamp(d.page(), 1, Math.max(1, pages)), d.fields(), d.legibility(), d.note(), d.readBy())).toList();
     }
 
     private static final List<String> ABOUT_SOMEBODY = List.of("legalName", "tradeName", "address", "contactName", "email", "phone", "taxNumber", "pan", "gstin");
@@ -209,11 +304,11 @@ public class DocumentReader {
      * An address that runs over two lines often loses its hyphen: "contact@print-" and "shop.example". The hyphen
      * matters, because look-alike addresses are a common trick, so it is taken from the text inside the PDF.
      */
-    static List<DocRead> withPrintedEmail(List<DocRead> seen, byte[] pdf) throws IOException {
+    static List<DocRead> withPrintedEmail(List<DocRead> seen, byte[] pdf, IntPredicate open) throws IOException {
         List<DocRead> out = new ArrayList<>();
         for (DocRead d : seen) {
             String email = d.get("email");
-            if (email == null || !TaxIds.isEmail(email)) {
+            if (email == null || !TaxIds.isEmail(email) || !open.test(d.page())) {
                 out.add(d);
                 continue;
             }
@@ -289,7 +384,7 @@ public class DocumentReader {
     }
 
     /** Printed text wins over AI for exact values. AI wins for things you can only see, such as signatures. */
-    static List<DocRead> merge(List<DocRead> text, List<DocRead> seen, List<Conflict> conflicts) {
+    static List<DocRead> merge(List<DocRead> text, List<DocRead> seen, Set<Integer> doubted, List<Conflict> conflicts) {
         List<DocRead> out = new ArrayList<>();
         for (DocRead s : seen) {
             DocRead t = text.stream().filter(d -> d.type() == s.type() && d.type() != DocType.OTHER && d.page() == s.page())
@@ -299,12 +394,16 @@ public class DocumentReader {
                 continue;
             }
             Map<String, String> fields = new LinkedHashMap<>(s.fields());
-            t.fields().forEach((k, v) -> {
+            // What counts is what a person sees on the page.
+            boolean trusted = !doubted.contains(t.page());
+            if (trusted) t.fields().forEach((k, v) -> {
                 String visible = s.get(k);
                 // Two boxes on one line: the text also holds the next label, and AI saw where the value ends.
                 boolean more = visible != null && v.length() > visible.length() + 2 && v.contains(visible);
                 if (!v.isBlank() && !SEEN_NOT_READ.contains(k) && !more) fields.put(k, v);
             });
+            // The text in the file is as good as a second look.
+            if (trusted) fields.remove(Readings.SEEN_ONCE);
             // Either one seeing a stamp is enough: it is optional, and AI sometimes misses a pale one.
             if ("yes".equals(t.get("stamped"))) fields.put("stamped", "yes");
             for (String key : CRITICAL) {
@@ -314,11 +413,11 @@ public class DocumentReader {
                     conflicts.add(new Conflict(t.type(), key, hidden, visible));
                 }
             }
-            out.add(new DocRead(t.type(), t.fileName(), t.page(), fields, s.legibility(), s.note(), "PDF text + Gemini"));
+            out.add(new DocRead(t.type(), t.fileName(), t.page(), fields, s.legibility(), s.note(), trusted ? "PDF text + Gemini" : s.readBy()));
         }
         // Never lose a page that had readable text just because the AI skipped it.
         for (DocRead t : text) {
-            if (t.type() != DocType.OTHER && out.stream().noneMatch(d -> d.type() == t.type())) out.add(t);
+            if (t.type() != DocType.OTHER && !doubted.contains(t.page()) && out.stream().noneMatch(d -> d.type() == t.type())) out.add(t);
         }
         return out;
     }

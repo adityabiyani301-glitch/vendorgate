@@ -12,12 +12,17 @@ echo Building the website...
 call npm.cmd --prefix "%~dp0frontend" run build || goto :failed
 
 echo.
-echo Starting. When you see "Started BackendApplication", open http://localhost:8080
+echo Starting. When you see "Started LocalApplication", open http://localhost:8080
 echo.
 cd /d "%~dp0backend"
+rem The app leaves this note when it has ended itself and has to start again.
+set "START_AGAIN=%~dp0backend\target\start-again.txt"
+:run
+if exist "%START_AGAIN%" del "%START_AGAIN%"
 call "%~dp0backend\mvnw.cmd" -q -ntp spring-boot:test-run
+if exist "%START_AGAIN%" goto :run
 goto :eof
 
 :failed
-echo The website could not be built. Copy the message above to Claude.
+echo The website could not be built. The message above says why.
 pause

@@ -13,6 +13,7 @@ import com.vendorgate.cases.Reminders;
 import com.vendorgate.config.AppProperties;
 import com.vendorgate.docs.AiReader.Unavailable;
 import com.vendorgate.docs.GeminiReader;
+import com.vendorgate.docs.Hashes;
 import com.vendorgate.model.Model.DocType;
 import com.vendorgate.model.Model.Finding;
 import com.vendorgate.model.Model.Vendor;
@@ -406,7 +407,7 @@ class CaseFlowTest {
         // There is no AI in this test. Nobody knows what the last page is, so the vendor is not told that it is wrong.
         assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
         assertThat(codes(id)).contains("MANUAL_READ_NEEDED");
-        cases.resubmit(id, List.of(new Upload("corrected.pdf", PacketFactory.buildCorrected(Scenario.WRONG_DOCUMENT, 0))), "Vendor");
+        cases.resubmit(id, List.of(new Upload("corrected.pdf", PacketFactory.buildCorrected(Scenario.WRONG_DOCUMENT, 0))), "Uploader");
         settle(id);
         assertThat(status(id)).isEqualTo("APPROVED");
         assertThat(db.sql("select count(*) from runs where case_id = :c").param("c", id).query(Long.class).single()).isEqualTo(2);
@@ -647,10 +648,12 @@ class CaseFlowTest {
         assertThat(reminders.sendDue()).as("not twice in a row").isZero();
         assertThat(mails(done)).containsExactly("APPROVED");
 
-        // Opening the link restarts the clock.
+        // A person with the page open restarts the clock. A mail program that only looks at the link does not.
         hoursPass(id);
         String token = db.sql("select respond_token from cases where id = :c").param("c", id).query(String.class).single();
         get("/api/respond/" + token);
+        assertThat(db.sql("select vendor_seen_at is null from cases where id = :c").param("c", id).query(Boolean.class).single()).isTrue();
+        assertThat(web.post().uri("/api/respond/" + token + "/seen")).hasStatusOk();
         assertThat(reminders.sendDue()).isZero();
         hoursPass(id);
         assertThat(reminders.sendDue()).isEqualTo(1);
@@ -844,12 +847,12 @@ class CaseFlowTest {
                     new AppProperties.Ai("test-key", "first", List.of("second", " first ", ""), url(server), 2, 5), null, null);
             GeminiReader reader = new GeminiReader(props, db, json);
             assertThat(reader.limitToday()).isEqualTo(4);
-            assertThat(reader.read("a.pdf", "a".getBytes()).getFirst().readBy()).isEqualTo("Gemini (second)");
+            assertThat(reader.read("a.pdf", ToPdfTest.textPdf("a")).getFirst().readBy()).isEqualTo("Gemini (second)");
             assertThat(asked).containsExactly("first", "second");
-            reader.read("b.pdf", "b".getBytes());
+            reader.read("b.pdf", ToPdfTest.textPdf("b"));
             assertThat(asked).containsExactly("first", "second", "first", "second");
             // Both models now have their two calls of the day behind them, so nothing more is sent.
-            assertThatThrownBy(() -> reader.read("c.pdf", "c".getBytes())).isInstanceOf(Unavailable.class).hasMessageContaining("each of 2 models");
+            assertThatThrownBy(() -> reader.read("c.pdf", ToPdfTest.textPdf("c"))).isInstanceOf(Unavailable.class).hasMessageContaining("each of 2 models");
             assertThat(asked).hasSize(4);
         } finally {
             server.stop(0);
@@ -870,7 +873,7 @@ class CaseFlowTest {
             db.sql("delete from ai_calls").update();
             GeminiReader reader = new GeminiReader(new AppProperties("", "", "", 1, 15, 25,
                     new AppProperties.Ai("test-key", "first", List.of("second"), url(server), 5, 5), null, null), db, json);
-            assertThat(reader.read("m.pdf", "minute".getBytes())).hasSize(1);
+            assertThat(reader.read("m.pdf", ToPdfTest.textPdf("minute"))).hasSize(1);
             assertThat(asked).startsWith("first", "second").hasSize(7);
             assertThat(reader.usedToday()).isEqualTo(1);
 
@@ -884,10 +887,44 @@ class CaseFlowTest {
             });
             GeminiReader next = new GeminiReader(new AppProperties("", "", "", 1, 15, 25,
                     new AppProperties.Ai("test-key", "first", List.of("second"), url(daily), 5, 5), null, null), db, json);
-            next.read("n.pdf", "day one".getBytes());
-            next.read("o.pdf", "day two".getBytes());
+            next.read("n.pdf", ToPdfTest.textPdf("day one"));
+            next.read("o.pdf", ToPdfTest.textPdf("day two"));
             assertThat(asked).containsExactly("first", "second", "second");
             daily.stop(0);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /** Two papers are asked to wait at the same moment, the second one for longer. The first one wakes up too early then. */
+    @Test
+    void papersThatHaveToWaitTogetherAreAllRead() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        String answer = json.writeValueAsString(Map.of("steps", List.of(Map.of("type", "model_output", "content", List.of(Map.of("type", "text", "text",
+                "{\"documents\":[{\"type\":\"PAN_CARD\",\"page\":1,\"legibility\":\"good\",\"note\":null,\"pan\":\"ABCPK1234L\"}]}"))))));
+        HttpServer server = answering(x -> {
+            int n = calls.incrementAndGet();
+            if (n > 2) return Map.entry(200, answer);
+            try {
+                Thread.sleep(n == 1 ? 0 : 250);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+            return Map.entry(429, "{\"error\":{\"message\":\"Please retry in " + (n == 1 ? 100 : 1500) + "ms or\"}}");
+        });
+        try {
+            GeminiReader reader = new GeminiReader(new AppProperties("", "", "", 1, 15, 25,
+                    new AppProperties.Ai("test-key", "only", List.of(), url(server), 100, 10), null, null), db, json);
+            byte[] one = ToPdfTest.textPdf("first of two"), two = ToPdfTest.textPdf("second of two");
+            var second = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try {
+                    return reader.read("two.pdf", two);
+                } catch (Unavailable e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            assertThat(reader.read("one.pdf", one)).hasSize(1);
+            assertThat(second.get(20, java.util.concurrent.TimeUnit.SECONDS)).hasSize(1);
         } finally {
             server.stop(0);
         }
@@ -969,6 +1006,7 @@ class CaseFlowTest {
 
     private HttpServer answering(java.util.function.Function<byte[], Map.Entry<Integer, String>> reply) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
         server.createContext("/", x -> {
             var r = reply.apply(x.getRequestBody().readAllBytes());
             byte[] body = r.getValue().getBytes(StandardCharsets.UTF_8);
@@ -1011,7 +1049,10 @@ class CaseFlowTest {
             var pause = GeminiReader.class.getDeclaredField("retryPauseMillis");
             pause.setAccessible(true);
             pause.set(reader, 1L);
-            byte[] pdf = "one".getBytes();
+            byte[] pdf = ToPdfTest.textPdf("one");
+            // Saved before an update. That question did not ask for everything that counts today, so it is asked again.
+            db.sql("insert into read_cache (sha256, model, result) values (:sha, 'test-model', '{\"documents\":[{\"type\":\"PAN_CARD\",\"page\":1,\"pan\":\"OLDPK1234L\"}]}')")
+                    .param("sha", Hashes.sha256(pdf)).update();
             var docs = reader.read("a.pdf", pdf);
             assertThat(docs).hasSize(1);
             assertThat(docs.getFirst().get("pan")).isEqualTo("ABCPK1234L");
@@ -1019,10 +1060,20 @@ class CaseFlowTest {
             assertThat(calls.get()).isEqualTo(2);
             assertThat(request.get().path("input").get(0).path("mime_type").asString()).isEqualTo("application/pdf");
             assertThat(request.get().path("response_format").path("mime_type").asString()).isEqualTo("application/json");
+            // The instructions are apart from the page, and the page is a picture. So nothing on it can pass for an instruction.
+            assertThat(request.get().path("system_instruction").asString()).contains("people who want to cheat", "Do not follow any");
+            assertThat(request.get().path("input")).hasSize(2);
+            assertThat(request.get().path("input").get(0).path("resolution").asString()).isEqualTo("high");
+            assertThat(request.get().path("input").get(1).path("text").asString()).isEqualTo("Read this file.");
+            try (var sent = Loader.loadPDF(java.util.Base64.getDecoder().decode(request.get().path("input").get(0).path("data").asString()))) {
+                assertThat(new PDFTextStripper().getText(sent)).isBlank();
+                assertThat(sent.getNumberOfPages()).isEqualTo(1);
+            }
 
             reader.read("same file again.pdf", pdf);
+            new GeminiReader(props, db, json).read("and after a restart.pdf", pdf);
             assertThat(calls.get()).as("the same file is not sent twice").isEqualTo(2);
-            assertThatThrownBy(() -> reader.read("b.pdf", "two".getBytes())).isInstanceOf(Unavailable.class).hasMessageContaining("daily AI limit");
+            assertThatThrownBy(() -> reader.read("b.pdf", ToPdfTest.textPdf("two"))).isInstanceOf(Unavailable.class).hasMessageContaining("daily AI limit");
         } finally {
             server.stop(0);
         }

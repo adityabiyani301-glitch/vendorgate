@@ -43,7 +43,7 @@ final class SecondLook {
             }
             out.add(new DocRead(d.type(), d.fileName(), d.page(), fields, d.legibility(), d.note(), d.readBy()));
         }
-        return out;
+        return Orders.add(out, second);
     }
 
     /**

@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Check, Loader } from 'lucide-react'
 import { call, useLoad, type Status } from '../api'
-import { DropZone, ErrorNote } from '../ui'
+import { DropZone, ErrorNote, sizeProblem } from '../ui'
 
 interface Info { ref: string; vendorName: string | null; status: Status; needed: string[] }
 
@@ -13,7 +13,20 @@ export default function Respond() {
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)
+  const waiting = data?.status === 'PENDING'
+  useEffect(() => {
+    if (!waiting) return
+    // Mail and chat programs open links to look at them, but they do not stay. Once a person has the page open, the reminders start counting again.
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      clearInterval(timer)
+      call(`/api/respond/${token}/seen`, { method: 'POST' }).catch(() => { /* then the next reminder comes a little early */ })
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [waiting, token])
   const send = async (files: File[]) => {
+    const tooLarge = sizeProblem(files)
+    if (tooLarge) return setProblem(tooLarge)
     setBusy(true)
     setProblem(null)
     const body = new FormData()
@@ -25,7 +38,7 @@ export default function Respond() {
     <main className="respond">
       <p className="brand"><span className="mark" aria-hidden />Vendor registration</p>
       <section className="card pad">
-        {error && !data ? <><h1>This link does not work</h1><p>{error}</p></> : !data ? <p>Opening</p>
+        {error && !data ? <><h1>{error.startsWith('This link') ? 'This link does not work' : 'This page cannot be opened at the moment'}</h1><p>{error}</p></> : !data ? <p>Opening</p>
           : data.status === 'PROCESSING' || busy ? <><h1><Loader className="spin" aria-hidden /> Checking your documents</h1><p>This usually takes less than a minute.</p></>
           : data.status === 'APPROVED' ? <><h1><Check aria-hidden /> You are approved</h1><p>Your registration {data.ref} is complete. Nothing more is needed.</p></>
           : data.status === 'REJECTED' ? <><h1>This registration is closed</h1><p>We are not able to go ahead with registration {data.ref}.</p></>

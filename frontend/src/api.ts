@@ -97,22 +97,51 @@ export interface VendorRow {
   email: string; phone: string; bankName: string | null; accountNumber: string; ifsc: string | null; onboardedAt: string; caseId: string | null; changes: number
 }
 
+/** What went wrong, in words for the screen. */
+export class Failed extends Error {
+  /** True when the same request may well work a moment later. */
+  again: boolean
+  constructor(message: string, again: boolean) {
+    super(message)
+    this.again = again
+  }
+}
+
 export async function call<T = unknown>(url: string, init?: RequestInit): Promise<T> {
-  let r: Response
+  let r: Response, text: string
   try {
     r = await fetch(url, init)
+    text = await r.text()
   } catch {
-    throw new Error('The server cannot be reached. If it was asleep, wait a minute and try again.')
+    throw new Failed('The server cannot be reached. If it was asleep, wait a minute and try again.', true)
   }
-  const text = await r.text()
-  let body: unknown = null
+  let body: unknown = null, understood = true
   try {
     body = text ? JSON.parse(text) : null
   } catch {
-    /* the message below covers it */
+    // While a server starts, the hosting service answers with a page of its own.
+    understood = false
   }
-  if (!r.ok) throw new Error((body as { message?: string } | null)?.message ?? 'Something went wrong. Try again.')
+  if (!r.ok || !understood) throw new Failed((body as { message?: string } | null)?.message ?? 'Something went wrong. Try again.', !understood || [502, 503, 504].includes(r.status))
   return body as T
+}
+
+/** Seconds before each new try. */
+const PAUSES = [2, 5, 10, 20]
+
+/** For one part of a large upload. A connection that is gone for a moment must not cost the whole upload. The server keeps every file only once. */
+export async function callAgain<T = unknown>(url: string, init: RequestInit, onWait: (waiting: boolean) => void): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      const answer = await call<T>(url, init)
+      onWait(false)
+      return answer
+    } catch (e) {
+      if (!(e instanceof Failed && e.again) || i === PAUSES.length) throw e
+      onWait(true)
+      await new Promise((go) => setTimeout(go, PAUSES[i] * 1000))
+    }
+  }
 }
 
 export const post = <T = unknown>(url: string, body: unknown) =>
@@ -129,6 +158,7 @@ export function useLoad<T>(url: string | null, every?: (data: T) => number | nul
   useEffect(() => {
     if (!url) return
     let stopped = false
+    let resting = false
     let timer: number | undefined
     const load = async () => {
       let wait: number | null = null
@@ -143,12 +173,20 @@ export function useLoad<T>(url: string | null, every?: (data: T) => number | nul
         setError((e as Error).message)
         wait = interval.current ? 5000 : null
       }
-      if (wait) timer = window.setTimeout(load, wait)
+      if (wait) timer = window.setTimeout(() => (document.hidden ? (resting = true) : load()), wait)
     }
+    // A forgotten tab would keep the online database awake for days. It rests until somebody looks at it again.
+    const wake = () => {
+      if (document.hidden || !resting) return
+      resting = false
+      load()
+    }
+    document.addEventListener('visibilitychange', wake)
     load()
     return () => {
       stopped = true
       window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', wake)
     }
   }, [url, turn])
 

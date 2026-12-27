@@ -2,9 +2,19 @@ package com.vendorgate;
 
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.io.File;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import org.apache.catalina.connector.Connector;
+import org.apache.tomcat.util.threads.VirtualThreadExecutor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
+import org.springframework.context.annotation.Bean;
 
 /**
  * Starts the app on your own computer together with its own PostgreSQL database.
@@ -12,6 +22,32 @@ import org.springframework.boot.SpringApplication;
  */
 public class LocalApplication {
     private static final int PORT = 5433;
+
+    /** There is no login, so only this computer can open the website, and not everybody in the same Wi-Fi. */
+    static class OnlyHere {
+        @Bean
+        WebServerFactoryCustomizer<TomcatServletWebServerFactory> onlyHere(@Value("${server.port}") int port) {
+            return server -> {
+                server.setAddress(InetAddress.ofLiteral("127.0.0.1"));
+                // "localhost" has two addresses, and a browser tries this one first. Some computers do not have it.
+                if (!exists("::1")) return;
+                Connector second = new Connector("HTTP/1.1");
+                second.setPort(port);
+                second.setProperty("address", "::1");
+                second.getProtocolHandler().setExecutor(new VirtualThreadExecutor("tomcat-handler-"));
+                server.addAdditionalConnectors(second);
+            };
+        }
+
+        private static boolean exists(String address) {
+            try (ServerSocket s = new ServerSocket()) {
+                s.bind(new InetSocketAddress(InetAddress.ofLiteral(address), 0));
+                return true;
+            } catch (IOException e) {
+                return false;
+            }
+        }
+    }
 
     public static void main(String[] args) throws Exception {
         if (System.getenv("DATABASE_URL") == null) {
@@ -32,7 +68,7 @@ public class LocalApplication {
             }
             System.setProperty("app.database-url", url());
         }
-        SpringApplication.run(BackendApplication.class, args);
+        SpringApplication.run(new Class<?>[] {BackendApplication.class, OnlyHere.class}, args);
     }
 
     private static String url() {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye, FileImage, FileText, FileType, Loader, Pencil, Replace, Search, Trash2 } from 'lucide-react'
 import type { Chosen } from './chosen'
-import { ACCEPT, Dialog, ErrorNote, isAccepted, keepFolder, pathOf } from './ui'
+import { ACCEPT, Dialog, ErrorNote, isAccepted, isTooLarge, keepFolder, pathOf, sizeProblem } from './ui'
 
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
 const ending = (name: string) => name.match(/\.[^.]+$/)?.[0] ?? ''
@@ -50,6 +50,7 @@ export function FileList({ items, turn, onChange, sent }: { items: Chosen[]; tur
     if (swap.current.input) swap.current.input.value = ''
     if (!file || !old) return
     if (!isAccepted(file)) return setError(`${file.name} cannot be used. Only PDF, JPEG, PNG and Word (.docx) files can be read.`)
+    if (isTooLarge(file)) return setError(sizeProblem([file]))
     keepFolder(old.file, file)
     put(old.id, file)
   }

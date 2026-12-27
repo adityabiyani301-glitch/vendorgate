@@ -3,6 +3,7 @@ package com.vendorgate.cases;
 import com.vendorgate.cases.CaseService.Problem;
 import com.vendorgate.docs.AiReader;
 import com.vendorgate.docs.DocumentReader;
+import com.vendorgate.docs.Limits;
 import com.vendorgate.docs.Places;
 import com.vendorgate.model.Model.Detail;
 import com.vendorgate.model.Model.DocRead;
@@ -13,6 +14,7 @@ import com.vendorgate.model.Model.Look;
 import com.vendorgate.model.Model.ReadResult;
 import com.vendorgate.model.Model.Vendor;
 import com.vendorgate.rules.Packet;
+import com.vendorgate.rules.Readings;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.rules.Sheet;
 import java.io.IOException;
@@ -42,7 +44,23 @@ import tools.jackson.databind.json.JsonMapper;
 public class Sheets {
     private static final Logger log = LoggerFactory.getLogger(Sheets.class);
 
-    private record StoredFile(UUID id, String fileName, int pages, byte[] content) {}
+    private record StoredFile(UUID id, String fileName, int pages) {}
+
+    /** The contents of the files, one at a time, because all files of a case together can be larger than the memory. */
+    private final class Contents {
+        private UUID last;
+        private byte[] content;
+
+        byte[] of(StoredFile f) {
+            if (!f.id().equals(last)) {
+                content = null;
+                content = db.sql("select content from case_files where id = :f").param("f", f.id()).query(byte[].class).optional()
+                        .orElseThrow(() -> new Problem(404, "This file does not exist any more"));
+                last = f.id();
+            }
+            return content;
+        }
+    }
 
     /** @param at the last reading, because "in the future" depends on the day */
     private record Reading(UUID run, LocalDate at) {}
@@ -71,18 +89,18 @@ public class Sheets {
     }
 
     private List<StoredFile> files(UUID id) {
-        return db.sql("select id, file_name, pages, content from case_files where case_id = :c order by round, uploaded_at, file_name").param("c", id).query(StoredFile.class).list();
+        return db.sql("select id, file_name, pages from case_files where case_id = :c order by round, uploaded_at, file_name").param("c", id).query(StoredFile.class).list();
     }
 
     /** The details that nobody asked for are taken from the text of the page where AI did not list them. */
-    private static Packet complete(Packet p, List<StoredFile> files) {
+    private static Packet complete(Packet p, List<StoredFile> files, Contents contents) {
         List<Look> looks = new ArrayList<>(p.read.looks());
         for (StoredFile f : files) {
-            if (looks.stream().anyMatch(l -> l.fileName().equals(f.fileName()))) continue;
+            if (looks.stream().anyMatch(l -> l.fileName().equals(f.fileName())) || p.read.docs().stream().noneMatch(d -> d.fileName().equals(f.fileName()))) continue;
             try {
-                Look more = Places.look(f.fileName(), f.content(), p.read.docs());
+                Look more = Places.look(f.fileName(), contents.of(f), p.read.docs());
                 if (more != null) looks.add(more);
-            } catch (IOException e) {
+            } catch (IOException | Limits.Unreadable | Limits.Busy e) {
                 // The usual details are still listed.
             }
         }
@@ -102,7 +120,8 @@ public class Sheets {
             out.put("ready", false);
             return out;
         }
-        Packet p = complete(cases.packet(id), files);
+        Contents contents = new Contents();
+        Packet p = complete(cases.packet(id), files, contents);
         List<Finding> stored = cases.findings(id), all = new ArrayList<>();
         for (Finding f : now(p, last.at())) {
             // The decision was made before this check existed. The person sees it, and can run the case again.
@@ -144,7 +163,7 @@ public class Sheets {
                 box.put("state", b.state().name());
                 box.put("notes", b.notes());
                 box.put("whose", b.detail() == null ? null : b.detail().whose());
-                place(b, d.read(), file, first, end, texts, box);
+                place(b, d.read(), file, first, end, contents, texts, box);
                 boxes.add(box);
             }
             boxes.forEach(b -> b.put("numberBefore", numberBefore(b, boxes)));
@@ -183,14 +202,15 @@ public class Sheets {
     }
 
     private List<Finding> now(Packet p, LocalDate day) {
-        List<Finding> out = new ArrayList<>(rules.completeness(p));
+        List<Finding> out = new ArrayList<>(rules.orders(p));
+        out.addAll(rules.completeness(p));
         out.addAll(rules.format(p, day));
         out.addAll(rules.crossCheck(p));
         return out;
     }
 
     /** Text on the page gives the exact place. Without it, the place that AI saw is used. */
-    private static void place(Sheet.Box b, DocRead d, StoredFile file, int first, int last, Map<String, Places> texts, Map<String, Object> out) {
+    private static void place(Sheet.Box b, DocRead d, StoredFile file, int first, int last, Contents contents, Map<String, Places> texts, Map<String, Object> out) {
         out.put("page", null);
         out.put("box", null);
         if (d == null || file == null) return;
@@ -198,7 +218,10 @@ public class Sheets {
         String value = b.field() == null || d.get(b.field()) == null ? b.field() == null ? b.value() : null : d.get(b.field());
         for (int page = first; page <= last; page++) {
             if (seen != null && seen.page() != page) continue;
-            Places text = texts.computeIfAbsent(file.id() + " " + page, k -> open(file.content(), Integer.parseInt(k.substring(k.indexOf(' ') + 1))));
+            String key = file.id() + " " + page;
+            // A page that cannot be opened is not tried again for each of its details.
+            if (!texts.containsKey(key)) texts.put(key, open(contents.of(file), page));
+            Places text = texts.get(key);
             if (text == null) continue;
             double[] near = seen == null ? null : seen.box(), at;
             if (b.field() == null) at = near == null ? null : text.find(value, near);
@@ -224,7 +247,7 @@ public class Sheets {
     private static Places open(byte[] pdf, int page) {
         try {
             return Places.of(pdf, page);
-        } catch (IOException e) {
+        } catch (IOException | Limits.Unreadable | Limits.Busy e) {
             return null;
         }
     }
@@ -257,16 +280,23 @@ public class Sheets {
     }
 
     private void checkAgain(UUID id) {
-        List<String> known = cases.findings(id).stream().map(f -> f.code() + f.title()).toList();
-        List<String> news = RuleEngine.stops(now(cases.packet(id), reading(id).at())).stream().filter(f -> !known.contains(f.code() + f.title())).map(Finding::title).toList();
-        if (news.isEmpty()) return;
+        List<Finding> before = cases.findings(id), after = RuleEngine.stops(now(cases.packet(id), reading(id).at()));
+        List<String> known = before.stream().map(f -> f.code() + f.title()).toList();
+        List<String> news = after.stream().filter(f -> !known.contains(f.code() + f.title())).map(Finding::title).toList();
+        // The case may only be waiting for the second look at its numbers.
+        boolean confirmed = onlyOnce(before) && !onlyOnce(after);
+        if (news.isEmpty() && !confirmed) return;
         UUID run = pipeline.whileDeciding(() -> {
             var c = db.sql("select status, (select round from runs where case_id = c.id order by queued_at desc limit 1) as round from cases c where id = :c for update").param("c", id).query().singleRow();
             if (!"PENDING".equals(c.get("status"))) return null;
-            pipeline.audit(id, "System", "RUN_AGAIN", "The list of every detail shows something new: " + String.join(", ", news));
+            pipeline.audit(id, "System", "RUN_AGAIN", news.isEmpty() ? "A second look has now confirmed the numbers" : "The list of every detail shows something new: " + String.join(", ", news));
             return pipeline.createRun(id, (Integer) c.get("round"), "RERUN", "System");
         });
         if (run != null) pipeline.submit(run);
+    }
+
+    private static boolean onlyOnce(List<Finding> all) {
+        return all.stream().anyMatch(f -> f.code().equals(Readings.UNCONFIRMED));
     }
 
     /** Lets AI list every detail of the files where that has not happened yet, such as those of older cases. */
@@ -278,8 +308,8 @@ public class Sheets {
         if (todo.isEmpty()) return 0;
         List<Look> found = new ArrayList<>();
         String problem = null;
-        try (var pool = Executors.newFixedThreadPool(3)) {
-            List<Future<Look>> asked = todo.stream().map(f -> pool.submit(() -> ai.inspect(f.fileName(), f.content(), f.pages()))).toList();
+        try (var pool = Executors.newFixedThreadPool(Limits.filesAtOnce(3))) {
+            List<Future<Look>> asked = todo.stream().map(f -> pool.submit(() -> ai.inspect(f.fileName(), new Contents().of(f), f.pages()))).toList();
             for (Future<Look> one : asked) {
                 try {
                     if (!one.get().details().isEmpty()) found.add(one.get());

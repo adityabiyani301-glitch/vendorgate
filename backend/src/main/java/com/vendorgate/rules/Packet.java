@@ -50,8 +50,11 @@ public final class Packet {
     /** What the form leaves blank, and the document that shows it. */
     private final Map<String, DocType> taken = new LinkedHashMap<>();
     public final ReadResult read;
-    /** True once a person has typed in or confirmed values for pages the app could not read. */
+    /** True once a person has typed in or confirmed values for pages the app could not read, and nothing newer has come in since. */
     public final boolean manuallyRead;
+
+    /** These two are kept with the corrections: the round in which a document was corrected, and that a newer round has started since. */
+    public static final String ROUND = "round ", OLDER = "older";
 
     private final Map<String, String> overrides;
 
@@ -62,7 +65,7 @@ public final class Packet {
 
     /** Documents must be oldest first: a newer upload of the same type replaces the older one. */
     public Packet(ReadResult read, Map<String, String> overrides) {
-        this.read = read;
+        this.read = new ReadResult(read.docs(), read.conflicts(), read.notes(), read.unreadPages(), read.method(), read.looks().stream().map(l -> Readings.owned(l, read.docs())).toList());
         this.overrides = overrides;
         for (DocRead d : read.docs()) {
             if (d.type() == DocType.OTHER) others.add(d);
@@ -81,7 +84,7 @@ public final class Packet {
             if (base == null) base = new DocRead(type, "Typed by reviewer", 0, Map.of(), "good", null, "Reviewer");
             byType.put(type, base.withFields(fields, base.readBy()));
         });
-        this.manuallyRead = !overrides.isEmpty();
+        this.manuallyRead = !overrides.isEmpty() && !overrides.containsKey(OLDER);
         if (formReadable()) {
             Map<String, DocType> found = new LinkedHashMap<>();
             PROVED_BY.forEach((field, papers) -> {
@@ -98,7 +101,12 @@ public final class Packet {
     }
 
     private boolean readable(DocType type) {
-        return has(type) && (manuallyRead || !"unreadable".equals(byType.get(type).legibility()));
+        return has(type) && (typed(type) || !"unreadable".equals(byType.get(type).legibility()));
+    }
+
+    /** True when a person has typed in what is on this document. With a newer copy from the vendor these values are dropped. */
+    public boolean typed(DocType type) {
+        return manuallyRead || overrides.keySet().stream().anyMatch(k -> k.startsWith(type.name() + "."));
     }
 
     /** A number with a mistake in it proves nothing, so the vendor still has to write it on the form. */

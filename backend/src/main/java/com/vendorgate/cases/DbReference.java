@@ -10,14 +10,19 @@ import com.vendorgate.model.Model.Original;
 import com.vendorgate.model.Model.TaxRecord;
 import com.vendorgate.model.Model.Vendor;
 import com.vendorgate.rules.Countries;
+import com.vendorgate.rules.Names;
 import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.ReferenceData;
 import com.vendorgate.rules.TaxIds;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.DataClassRowMapper;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -134,10 +139,11 @@ public class DbReference implements ReferenceData {
         return a != null ? a : b;
     }
 
+    /** The first four letters of an IFSC are the bank. With the code of another branch the money still reaches the same account. */
     @Override
     public List<Vendor> vendorsByAccount(String accountNumber, String ifsc) {
-        return db.sql("select " + VENDOR_COLUMNS + " from vendors where account_number = :a and (cast(:i as text) is null or ifsc = :i) order by id")
-                .param("a", accountNumber).param("i", ifsc, Types.VARCHAR).query(Vendor.class).list();
+        return db.sql("select " + VENDOR_COLUMNS + " from vendors where " + sameAccount("account_number") + " and (cast(:i as text) is null or left(ifsc, 4) = left(:i, 4)) order by id")
+                .param("v", accountNumber).param("i", ifsc, Types.VARCHAR).query(Vendor.class).list();
     }
 
     @Override
@@ -145,6 +151,30 @@ public class DbReference implements ReferenceData {
         if (email == null && phone == null) return List.of();
         return db.sql("select " + VENDOR_COLUMNS + " from vendors where lower(email) = lower(cast(:e as text)) or right(regexp_replace(phone, '\\D', '', 'g'), 10) = cast(:p as text) order by id limit 5")
                 .param("e", email, Types.VARCHAR).param("p", phone, Types.VARCHAR).query(Vendor.class).list();
+    }
+
+    /** Compared here and not in SQL, because the names can hold letters of other alphabets that only look the same. */
+    @Override
+    public Optional<Vendor> vendorNamedLike(List<String> names) {
+        Set<String> wanted = names.stream().map(Names::looks).filter(n -> !n.isEmpty()).collect(Collectors.toSet());
+        if (wanted.isEmpty()) return Optional.empty();
+        List<Long> found = new ArrayList<>();
+        db.sql("select id, legal_name, trade_name, pan from vendors order by id").query((RowCallbackHandler) rs -> {
+            // Many people have the same name, and that says nothing about their businesses.
+            boolean same = !TaxIds.isPerson(rs.getString("pan")) && wanted.contains(Names.looks(rs.getString("legal_name")));
+            if (same || wanted.contains(Names.looks(rs.getString("trade_name")))) found.add(rs.getLong("id"));
+        });
+        return found.isEmpty() ? Optional.empty() : db.sql("select " + VENDOR_COLUMNS + " from vendors where id = :id").param("id", found.getFirst()).query(Vendor.class).optional();
+    }
+
+    /** With several changes, the value before the first one counts. */
+    @Override
+    public List<Earlier> earlierContacts(Vendor v) {
+        return db.sql("""
+                select distinct on (field) field, old_value, to_char(changed_at, 'FMDD FMMonth YYYY') as until from vendor_history
+                where vendor_id = :v and field in ('phone', 'email') and old_value is not null and changed_at > now() - interval '180 days'
+                order by field, changed_at, id""").param("v", v.id())
+                .query((rs, i) -> new Earlier(rs.getString("field"), rs.getString("old_value"), rs.getString("until"))).list();
     }
 
     @Override
@@ -161,7 +191,18 @@ public class DbReference implements ReferenceData {
 
     @Override
     public Optional<String> blockedReason(String kind, String value) {
-        return db.sql("select reason from blocklist where kind = :k and value = :v")
+        return db.sql("select reason || case when value <> :v then ' It is on the list as ' || value || '.' else '' end from blocklist where kind = :k and "
+                        + (kind.equals("ACCOUNT") ? sameAccount("value") : "value = :v") + " order by value = :v desc limit 1")
                 .param("k", kind).param("v", value).query(String.class).optional();
+    }
+
+    /**
+     * An account can also be written with zeros in front, or as the last part of an IBAN. Then it must not pass for
+     * another one. With less than 8 digits that could be a coincidence.
+     */
+    private static String sameAccount(String column) {
+        String held = "ltrim(" + column + ", '0')", asked = "ltrim(:v, '0')";
+        return "(" + column + " = :v or least(length(" + held + "), length(" + asked + ")) >= 8 and (right(" + held + ", length(" + asked + ")) = " + asked
+                + " or right(" + asked + ", length(" + held + ")) = " + held + "))";
     }
 }

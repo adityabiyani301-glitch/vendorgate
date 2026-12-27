@@ -1,41 +1,53 @@
 package com.vendorgate.cases;
 
-
 import com.vendorgate.config.AppProperties;
+import com.vendorgate.config.DatabaseConfig;
+import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.DocumentReader;
 import com.vendorgate.docs.DocumentReader.InputFile;
+import com.vendorgate.docs.Limits;
 import com.vendorgate.model.Model.Decision;
 import com.vendorgate.model.Model.DocRead;
+import com.vendorgate.model.Model.DocType;
 import com.vendorgate.model.Model.Evidence;
 import com.vendorgate.model.Model.Finding;
 import com.vendorgate.model.Model.Group;
+import com.vendorgate.model.Model.Mark;
 import com.vendorgate.model.Model.Outcome;
 import com.vendorgate.model.Model.ReadResult;
 import com.vendorgate.model.Model.Status;
 import com.vendorgate.model.Model.Vendor;
 import com.vendorgate.rules.Packet;
+import com.vendorgate.rules.ReferenceData.Earlier;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.rules.Sorter;
 import jakarta.annotation.PreDestroy;
 import java.security.SecureRandom;
 import java.time.Year;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.type.TypeReference;
@@ -49,6 +61,12 @@ public class Pipeline {
     private static final long STEP_PAUSE_MILLIS = 650;
     /** Form, GST certificate, PAN and bank proof. */
     private static final int ONE_VENDORS_FILES = 4;
+    /** After so many stops of the server in the middle of the same case, the case is probably what stops it. */
+    private static final int MOST_INTERRUPTIONS = 3;
+    /** About an hour without a database. */
+    private static final int MOST_RETRIES = 120;
+    /** Any number will do, as long as nothing else in this database uses it. */
+    private static final long DECIDING = 5_120_026L;
 
     static final String[][] STAGES = {
         {"RECEIVE", "Receive the files"}, {"READ", "Read the documents"}, {"COMPLETENESS", "Check nothing is missing"},
@@ -69,6 +87,8 @@ public class Pipeline {
     private final SecureRandom random = new SecureRandom();
     /** One decision at a time, so two uploads of the same vendor cannot both be approved. */
     final ReentrantLock deciding = new ReentrantLock();
+    /** Opens when our records are complete. At the very first start they are filled in while the website is already there, and no case may be compared with half of them. */
+    private final CountDownLatch records = new CountDownLatch(1);
 
     public Pipeline(JdbcClient db, TransactionTemplate tx, JsonMapper json, DocumentReader reader, RuleEngine rules,
                     DbReference reference, MailService mail, VendorBook vendors, DemoData demo, MarkCheck markCheck,
@@ -86,17 +106,25 @@ public class Pipeline {
         this.workers = Executors.newFixedThreadPool(Math.max(1, props.workers()), Thread.ofPlatform().name("pipeline-", 1).factory());
     }
 
+    private record Unfinished(UUID id, int interrupted) {}
+
     /** After a restart, unfinished runs start again from the beginning. Nothing is lost. */
     @EventListener(ApplicationReadyEvent.class)
     public void resume() {
         demo.seedIfEmpty();
-        List<UUID> open = db.sql("select id from runs where status in ('QUEUED','RUNNING') order by queued_at").query(UUID.class).list();
-        open.forEach(this::submit);
+        records.countDown();
+        db.sql("update runs set interrupted = interrupted + 1 where status = 'RUNNING'").update();
+        for (Unfinished r : db.sql("select id, interrupted from runs where status in ('QUEUED','RUNNING') order by queued_at").query(Unfinished.class).list()) {
+            if (r.interrupted() < MOST_INTERRUPTIONS) submit(r.id());
+            // A file that brings the server down would do that after every start, and then nobody could use it.
+            else fail(r.id(), "The server stopped " + r.interrupted() + " times while it worked on this case, so it is not tried again by itself");
+        }
     }
 
     @PreDestroy
     void stop() {
-        workers.shutdown();
+        if (records.getCount() == 0) workers.shutdown();
+        else workers.shutdownNow(); // they are still waiting for the records
     }
 
     public record NewCase(UUID id, String ref) {}
@@ -165,36 +193,71 @@ public class Pipeline {
 
     /** Runs that are waiting or working. A file uploaded while the app is still starting must not be processed twice. */
     private final Set<UUID> active = ConcurrentHashMap.newKeySet();
+    /** Runs that stopped because the database was gone, and how often. */
+    private final Map<UUID, Integer> waiting = new ConcurrentHashMap<>();
 
     public void submit(UUID runId) {
         if (!active.add(runId)) return;
-        workers.submit(() -> {
-            try {
-                new Run(runId).execute();
-            } catch (Exception e) {
-                log.error("Run {} failed", runId, e);
-                fail(runId, e);
-            } finally {
-                active.remove(runId);
-            }
-        });
+        try {
+            workers.execute(() -> work(runId));
+        } catch (RejectedExecutionException e) {
+            active.remove(runId);
+            log.info("The app is stopping. Run {} goes on after the next start", runId);
+        }
     }
 
-    private void fail(UUID runId, Exception e) {
+    private void work(UUID runId) {
         try {
-            String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            db.sql("update run_stages set status = 'FAILED', summary = 'Something went wrong here', finished_at = now() where run_id = :r and status = 'RUNNING'")
-                    .param("r", runId).update();
-            db.sql("update run_stages set status = 'SKIPPED' where run_id = :r and status = 'WAITING'").param("r", runId).update();
-            db.sql("update runs set status = 'FAILED', error = :e, finished_at = now() where id = :r").param("e", message).param("r", runId).update();
-            db.sql("""
-                    update cases set status = 'FAILED', owner = 'REVIEWER', updated_at = now(),
-                           summary = 'The process stopped with an error. Use "Run again".'
-                    where id = (select case_id from runs where id = :r)""").param("r", runId).update();
-            db.sql("insert into audit_log (case_id, actor, action, detail) select case_id, 'System', 'RUN_FAILED', :e from runs where id = :r")
-                    .param("e", message).param("r", runId).update();
-        } catch (Exception again) {
-            log.error("Could not record the failure of run {}", runId, again);
+            records.await();
+            new Run(runId).execute();
+            waiting.remove(runId);
+        } catch (InterruptedException e) {
+            log.info("The app is stopping. Run {} goes on after the next start", runId);
+        } catch (Throwable e) { // Also a full memory. This thread has to go on with the next case.
+            log.error("Run {} failed", runId, e);
+            boolean tryAgain = DatabaseConfig.gone(e) && waiting.merge(runId, 1, Integer::sum) < MOST_RETRIES;
+            if (!tryAgain && fail(runId, reason(e))) waiting.remove(runId);
+            else waiting.putIfAbsent(runId, 1);
+        } finally {
+            active.remove(runId);
+        }
+    }
+
+    /** The database was away for a moment. That is not the fault of a case, so it goes on by itself. */
+    @Scheduled(initialDelay = 30, fixedDelay = 30, timeUnit = TimeUnit.SECONDS)
+    void goOn() {
+        waiting.keySet().forEach(this::submit);
+    }
+
+    /** What the page of the case says. The rest is in the log of the server. */
+    private static String reason(Throwable e) {
+        if (e instanceof OutOfMemoryError) return "The server ran out of memory";
+        // Its message holds the whole query, which helps nobody on that page.
+        if (e instanceof DataAccessException) return "Something could not be saved in the database";
+        String said = e.getMessage() == null ? "" : Clean.text(e.getMessage(), 300).strip();
+        return e instanceof Error || said.isEmpty() ? e.getClass().getSimpleName() : said;
+    }
+
+    /** @return false when not even that could be saved */
+    private boolean fail(UUID runId, String message) {
+        try {
+            tx.executeWithoutResult(t -> {
+                // A run that has come to its decision keeps it.
+                if (db.sql("update runs set status = 'FAILED', error = :e, finished_at = now() where id = :r and status in ('QUEUED','RUNNING')").param("e", message).param("r", runId).update() == 0) return;
+                db.sql("update run_stages set status = 'FAILED', summary = 'Something went wrong here', finished_at = now() where run_id = :r and status = 'RUNNING'")
+                        .param("r", runId).update();
+                db.sql("update run_stages set status = 'SKIPPED' where run_id = :r and status = 'WAITING'").param("r", runId).update();
+                db.sql("""
+                        update cases set status = 'FAILED', owner = 'REVIEWER', updated_at = now(),
+                               summary = 'The process stopped with an error. Use "Run again".'
+                        where id = (select case_id from runs where id = :r)""").param("r", runId).update();
+                db.sql("insert into audit_log (case_id, actor, action, detail) select case_id, 'System', 'RUN_FAILED', :e from runs where id = :r")
+                        .param("e", message).param("r", runId).update();
+            });
+            return true;
+        } catch (RuntimeException e) {
+            log.error("Could not record the failure of run {}", runId, e);
+            return false;
         }
     }
 
@@ -203,15 +266,39 @@ public class Pipeline {
                 .param("c", caseId).param("a", actor).param("x", action).param("d", detail).update();
     }
 
-    /** Values typed or corrected by a reviewer, such as "REGISTRATION_FORM.pan". */
+    /**
+     * Sends an email and notes it in the audit trail. The address on file may have been changed lately by the one who now
+     * wants the money, so with a new bank account the older address is told as well.
+     */
+    String send(UUID caseId, MailService.Message m, Vendor onFile, List<Finding> findings) {
+        String result = mail.deliver(caseId, m);
+        audit(caseId, "System", "EMAIL_" + m.kind(), result);
+        if (onFile != null && findings.stream().anyMatch(f -> f.code().equals("BANK_DETAILS_CHANGED"))) {
+            for (Earlier e : reference.earlierContacts(onFile)) {
+                if (!e.field().equals("email") || e.value().equalsIgnoreCase(m.to())) continue;
+                audit(caseId, "System", "EMAIL_" + m.kind(), mail.deliver(caseId, new MailService.Message(m.kind(), e.value(), m.subject(), m.body())));
+                result += ". The same went to the older address " + e.value();
+            }
+        }
+        return result;
+    }
+
+    /** Values typed or corrected by a reviewer, such as "REGISTRATION_FORM.pan", and in which round that was. */
     public Map<String, String> overrides(UUID caseId) {
-        return json.readValue(db.sql("select overrides::text from cases where id = :c").param("c", caseId).query(String.class).single(),
-                new TypeReference<Map<String, String>>() {});
+        var row = db.sql("select overrides::text as typed, round from cases where id = :c").param("c", caseId).query().singleRow();
+        Map<String, String> all = new LinkedHashMap<>(json.readValue((String) row.get("typed"), new TypeReference<Map<String, String>>() {}));
+        if (!all.isEmpty() && typedUntil(all) < (Integer) row.get("round")) all.put(Packet.OLDER, "yes");
+        return all;
+    }
+
+    /** The last round that a person has looked at while typing. */
+    private static int typedUntil(Map<String, String> overrides) {
+        return overrides.isEmpty() ? 0 : overrides.entrySet().stream().filter(e -> e.getKey().startsWith(Packet.ROUND)).mapToInt(e -> Integer.parseInt(e.getValue())).max().orElse(Integer.MAX_VALUE);
     }
 
     private record CaseInfo(UUID id, String ref, String respondToken, int round, String trigger, String actor, boolean deepRead, boolean stepMode) {}
 
-    private record StoredFile(UUID id, String fileName, byte[] content, String sha256, String originalKind) {}
+    private record StoredFile(UUID id, String fileName, String sha256, String originalKind, int round) {}
 
     private final class Run {
         final UUID runId;
@@ -235,32 +322,44 @@ public class Pipeline {
 
             begin();
             List<StoredFile> files = db.sql("""
-                    select id, file_name, content, sha256, original_kind from case_files where case_id = :c and round <= :round
+                    select id, file_name, sha256, original_kind, round from case_files where case_id = :c and round <= :round
                     order by round, uploaded_at, file_name""").param("c", c.id()).param("round", c.round()).query(StoredFile.class).list();
             List<Finding> duplicate = duplicateFiles(files);
             end(duplicate, files.size() + (files.size() == 1 ? " file" : " files") + " received and safe to open");
 
             begin();
-            List<InputFile> input = files.stream().map(f -> new InputFile(f.fileName(), f.content(), f.originalKind() != null)).toList();
+            // The contents are fetched one file at a time. All files of a case together can be larger than the memory.
+            int typed = typedUntil(overrides(c.id()));
+            List<InputFile> input = files.stream().map(f -> new InputFile(f.fileName(), () -> db.sql("select content from case_files where id = :f").param("f", f.id())
+                    .query(byte[].class).single(), f.originalKind() != null, f.round() <= typed)).toList();
             boolean asOne = files.size() > 1 && c.round() == 1 && c.trigger().equals("UPLOAD");
             if (asOne && files.size() > ONE_VENDORS_FILES && splitUp(files, readEach(input))) return;
             ReadResult read = reader.read(input, c.deepRead());
             if (asOne && splitUp(files, read)) return;
+            dropOldCorrections(files, read);
+            Packet first = new Packet(read, overrides(c.id()));
+            String pan = reference.original(first, c.id()).map(o -> o.vendor().pan()).orElse(null);
+            List<Mark> marks = List.of();
+            try {
+                List<MarkCheck.Compared> compared = markCheck.compare(c.id(), c.round(), first, pan);
+                read = MarkCheck.confirm(read, first, compared);
+                marks = compared.stream().map(MarkCheck.Compared::mark).toList();
+            } catch (Limits.Unreadable e) {
+                // Nobody has compared the signature then, so a person has to look at the form.
+                String form = first.doc(DocType.REGISTRATION_FORM).fileName();
+                if (files.stream().noneMatch(f -> f.fileName().equals(form) && f.round() <= typed)) read = read.withUnread("the signature and stamp in " + form + ", which " + e.is);
+            }
             Packet packet = new Packet(read, overrides(c.id()));
-            String pan = reference.original(packet, c.id()).map(o -> o.vendor().pan()).orElse(null);
-            List<MarkCheck.Compared> marks = markCheck.compare(c.id(), c.round(), packet, pan);
-            read = MarkCheck.confirm(read, packet, marks);
-            packet = new Packet(read, overrides(c.id()));
-            db.sql("update runs set read_result = cast(:j as jsonb) where id = :r")
-                    .param("j", json.writeValueAsString(read)).param("r", runId).update();
+            List<Mark> onForm = marks;
+            db.sql("update runs set read_result = cast(:j as jsonb), typed = cast(:t as jsonb) where id = :r")
+                    .param("j", json.writeValueAsString(read)).param("t", json.writeValueAsString(overrides(c.id()))).param("r", runId).update();
             String name = packet.about("legalName");
             if (name != null) db.sql("update cases set vendor_name = :n where id = :c").param("n", name).param("c", c.id()).update();
             end(rules.reading(packet), RuleEngine.found(read) + ", read by " + read.method());
 
             if (RuleEngine.needsManualRead(packet)) {
                 for (int i = 0; i < 4; i++) skip("Waiting for a person to read the pages");
-                begin();
-                finish(packet, rules.decide(findings), null);
+                decide(() -> finish(packet, null));
                 return;
             }
             begin();
@@ -270,25 +369,76 @@ public class Pipeline {
             begin();
             end(rules.format(packet), null);
             begin();
-            end(rules.crossCheck(packet), null);
+            List<Finding> compared = new ArrayList<>(rules.crossCheck(packet));
+            rules.changedMeanwhile(packet, leftToAPerson(files, read)).ifPresent(compared::add);
+            end(compared, null);
 
-            deciding.lock();
-            try {
-                begin();
+            begin(); // its pause is over before the lock is taken
+            decide(() -> {
                 Vendor onFile = reference.known(packet).orElse(null);
-                end(rules.database(packet, reference, marks.stream().map(MarkCheck.Compared::mark).toList()), null);
-                begin();
-                finish(packet, rules.decide(findings), onFile);
-            } finally {
-                deciding.unlock();
-            }
+                end(rules.database(packet, reference, onForm), null);
+                finish(packet, onFile);
+            });
         }
 
+        /**
+         * Looks at the records and decides without anybody in between, and saves all of it or nothing. A power cut must
+         * never leave a vendor in the list whose case does not know that it was approved.
+         */
+        private void decide(Runnable work) {
+            whileDeciding(() -> {
+                // During an update two copies of the app can run for a moment. The first one to get here decides.
+                boolean open = db.sql("select status from runs where id = :r for update").param("r", runId).query(String.class).optional().orElse("").equals("RUNNING");
+                if (open) work.run();
+                return null;
+            });
+        }
+
+        /** A correction is about one paper. When the vendor sends a newer one, that one counts, and not what was typed for the old one. */
+        private void dropOldCorrections(List<StoredFile> files, ReadResult read) {
+            Map<String, String> all = overrides(c.id());
+            all.remove(Packet.OLDER);
+            Map<String, Integer> newest = newest(files, read);
+            List<String> old = newest.keySet().stream().filter(type -> all.containsKey(Packet.ROUND + type) && newest.get(type) > Integer.parseInt(all.get(Packet.ROUND + type))).toList();
+            if (old.isEmpty()) return;
+            List<String> gone = all.keySet().stream().filter(k -> old.stream().anyMatch(type -> k.startsWith(type + "."))).toList();
+            all.keySet().removeAll(gone);
+            old.forEach(type -> all.remove(Packet.ROUND + type));
+            db.sql("update cases set overrides = cast(:o as jsonb) where id = :c").param("o", json.writeValueAsString(all)).param("c", c.id()).update();
+            audit(c.id(), "System", "CORRECTIONS_DROPPED", "The vendor sent a newer paper, so what was typed for the older one no longer counts: "
+                    + String.join(", ", gone.stream().map(k -> RuleEngine.label(k.substring(k.indexOf('.') + 1))).distinct().toList()));
+        }
+
+        /** The round in which the newest paper of each kind came in. */
+        private Map<String, Integer> newest(List<StoredFile> files, ReadResult read) {
+            Map<String, Integer> newest = new HashMap<>();
+            for (DocRead d : read.docs()) files.stream().filter(f -> f.fileName().equals(d.fileName())).findFirst().ifPresent(f -> newest.put(d.type().name(), f.round()));
+            return newest;
+        }
+
+        /** What was read, typed and found in the earlier rounds of this case that a person had to look at. */
+        private List<RuleEngine.Round> leftToAPerson(List<StoredFile> files, ReadResult now) {
+            if (c.round() == 1) return List.of();
+            Map<String, Integer> newest = newest(files, now);
+            return db.sql("""
+                    select round, (read_result - 'looks')::text as read, coalesce(typed, '{}')::text as typed, findings::text as found from runs r
+                    where case_id = :c and round < :r and owner = 'REVIEWER' and read_result is not null
+                      and id = (select id from runs x where x.case_id = r.case_id and x.round = r.round and x.status = 'DONE' order by x.queued_at desc limit 1)
+                    order by round""").param("c", c.id()).param("r", c.round())
+                    .query((rs, i) -> {
+                        int round = rs.getInt("round");
+                        Map<String, String> typed = json.readValue(rs.getString("typed"), new TypeReference<Map<String, String>>() {}), still = new LinkedHashMap<>(typed);
+                        still.keySet().removeIf(k -> k.indexOf('.') < 0 || newest.getOrDefault(k.substring(0, k.indexOf('.')), 0) > round);
+                        still.put(Packet.OLDER, "yes");
+                        return new RuleEngine.Round(new Packet(json.readValue(rs.getString("read"), ReadResult.class), typed), new Packet(now, still),
+                                json.readValue(rs.getString("found"), new TypeReference<List<Finding>>() {}));
+                    }).list();
+        }
 
         /** Many files take long one after the other, and they are probably from several vendors anyway. */
         private ReadResult readEach(List<InputFile> files) throws Exception {
             List<DocRead> docs = new ArrayList<>();
-            try (ExecutorService pool = Executors.newFixedThreadPool(4, Thread.ofPlatform().name("reading-", 1).factory())) {
+            try (ExecutorService pool = Executors.newFixedThreadPool(Limits.filesAtOnce(4), Thread.ofPlatform().name("reading-", 1).factory())) {
                 List<Future<ReadResult>> all = files.stream().map(f -> pool.submit(() -> reader.readEarly(f, c.deepRead()))).toList();
                 for (Future<ReadResult> one : all) docs.addAll(one.get().docs());
             }
@@ -324,42 +474,47 @@ public class Pipeline {
             return List.of();
         }
 
-        /** Saves the decision, updates the vendor list if approved, then writes the email. */
-        private void finish(Packet packet, Decision d, Vendor onFile) {
-            tx.executeWithoutResult(t -> {
-                if (d.status() == Status.APPROVED) vendors.save(c.id(), packet, onFile, "System");
-                db.sql("""
-                        update cases set status = :s, owner = :o, summary = :m, decided_by = 'Rules', updated_at = now()
-                        where id = :c""").param("s", d.status().name()).param("o", d.owner()).param("m", d.summary())
-                        .param("c", c.id()).update();
-                db.sql("update runs set decision = :s, owner = :o where id = :r")
-                        .param("s", d.status().name()).param("o", d.owner()).param("r", runId).update();
-                audit(c.id(), "System", "DECISION_" + d.status(), d.summary());
-            });
+        /** Saves the decision, updates the vendor list if approved, and writes the email. */
+        private void finish(Packet packet, Vendor onFile) {
+            start();
+            Decision d = rules.decide(findings);
+            if (d.status() == Status.APPROVED) vendors.save(c.id(), packet, onFile, "System");
+            db.sql("""
+                    update cases set status = :s, owner = :o, summary = :m, decided_by = 'Rules', updated_at = now()
+                    where id = :c""").param("s", d.status().name()).param("o", d.owner()).param("m", d.summary())
+                    .param("c", c.id()).update();
+            audit(c.id(), "System", "DECISION_" + d.status(), d.summary());
             close(d.status() == Status.APPROVED ? "PASSED" : "ATTENTION", switch (d.status()) {
                 case APPROVED -> "Approved. " + d.summary();
                 case REJECTED -> "Rejected. " + d.summary();
                 case PENDING -> ("VENDOR".equals(d.owner()) ? "Pending, waiting for the vendor. " : "Pending, needs a person. ") + d.summary();
             });
-            begin();
+            start();
             MailService.Message m = mail.compose(c.ref(), c.respondToken(), packet.about("legalName"), packet.about("email"), onFile, reference.original(packet, c.id()).orElse(null), d, findings, null);
-            String result = mail.deliver(c.id(), m);
-            audit(c.id(), "System", "EMAIL_" + m.kind(), result);
+            // Checked again without anything new from the vendor. The same email once more would only be a nuisance, and every one counts against the limit of the day.
+            boolean told = !List.of("UPLOAD", "RESUBMISSION").contains(c.trigger()) && mail.alreadyThere(c.id(), m);
+            String result = told ? "The vendor already has this email, so it was not sent again: " + m.subject() : send(c.id(), m, onFile, findings);
+            if (told) audit(c.id(), "System", "EMAIL_NOT_REPEATED", result);
             close(m.to() == null ? "ATTENTION" : "PASSED", result);
-            db.sql("update runs set status = 'DONE', finished_at = now() where id = :r").param("r", runId).update();
+            db.sql("update runs set status = 'DONE', decision = :s, owner = :o, finished_at = clock_timestamp() where id = :r")
+                    .param("s", d.status().name()).param("o", d.owner()).param("r", runId).update();
         }
 
         private void begin() {
-            stage++;
             if (c.stepMode()) {
-                db.sql("update run_stages set status = 'RUNNING' where run_id = :r and idx = :i").param("r", runId).param("i", stage).update();
+                db.sql("update run_stages set status = 'RUNNING' where run_id = :r and idx = :i").param("r", runId).param("i", stage + 1).update();
                 try {
                     Thread.sleep(STEP_PAUSE_MILLIS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
             }
-            // The clock starts after the pause, so the times on screen are the real ones.
+            start();
+        }
+
+        /** The clock starts after the pause, so the times on screen are the real ones. */
+        private void start() {
+            stage++;
             db.sql("update run_stages set status = 'RUNNING', started_at = clock_timestamp() where run_id = :r and idx = :i")
                     .param("r", runId).param("i", stage).update();
         }
@@ -391,11 +546,14 @@ public class Pipeline {
         }
     }
 
-    /** Runs a reviewer's action under the same lock as automatic decisions. */
+    /** One decision at a time, automatic or by a person, also when two copies of the app use the same database. */
     <T> T whileDeciding(Supplier<T> action) {
         deciding.lock();
         try {
-            return tx.execute(t -> action.get());
+            return tx.execute(t -> {
+                db.sql("select 1 from pg_advisory_xact_lock(:n)").param("n", DECIDING).query(Integer.class).single();
+                return action.get();
+            });
         } finally {
             deciding.unlock();
         }

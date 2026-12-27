@@ -88,6 +88,8 @@ class BothAnswersTest {
         // Nothing says which one is right.
         assertThat(settled("accountNumber", "990010000019", "990010000079", "")).isEqualTo("990010000019");
         assertThat(settled("ifsc", "ZNDB0000303", "ZNDBO000303", "")).isEqualTo("ZNDB0000303");
+        // It wrote a zero, but a letter belongs there. The digits after it are the printed ones.
+        assertThat(settled("pan", "ZZTCO3205D", "ZZTC02305D", "PAN ZZTCO2305D")).isEqualTo("ZZTCO2305D");
         // A gap is filled, but not from two different places and not with what belongs to a customer.
         DocRead empty = doc(REGISTRATION_FORM, 1, null);
         assertThat(BothAnswers.together(List.of(empty), look(seen(1, "Tel.", "+91 1", "phone", "VENDOR"), seen(1, "Mail", "a@b.example", "email", "CUSTOMER"), seen(1, "Name", "A", "contactName", "VENDOR"), seen(1, "Name", "B", "contactName", "VENDOR")), List.of("")).getFirst().fields())

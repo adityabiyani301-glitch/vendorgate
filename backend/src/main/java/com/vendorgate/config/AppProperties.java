@@ -8,6 +8,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("app")
 public record AppProperties(String databaseUrl, String publicUrl, String adminPin, int workers, int maxPages,
                             int maxFilesPerRequest, Ai ai, Mail mail, Reminders reminders) {
+    /** True when other people can open the website, and not only this computer. */
+    public boolean online() {
+        return publicUrl != null && !publicUrl.isBlank() && !publicUrl.matches("(?i)https?://(localhost|127\\.0\\.0\\.1)([:/].*)?");
+    }
+
     /** Ask a silent vendor again after this long, at most this many times. */
     public record Reminders(Duration after, int max) {}
 

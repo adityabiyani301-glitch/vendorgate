@@ -7,6 +7,7 @@ import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
 import static com.vendorgate.model.Model.DocType.TAX_DOCUMENT;
 
 import com.vendorgate.cases.CaseService.Problem;
+import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.Marks;
 import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.DocType;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -65,7 +67,8 @@ public class CaseQueries {
 
     /** For a search with ilike. The signs with a special meaning there are searched for like any other. */
     public static String like(String q) {
-        return q == null || q.isBlank() ? null : "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        String s = q == null ? "" : Clean.text(q.strip(), 100).strip();
+        return s.isEmpty() ? null : "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 
     public Map<String, Object> list(String status, String owner, UUID batch, String q, int page, int size) {
@@ -85,11 +88,33 @@ public class CaseQueries {
                        (select f.file_name from case_files f where f.case_id = c.id order by f.uploaded_at limit 1) as "fileName"
                 from cases c""" + where + " order by c.created_at desc, c.ref desc limit :size offset :skip")
                 .param("status", status).param("owner", owner).param("batch", batch).param("q", like)
-                .param("size", size).param("skip", page * size).query().listOfRows();
+                .param("size", size).param("skip", (long) page * size).query().listOfRows();
         return Map.of("total", total, "rows", rows);
     }
 
+    private final ReentrantLock counting = new ReentrantLock();
+    private Map<String, Object> stats;
+    private long countAgain;
+
+    /**
+     * Every open dashboard asks for these every few seconds. With thousands of cases it takes a while to count them, so
+     * everybody gets the same numbers for four times as long as that took. With a few hundred cases nobody can notice it.
+     */
     public Map<String, Object> stats() {
+        counting.lock();
+        try {
+            long begun = System.nanoTime();
+            if (stats == null || begun - countAgain > 0) {
+                stats = count();
+                countAgain = System.nanoTime() + 4 * (System.nanoTime() - begun);
+            }
+            return stats;
+        } finally {
+            counting.unlock();
+        }
+    }
+
+    private Map<String, Object> count() {
         Map<String, Object> out = new LinkedHashMap<>(db.sql("""
                 select count(*) as "total",
                        count(*) filter (where status = 'APPROVED') as "approved",
@@ -176,7 +201,8 @@ public class CaseQueries {
         int round = db.sql("select round from cases where id = :c").param("c", id).query(Integer.class).optional()
                 .orElseThrow(() -> new Problem(404, "This case does not exist"));
         Packet p = cases.packet(id);
-        var found = typed == null || typed.isBlank() ? reference.original(p, id) : reference.lookUp(typed, id);
+        String search = typed == null ? "" : Clean.text(typed.strip(), 200).strip();
+        var found = search.isEmpty() ? reference.original(p, id) : reference.lookUp(search, id);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("found", found.isPresent());
         out.put("fetchedAt", Instant.now().toString());

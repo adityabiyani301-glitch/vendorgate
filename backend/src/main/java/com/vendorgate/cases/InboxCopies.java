@@ -1,9 +1,10 @@
 package com.vendorgate.cases;
 
 import com.vendorgate.config.AppProperties;
+import com.vendorgate.config.Calls;
+import com.vendorgate.docs.Clean;
 import jakarta.annotation.PreDestroy;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Timestamp;
@@ -52,7 +53,6 @@ public class InboxCopies {
     private final JdbcClient db;
     private final JsonMapper json;
     private final TransactionTemplate tx;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("inbox-copies").factory());
     private ScheduledFuture<?> later;
 
@@ -200,10 +200,11 @@ public class InboxCopies {
             String body = json.writeValueAsString(Map.of(
                     "sender", Map.of("name", "Vendor Onboarding (no reply)", "email", config.from().strip()),
                     "to", List.of(Map.of("email", c.copyTo())), "subject", c.subject(), "textContent", text));
-            HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(config.baseUrl() + "/v3/smtp/email"))
-                    .timeout(Duration.ofSeconds(20)).header("api-key", config.apiKey().strip())
+            Duration most = Duration.ofSeconds(20);
+            HttpResponse<String> r = Calls.send(HttpRequest.newBuilder(URI.create(config.baseUrl() + "/v3/smtp/email"))
+                    .timeout(most).header("api-key", config.apiKey().strip())
                     .header("Content-Type", "application/json").header("Accept", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build(), most, 100_000);
             if (r.statusCode() / 100 == 2) return null;
             String why, code;
             try {
@@ -213,7 +214,7 @@ public class InboxCopies {
             } catch (RuntimeException e) {
                 why = code = "";
             }
-            return new Problem("Brevo answered with error " + r.statusCode() + (why.isBlank() ? "" : ": " + (why.length() > 200 ? why.substring(0, 200) : why)),
+            return new Problem("Brevo answered with error " + r.statusCode() + (why.isBlank() ? "" : ": " + Clean.text(why, 200)),
                     r.statusCode() == 400 && List.of("invalid_parameter", "missing_parameter").contains(code));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

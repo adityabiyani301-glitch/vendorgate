@@ -19,6 +19,14 @@ public interface AiReader {
     }
 
     /**
+     * One page without the others. Beside other papers, AI sometimes sees the number that it expects instead of the one
+     * that is there. Empty when this reader cannot do that.
+     */
+    default List<DocRead> readAlone(String fileName, byte[] pdf, int page) throws Unavailable {
+        return List.of();
+    }
+
+    /**
      * Where the signature ("signed") and the stamp ("stamped") are on a form whose layout we do not know: top, left,
      * bottom and right as parts of the page, from 0 to 1. A mark that is not on the page is left out.
      */

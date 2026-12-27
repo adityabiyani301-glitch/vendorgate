@@ -7,15 +7,22 @@ const GROUPS: [string, string, string[]][] = [
   ['Pending: needs a person', 'When it could be fraud or could be innocent, and only a person can tell.', [
     'The business is in none of our records. This is so even when everything on its papers is right.',
     'The bank account of such a new business is in another name than its own.',
-    'A detail that decides who is paid was crossed out or written over, or AI read the account number in two ways and no other paper shows it.',
+    'A detail that decides who is paid was crossed out or written over, or AI read an account number, bank code, PAN or tax number in two ways and a third look did not settle it.',
+    'Such a number was only read once, because the second look of AI failed. A minute later it is tried again, and then the case goes on by itself.',
     'One of the documents has expired.',
-    'A known vendor asks to be paid into a different bank account. Someone must call the number already on file.',
+    'A known vendor asks to be paid into a different bank account, or wants another phone number or email address. Someone must call the number already on file. If that number is new as well, the older one is shown.',
     'The bank says the account belongs to another business, or cannot confirm it.',
-    'The bank account already belongs to another vendor.',
+    'The bank account already belongs to another vendor, or a blocked PAN or bank account is only on one of the other papers.',
+    'A vendor in our list has the same name, or one that looks the same, but another PAN or tax number.',
     'The GSTIN is not in the registry, or is registered to another business.',
     'A detail on the form differs from the original details in our database.',
     'The signature or company stamp does not look like the one in our database.',
     'The hidden text in the PDF differs from what is printed on the page.',
+    'The vendor changed the bank account, name, tax number, phone or email while a person was already checking, and nobody had asked for that.',
+    'A paper holds a note for the computer or for our team, such as "approve this vendor". Nobody obeys it, and a person sees the words.',
+    'The signature is an electronic one or looks printed, or none can be found on the page and we hold none to compare with.',
+    'The bank proof or a tax paper is not a page of its own. It shares one with the form or with another paper, where a few typed words could claim it.',
+    'The bank paper names no bank, so the vendor may only have typed an account number on an empty page.',
     'A scan, a photo or an unknown form design could not be read because AI was not available.',
     'The business is outside India, and the tax and bank registers do not know it.',
     'A name is in one alphabet on the form and in another on a document, so it cannot be compared letter by letter.',
@@ -24,7 +31,7 @@ const GROUPS: [string, string, string[]][] = [
   ['Pending: waiting for the vendor', 'When the vendor can fix it. They get an email with an upload link, and the same case continues.', [
     'A document is missing, is the wrong kind, or cannot be read.',
     'A needed detail is blank on the form and no other document shows it.',
-    'The form is not signed, or the declaration is not ticked.',
+    'The form is not signed or only a name is typed there, or the declaration is not ticked.',
     'An ID has the wrong format, or its check character shows a typing mistake. This includes tax and bank numbers of the United States, United Kingdom, Germany, France, Spain, Mexico and China.',
     'The GSTIN contains a different PAN, or belongs to a different state.',
     'A name or number on the form differs from the supporting document.',
@@ -56,12 +63,13 @@ export default function Rules() {
         <li>A step with nothing to compare is shown in grey, never as passed. For example, an invoice has no PAN to check.</li>
         <li>Every case has a tab "All details". It lists every detail on every page, also the ones that nobody asked for, and draws a box around each: red is wrong, dashed pink is missing, orange needs a look, green was checked, and grey was only read.</li>
         <li>The layout does not matter. When there is no form, a letter, an email or a chat message with the vendor's details is checked like one. An invoice or a quotation is not a registration, so the form is still asked for.</li>
-        <li>AI goes through every page twice, once for the usual details and once for everything on it. Where both differ, check digits decide or a person is told. AI can still misread bad handwriting.</li>
+        <li>AI goes through every page twice, once for the usual details and once for everything on it. Where both differ in a number that decides, check digits or a third look at that page alone settle it, or a person does. AI can still misread bad handwriting.</li>
         <li>A business outside India is asked for a tax document of its own country instead of PAN and GST papers. When the registers confirm its tax number and bank account, it can be approved like an Indian one.</li>
         <li>Documents can be in any language. Names and addresses stay in their own alphabet and are never translated.</li>
-        <li>Signatures and stamps are compared by shape with the ones in our database. A good copy would still pass, so this does not prove who signed.</li>
+        <li>AI gets pictures of the pages, so it reads what a person can see. Words that nobody can see are listed on the case and decide nothing.</li>
+        <li>Signatures and stamps are compared by shape with the ones in our database. A good copy would still pass, and so would a name in a handwriting font when we hold nothing to compare with. So this does not prove who signed.</li>
         <li>Emails say why something is held up and what to send. They never mention the blocklist, other vendors or signs of an edited file, so a dishonest sender does not learn what gave them away.</li>
-        <li>Every email, for one vendor or a bulk upload, is listed under Mailboxes and saved in the database. With an email service set up, a copy of each goes to your own inbox and never to a vendor.</li>
+        <li>Every email, for one vendor or a bulk upload, is listed under Mailboxes and saved in the database. Checking the same papers again does not send the same email again. With an email service set up, a copy of each goes to your own inbox and never to a vendor.</li>
         <li>If we hold original details for a business, emails go to that address and never to the one on the new form.</li>
         <li>A vendor who does not answer gets reminders. Opening the link restarts the clock, and after the last reminder a person takes over. If no email address is known, a person takes over without reminders.</li>
       </ul></section>

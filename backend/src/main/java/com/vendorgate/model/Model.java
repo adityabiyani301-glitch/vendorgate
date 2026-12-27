@@ -78,8 +78,11 @@ public final class Model {
             this(docs, conflicts, notes, unreadPages, method, List.of());
         }
 
-        public boolean needsManualRead() {
-            return !unreadPages.isEmpty();
+        /** The same with one more thing that nobody could read. */
+        public ReadResult withUnread(String what) {
+            List<String> all = new java.util.ArrayList<>(unreadPages);
+            all.add(what);
+            return new ReadResult(docs, conflicts, notes, all, method, looks);
         }
     }
 
@@ -137,8 +140,16 @@ public final class Model {
      * A signature or stamp on a form, compared with the one we hold. Likeness and needed are percentages.
      *
      * @param field "signed" or "stamped"; onFile: we hold one; found: there is one on the form
+     * @param doubt why it may be no signature at all, or null
      */
-    public record Mark(String field, boolean onFile, boolean found, int likeness, int needed, boolean same) {}
+    public record Mark(String field, boolean onFile, boolean found, int likeness, int needed, boolean same, Doubt doubt) {
+        public Mark(String field, boolean onFile, boolean found, int likeness, int needed, boolean same) {
+            this(field, onFile, found, likeness, needed, same, null);
+        }
+    }
+
+    /** NOT_THERE: AI read that there is a signature, but could not point at it. */
+    public enum Doubt { TYPED, NOT_THERE }
 
     public record TaxRecord(String gstin, String pan, String legalName, String tradeName, String state,
                             String status) {}

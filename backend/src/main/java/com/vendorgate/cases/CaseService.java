@@ -2,7 +2,9 @@ package com.vendorgate.cases;
 
 
 import com.vendorgate.config.AppProperties;
+import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.Hashes;
+import com.vendorgate.docs.SafePdf;
 import com.vendorgate.docs.ToPdf;
 import com.vendorgate.model.Model.Decision;
 import com.vendorgate.model.Model.DocType;
@@ -14,18 +16,16 @@ import com.vendorgate.model.Model.Vendor;
 import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.rules.Sorter;
-import java.io.IOException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import org.apache.pdfbox.Loader;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -64,12 +64,13 @@ public class CaseService {
     private final DbReference reference;
     private final VendorBook vendors;
     private final MailService mail;
+    private final RuleEngine rules;
     private final JsonMapper json;
     private final AppProperties props;
 
-
     public CaseService(JdbcClient db, TransactionTemplate tx, Pipeline pipeline, DbReference reference, VendorBook vendors,
-                       MailService mail, JsonMapper json, AppProperties props) {
+                       MailService mail, RuleEngine rules, JsonMapper json, AppProperties props) {
+        this.rules = rules;
         this.db = db;
         this.tx = tx;
         this.pipeline = pipeline;
@@ -139,9 +140,12 @@ public class CaseService {
 
     /** More documents for a pending case. Newer documents replace older ones of the same type. */
     public void resubmit(UUID caseId, List<Upload> files, String actor) {
+        boolean vendor = actor.equals(VENDOR);
+        if (vendor) requireNeeded(caseId);
         List<Checked> checked = checkAll(files);
         UUID run = tx.execute(t -> {
             requirePending(caseId);
+            if (vendor) requireNeeded(caseId);
             int round = db.sql("update cases set round = round + 1 where id = :c returning round").param("c", caseId).query(Integer.class).single();
             store(caseId, round, checked);
             pipeline.audit(caseId, actor, "RESUBMITTED", names(checked));
@@ -150,8 +154,32 @@ public class CaseService {
         pipeline.submit(run);
     }
 
+    /** Who sends files through the link in an email. */
+    public static final String VENDOR = "Vendor";
+
+    /** What the vendor has to send, in the words they may read. */
+    public List<String> needed(UUID caseId) {
+        return !"PENDING".equals(status(caseId)) ? List.of() : findings(caseId).stream().map(Finding::vendorMessage).filter(Objects::nonNull).distinct().toList();
+    }
+
+    /** Otherwise somebody could wait until a person has checked the papers, and then swap them. */
+    private void requireNeeded(UUID caseId) {
+        if (List.of("PENDING", "FAILED").contains(status(caseId)) && needed(caseId).isEmpty()) {
+            throw new Problem(409, "We do not need anything from you at the moment, because a colleague is checking your registration. If something has changed, please call your usual contact in our team");
+        }
+    }
+
+    /** Nobody needs more for one vendor. Every round reads all files of the case again, so without an end it would get slower and slower. */
+    private static final int MOST_FILES = 60;
+    private static final long MOST_BYTES = 200L << 20;
+
     private void store(UUID caseId, int round, List<Checked> files) {
         Set<String> taken = new HashSet<>(db.sql("select file_name from case_files where case_id = :c").param("c", caseId).query(String.class).list());
+        long bytes = db.sql("select coalesce(sum(size_bytes), 0) from case_files where case_id = :c").param("c", caseId).query(Long.class).single()
+                + files.stream().mapToLong(f -> f.file().content().length).sum();
+        if (taken.size() + files.size() > MOST_FILES || bytes > MOST_BYTES) {
+            throw new Problem(409, "There are already " + taken.size() + " files in this case, and it can hold up to " + MOST_FILES + " files or 200 MB. Start a new submission instead");
+        }
         for (Checked f : files) {
             db.sql("""
                     insert into case_files (id, case_id, round, file_name, sha256, size_bytes, pages, content, original, original_kind)
@@ -172,7 +200,7 @@ public class CaseService {
     Checked check(Upload f) {
         try {
             ToPdf.Kind kind = ToPdf.kind(f.content());
-            if (kind == ToPdf.Kind.PDF) return new Checked(f, pages(f), f.content(), null);
+            if (kind == ToPdf.Kind.PDF) return new Checked(f, SafePdf.check(f.content(), props.maxPages()), f.content(), null);
             ToPdf.Result r = ToPdf.convert(f.content(), kind, props.maxPages());
             return new Checked(f, r.pages(), r.pdf(), kind.name());
         } catch (ToPdf.Refused e) {
@@ -185,49 +213,44 @@ public class CaseService {
         return check(f).pdf();
     }
 
-    private int pages(Upload f) {
-        try (PDDocument doc = Loader.loadPDF(f.content())) {
-            int n = doc.getNumberOfPages();
-            if (n == 0) throw new Problem(400, f.name() + " has no pages");
-            if (n > props.maxPages()) throw new Problem(400, f.name() + " has " + n + " pages. The limit is " + props.maxPages());
-            return n;
-        } catch (InvalidPasswordException e) {
-            throw new Problem(400, f.name() + " is protected by a password. Remove the password and try again");
-        } catch (IOException e) {
-            throw new Problem(400, f.name() + " is damaged and cannot be opened");
-        }
-    }
-
     // ----------------------------------------------------------------- review
 
     /** Saves values typed by a reviewer and runs all the same checks again. */
     public void correct(UUID caseId, Map<String, String> changes, String reviewer, String note) {
-        String who = person(reviewer);
+        correct(caseId, null, changes, reviewer, note);
+    }
+
+    /** @param seen the run that was on the screen, or null when nobody says which one it was */
+    public void correct(UUID caseId, UUID seen, Map<String, String> changes, String reviewer, String note) {
+        String who = person(reviewer), why = typed(note, NOTE, "The note");
         if (changes.isEmpty()) throw new Problem(400, "Nothing was changed");
         changes.keySet().forEach(key -> {
             String[] parts = key.split("\\.", 2);
-            if (parts.length != 2 || !EDITABLE.contains(parts[1])) throw new Problem(400, "Unknown field " + key);
+            if (parts.length != 2 || !EDITABLE.contains(parts[1])) throw new Problem(400, "Unknown field " + Clean.text(key, 100));
             try {
                 DocType.valueOf(parts[0]);
             } catch (IllegalArgumentException e) {
-                throw new Problem(400, "Unknown document " + parts[0]);
+                throw new Problem(400, "Unknown document " + Clean.text(parts[0], 100));
             }
         });
         UUID run = tx.execute(t -> {
             int round = requirePending(caseId);
+            requireNewest(caseId, seen);
             Packet before = packet(caseId);
-            Map<String, String> all = new LinkedHashMap<>(pipeline.overrides(caseId));
+            Map<String, String> all = pipeline.overrides(caseId);
+            all.remove(Packet.OLDER);
             List<String> log = new ArrayList<>();
             changes.forEach((key, value) -> {
-                String clean = value == null ? "" : value.strip();
                 String[] parts = key.split("\\.", 2);
+                String clean = typed(value, Clean.VALUE, RuleEngine.label(parts[1]));
                 String old = before.written(DocType.valueOf(parts[0]), parts[1]);
                 log.add(RuleEngine.label(parts[1]) + " on the " + DocType.valueOf(parts[0]).label + ": \""
                         + (old == null ? "" : old) + "\" to \"" + clean + "\"");
                 all.put(key, clean);
+                all.put(Packet.ROUND + parts[0], String.valueOf(round));
             });
             db.sql("update cases set overrides = cast(:o as jsonb) where id = :c").param("o", json.writeValueAsString(all)).param("c", caseId).update();
-            pipeline.audit(caseId, who, "CORRECTED", String.join("; ", log) + (note == null || note.isBlank() ? "" : ". Note: " + note.strip()));
+            pipeline.audit(caseId, who, "CORRECTED", String.join("; ", log) + (why.isEmpty() ? "" : ". Note: " + why));
             return pipeline.createRun(caseId, round, "CORRECTION", who);
         });
         pipeline.submit(run);
@@ -245,10 +268,16 @@ public class CaseService {
     }
 
     public void decide(UUID caseId, boolean approve, String reviewer, String note, boolean calledVendor, boolean tellVendor) {
-        String who = person(reviewer);
-        if (note == null || note.isBlank()) throw new Problem(400, "Write a short reason. It goes into the audit trail");
+        decide(caseId, null, approve, reviewer, note, calledVendor, tellVendor);
+    }
+
+    /** @param seen the run that was on the screen, or null when nobody says which one it was */
+    public void decide(UUID caseId, UUID seen, boolean approve, String reviewer, String note, boolean calledVendor, boolean tellVendor) {
+        String who = person(reviewer), why = typed(note, NOTE, "The reason");
+        if (why.isEmpty()) throw new Problem(400, "Write a short reason. It goes into the audit trail");
         pipeline.whileDeciding(() -> {
             requirePending(caseId);
+            requireNewest(caseId, seen);
             List<Finding> findings = findings(caseId);
             Packet p = packet(caseId);
             Vendor onFile = null;
@@ -261,7 +290,10 @@ public class CaseService {
                 if (findings.stream().anyMatch(f -> f.code().equals("MANUAL_READ_NEEDED"))) {
                     throw new Problem(409, "Type in the details from the unread pages first, so the checks can run");
                 }
-                if (findings.stream().anyMatch(f -> f.code().equals("BANK_DETAILS_CHANGED")) && !calledVendor) {
+                newInRecords(p, findings).ifPresent(f -> {
+                    throw new Problem(409, "Our records have changed since this case was checked: " + f.title() + ". Press \"Run again\" and look at it once more");
+                });
+                if (findings.stream().anyMatch(f -> RuleEngine.NEEDS_A_CALL.contains(f.code())) && !calledVendor) {
                     throw new Problem(409, "Confirm that you called the vendor on the phone number we already had");
                 }
                 onFile = reference.known(p).orElse(null);
@@ -270,20 +302,35 @@ public class CaseService {
                 }
                 vendors.save(caseId, p, onFile, who);
             }
-            Decision d = new Decision(approve ? Status.APPROVED : Status.REJECTED, null, note.strip());
+            Decision d = new Decision(approve ? Status.APPROVED : Status.REJECTED, null, why);
             db.sql("update cases set status = :s, owner = null, summary = :m, decided_by = :w, updated_at = now() where id = :c")
                     .param("s", d.status().name()).param("m", d.summary()).param("w", who).param("c", caseId).update();
-            pipeline.audit(caseId, who, "DECISION_" + d.status(), note.strip() + (calledVendor ? " (called the phone number on file)" : ""));
+            pipeline.audit(caseId, who, "DECISION_" + d.status(), why + (calledVendor ? " (called the phone number on file)" : ""));
             var info = db.sql("select ref, respond_token from cases where id = :c").param("c", caseId).query().singleRow();
             if (onFile == null && !approve) onFile = reference.known(p).orElse(null);
             MailService.Message m = mail.compose((String) info.get("ref"), (String) info.get("respond_token"),
                     p.about("legalName"), p.about("email"), onFile,
                     reference.original(p, caseId).orElse(null), d,
                     approve ? findings.stream().filter(f -> f.code().equals(RuleEngine.TAKEN)).toList() : tellVendor ? findings : List.of(),
-                    !approve && tellVendor ? note.strip() : null);
-            pipeline.audit(caseId, "System", "EMAIL_" + m.kind(), mail.deliver(caseId, m));
+                    !approve && tellVendor ? why : null);
+            pipeline.send(caseId, m, onFile, findings);
             return null;
         });
+    }
+
+    /**
+     * A case can wait for days, and other cases go on in the meantime. Then the same bank account may belong to another
+     * vendor by now, or an old form would undo a newer change.
+     *
+     * @return the first problem with our records that the person who decides has not seen
+     */
+    private Optional<Finding> newInRecords(Packet p, List<Finding> seen) {
+        List<String> known = seen.stream().map(CaseService::what).toList();
+        return RuleEngine.stops(rules.database(p, reference, List.of())).stream().filter(f -> !known.contains(what(f))).findFirst();
+    }
+
+    private static String what(Finding f) {
+        return f.code() + " " + f.title() + " " + f.evidence();
     }
 
     // ---------------------------------------------------------------- reading
@@ -302,7 +349,7 @@ public class CaseService {
     }
 
     public UUID byToken(String token) {
-        return db.sql("select id from cases where respond_token = :t").param("t", token).query(UUID.class).optional()
+        return db.sql("select id from cases where respond_token = :t").param("t", Clean.text(token, 100)).query(UUID.class).optional()
                 .orElseThrow(() -> new Problem(404, "This link is not valid"));
     }
 
@@ -322,9 +369,29 @@ public class CaseService {
         return (Integer) row.getFirst().get("round");
     }
 
+    /** A page can be open for hours, and new papers can come in a second before somebody presses the button. */
+    private void requireNewest(UUID caseId, UUID seen) {
+        if (seen == null) return;
+        UUID newest = db.sql("select id from runs where case_id = :c order by queued_at desc limit 1").param("c", caseId).query(UUID.class).single();
+        if (!seen.equals(newest)) throw new Problem(409, "This case has changed since you opened it. Look at the newest papers and checks first");
+    }
+
+    private static final int NAME = 100, NOTE = 2000;
+    /** The names under which the program writes into the audit trail. */
+    private static final Set<String> OURS = Set.of("system", "rules", "vendor", "uploader");
+
     private static String person(String name) {
-        if (name == null || name.isBlank()) throw new Problem(400, "Enter your name. It goes into the audit trail");
-        return name.strip();
+        String s = typed(name, NAME, "Your name");
+        if (s.isEmpty()) throw new Problem(400, "Enter your name. It goes into the audit trail");
+        if (OURS.contains(s.toLowerCase(Locale.ROOT))) throw new Problem(400, "Enter your own name. In the audit trail, \"" + s + "\" stands for the program itself or for the vendor");
+        return s;
+    }
+
+    /** What a person typed, without signs that the database cannot save. */
+    private static String typed(String text, int most, String what) {
+        String s = text == null ? "" : Clean.text(text.strip(), most + 1).strip();
+        if (s.length() > most) throw new Problem(400, what + " can have up to " + most + " letters");
+        return s;
     }
 
     private static String names(List<Checked> files) {

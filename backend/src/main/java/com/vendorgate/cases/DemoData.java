@@ -12,17 +12,21 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.stream.Stream;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Fills the database with the made-up world, and puts it back to the start before a demo. */
 @Component
 public class DemoData {
     private final JdbcTemplate db;
+    private final TransactionTemplate tx;
 
-    public DemoData(JdbcTemplate db) {
+    public DemoData(JdbcTemplate db, TransactionTemplate tx) {
         this.db = db;
+        this.tx = tx;
     }
 
     @Transactional
@@ -39,12 +43,51 @@ public class DemoData {
         return n == null ? 0 : n;
     }
 
-    /** Saved AI readings are kept, so a rehearsed demo does not use the daily AI allowance again. */
-    @Transactional
+    /** Everything but the saved AI readings, so a rehearsed demo does not use the daily AI allowance again. */
+    private static final String TABLES = "upload_files, uploads, audit_log, emails, run_stages, runs, case_files, vendor_history, cases, vendors, applicant_records, specimens, "
+            + "tax_registry, bank_registry, tax_registry_abroad, bank_registry_abroad, blocklist";
+    private static final int TRIES = 20;
+
+    /** Puts everything back to the start, whatever is going on. */
     public void reset() {
-        db.execute("""
-                truncate upload_files, uploads, audit_log, emails, run_stages, runs, case_files, vendor_history, cases, vendors, applicant_records, specimens,
-                         tax_registry, bank_registry, tax_registry_abroad, bank_registry_abroad, blocklist restart identity""");
+        if (!reset(false)) throw new IllegalStateException("The tables are in use");
+    }
+
+    /** @return false when a case or an upload is still being worked on. Then nothing has changed */
+    public boolean resetWhenIdle() {
+        return reset(true);
+    }
+
+    /**
+     * This needs all tables for itself. Somebody who is saving a case at the same moment has some of them and wants the
+     * others, so each would wait for the other until the database stops one of the two. So this one steps back and tries again.
+     */
+    private boolean reset(boolean onlyWhenIdle) {
+        for (int i = 1; i <= TRIES; i++) {
+            try {
+                return Boolean.TRUE.equals(tx.execute(t -> {
+                    db.execute("set local lock_timeout = '400ms'");
+                    db.execute("lock table " + TABLES + " in access exclusive mode");
+                    if (onlyWhenIdle && count("runs where status in ('QUEUED', 'RUNNING')") + count("uploads where status = 'SORTING'") > 0) return false;
+                    fromTheStart();
+                    return true;
+                }));
+            } catch (DataAccessException e) {
+                // The two answers of PostgreSQL for "somebody else has it".
+                if (!(e.getRootCause() instanceof SQLException s) || !List.of("55P03", "40P01").contains(String.valueOf(s.getSQLState()))) throw e;
+            }
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private void fromTheStart() {
+        db.execute("truncate " + TABLES + " restart identity");
         db.execute("alter sequence case_ref_seq restart");
         db.execute("alter sequence vendor_code_seq restart");
         vendors();

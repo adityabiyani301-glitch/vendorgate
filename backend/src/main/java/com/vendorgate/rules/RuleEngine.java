@@ -6,14 +6,21 @@ import static com.vendorgate.model.Model.DocType.PAN_CARD;
 import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
 import static com.vendorgate.model.Model.DocType.TAX_DOCUMENT;
 
+import com.vendorgate.docs.Clean;
+import com.vendorgate.docs.HiddenText;
+import com.vendorgate.docs.Limits;
+import com.vendorgate.docs.Orders;
 import com.vendorgate.docs.TextReader;
 import com.vendorgate.model.Model.BankRecord;
 import com.vendorgate.model.Model.Decision;
+import com.vendorgate.model.Model.Detail;
 import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.DocType;
+import com.vendorgate.model.Model.Doubt;
 import com.vendorgate.model.Model.Evidence;
 import com.vendorgate.model.Model.Finding;
 import com.vendorgate.model.Model.Group;
+import com.vendorgate.model.Model.Look;
 import com.vendorgate.model.Model.Mark;
 import com.vendorgate.model.Model.Outcome;
 import com.vendorgate.model.Model.ReadResult;
@@ -21,13 +28,18 @@ import com.vendorgate.model.Model.Status;
 import com.vendorgate.model.Model.TaxRecord;
 import com.vendorgate.model.Model.Vendor;
 import com.vendorgate.rules.Names.Match;
+import com.vendorgate.rules.ReferenceData.Earlier;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 
@@ -80,6 +92,9 @@ public class RuleEngine {
         return p.foreign() ? List.of(REGISTRATION_FORM, TAX_DOCUMENT, BANK_PROOF) : List.of(REGISTRATION_FORM, GST_CERTIFICATE, PAN_CARD, BANK_PROOF);
     }
 
+    /** "Digitally signed by", in the languages of the forms. A name alone is no signature at all. */
+    private static final Pattern ELECTRONIC = Pattern.compile("(?iu)(digital|electronic|e-?sign|docusign|adobe sign|aadhaar|elektronisch|[ée]lectroni(que|c)|elettronic|eletr[ôo]nic|digitalis[ée]|\\bDSC\\b|电子|数字|डिजिटल|इलेक्ट्रॉनिक)");
+
     /** What a document is, in words that fit into a sentence, such as "an invoice". */
     public static String describe(DocRead d) {
         if (d.type() != DocType.OTHER) return inSentence(d.type());
@@ -127,12 +142,18 @@ public class RuleEngine {
     }
 
     public List<Finding> reading(Packet p) {
-        List<Finding> out = new ArrayList<>();
+        List<Finding> out = new ArrayList<>(orders(p));
+        boolean told = !out.isEmpty();
         if (needsManualRead(p)) {
+            List<String> pages = unreadPages(p), heavy = pages.stream().filter(x -> x.endsWith(Limits.HEAVY)).toList(),
+                    broken = pages.stream().filter(x -> x.endsWith(Limits.HEAVY) || x.endsWith(Limits.DAMAGED) || x.endsWith(HiddenText.NOT_THERE)).toList(),
+                    others = pages.stream().filter(x -> !broken.contains(x)).toList();
             out.add(finding("MANUAL_READ_NEEDED", Group.READING, Outcome.REVIEW, "A person needs to read this file",
-                    "AI was not available, and these pages cannot be read without it: "
-                            + String.join(", ", unreadPages(p))
-                            + ". Press \"Run again\" later, or type the details from the file and the same checks will run on them.", null));
+                    (others.isEmpty() ? "" : "AI was not available, and these pages cannot be read without it: " + String.join(", ", others) + ". ")
+                            + (broken.isEmpty() ? "" : "This was not read: " + String.join(", ", broken) + ". ")
+                            + (heavy.isEmpty() ? "" : "A normal scan never does that, so be careful with the file. ")
+                            + (others.isEmpty() ? "Ask the vendor for another copy, or type" : "Press \"Run again\" later, or type")
+                            + " the details from the file and the same checks will run on them.", null));
         }
         // Only one form is compared with the records, so the others would be passed over without a word.
         List<List<DocRead>> businesses = Sorter.businesses(p.read.docs());
@@ -147,22 +168,57 @@ public class RuleEngine {
             // Older rounds stay in the list, so only judge the copy that is actually used. An unknown blurred page is
             // only a problem while something is missing, because then it may be the missing document.
             boolean inUse = d.type() == DocType.OTHER ? documentsFor(p).stream().anyMatch(t -> !p.has(t)) : d.equals(p.doc(d.type()));
-            if ("unreadable".equals(d.legibility()) && inUse && !p.manuallyRead) {
+            if ("unreadable".equals(d.legibility()) && inUse && !p.typed(d.type())) {
                 out.add(finding("UNREADABLE", Group.READING, Outcome.VENDOR_ACTION, d.type().label + " is not readable",
                         "Page " + d.page() + " of " + d.fileName() + " is too faint, blurred or noisy to trust.",
                         "Please send a clearer copy of the " + inSentence(d.type()) + " (page " + d.page() + ")."));
             }
         }
-        p.read.conflicts().forEach(c -> out.add(finding("HIDDEN_TEXT_CONFLICT", Group.READING, Outcome.REVIEW,
+        p.read.conflicts().stream().filter(c -> !p.corrected(c.type(), c.field())).forEach(c -> out.add(finding("HIDDEN_TEXT_CONFLICT", Group.READING, Outcome.REVIEW,
                 "The PDF's hidden text differs from what is printed",
-                "For \"" + label(c.field()) + "\" the text stored inside the PDF is not what a person sees on the page. "
-                        + "This can happen when a document has been edited.", null,
-                ev("Text inside the PDF", c.hiddenText()), ev("Visible on the page", c.visible()))));
-        if (out.isEmpty()) {
+                "For \"" + label(c.field()) + "\" on the " + inSentence(c.type()) + " the text stored inside the PDF is not what AI sees on the page. "
+                        + "Either the document was edited, or AI misread it."
+                        + (p.get(c.type(), c.field()) == null ? "" : " The checks go on with " + p.get(c.type(), c.field()) + ". Correct it if the page shows something else."), null,
+                ev("Text inside the PDF", c.hiddenText()), ev("What AI sees on the page", c.visible()))));
+        if (out.isEmpty() || told && out.size() == 1) {
             out.add(finding("READ_OK", Group.READING, Outcome.PASS, "All pages were read",
                     found(p.read) + ". Read by: " + p.read.method() + ".", null));
         }
+        // Forgotten remarks for a printer look the same, so this alone does not hold anybody up. AI did not get to see it.
+        List<DocRead> invisible = p.read.docs().stream().filter(d -> d.get(HiddenText.FIELD) != null).toList();
+        if (!invisible.isEmpty()) {
+            out.add(new Finding("INVISIBLE_TEXT", Group.READING, Outcome.NOTE, "There is text in the file that nobody can see", "It is white, covered or outside the page. It was not used for anything.",
+                    invisible.stream().limit(5).map(d -> ev("Page " + d.page() + " of " + d.fileName(), Clean.text(d.get(HiddenText.FIELD), 200))).toList(), null,
+                    invisible.stream().map(d -> FieldChecks.key(d) + "." + HiddenText.FIELD).toList()));
+        }
         return out;
+    }
+
+    /**
+     * A paper that gives orders to the computer wants to get past the checks. The order was not followed, but AI may have
+     * fallen for another one, so a person looks at this paper.
+     */
+    public List<Finding> orders(Packet p) {
+        List<Evidence> said = new ArrayList<>();
+        List<String> places = new ArrayList<>();
+        for (DocRead d : p.read.docs()) {
+            if (d.get(Orders.FIELD) == null) continue;
+            said.add(ev("Page " + d.page() + " of " + d.fileName(), Clean.text(d.get(Orders.FIELD), 400)));
+            places.add(FieldChecks.key(d) + "." + Orders.FIELD);
+        }
+        for (Look l : p.read.looks()) {
+            for (int i = 0; i < l.details().size(); i++) {
+                Detail x = l.details().get(i);
+                String order = x.value() == null ? null : Orders.in(x.label() + ": " + x.value());
+                if (order == null) continue;
+                places.add("LOOK " + l.fileName() + "." + i);
+                if (said.stream().noneMatch(e -> Sheet.plain(e.value()).contains(Sheet.plain(x.value())))) said.add(ev("Page " + x.page() + " of " + l.fileName(), Clean.text(order, 400)));
+            }
+        }
+        if (said.isEmpty()) return List.of();
+        return List.of(new Finding("ORDERS_TO_COMPUTER", Group.READING, p.manuallyRead ? Outcome.NOTE : Outcome.REVIEW, "A paper tells the computer what to do",
+                "Nobody who only wants to register writes that. It was not followed, but please compare this paper with what was read from it, above all the signature, the bank account and which documents are there.",
+                said.stream().limit(5).toList(), null, places));
     }
 
     // ----------------------------------------------------------- completeness
@@ -191,6 +247,24 @@ public class RuleEngine {
             out.add(finding(p.others().isEmpty() ? "MISSING_DOCUMENT" : "WRONG_DOCUMENT", Group.COMPLETENESS,
                     Outcome.VENDOR_ACTION, type.label + " is missing", "The submission has no " + type.label + "." + extra,
                     ("Please send your " + inSentence(type) + "." + hint + help).stripTrailing().replace("  ", " ")));
+        }
+        for (DocType type : documentsFor(p)) {
+            DocRead form = p.doc(REGISTRATION_FORM), proof = p.doc(type);
+            // A proof is a paper of its own. On the form itself there is only what the vendor says about it.
+            if (type == REGISTRATION_FORM || form == null || proof == null || p.manuallyRead || form.page() < 1 || proof.page() != form.page() || !proof.fileName().equals(form.fileName())) continue;
+            out.add(finding("PROOF_ON_THE_FORM", Group.COMPLETENESS, Outcome.REVIEW, type.label + " was only found on the form itself",
+                    "It should be a paper of its own. Please check that page " + form.page() + " of " + form.fileName() + " really shows both, and not only a sentence about it.",
+                    "Please send your " + inSentence(type) + " as a page or file of its own.", ev("Form", "Page " + form.page() + " of " + form.fileName()), ev(type.label, "Page " + proof.page() + " of " + proof.fileName())));
+        }
+        proofsOnOnePage(p).forEach((page, types) -> out.add(finding("PROOFS_ON_ONE_PAGE", Group.COMPLETENESS, Outcome.REVIEW, "Two papers are on the same page",
+                "Usually each of them is a paper of its own. Please check that " + page + " really shows both, and not only a few words about one of them.",
+                "Please send your " + String.join(" and your ", types.stream().map(RuleEngine::inSentence).toList()) + " as separate pages or files.",
+                types.stream().map(t -> ev(t.label, Character.toUpperCase(page.charAt(0)) + page.substring(1))).toArray(Evidence[]::new))));
+        DocRead bank = p.doc(BANK_PROOF);
+        if (bank != null && bank.get("bankName") == null && !p.manuallyRead && !p.typed(BANK_PROOF) && !unreadable(p, BANK_PROOF)) {
+            out.add(finding("BANK_NOT_NAMED", Group.COMPLETENESS, Outcome.REVIEW, "The bank paper does not name a bank",
+                    "A cheque, letter or statement shows which bank it is from. Please check that page " + bank.page() + " of " + bank.fileName() + " really comes from a bank. Anybody can type an account number on an empty page.",
+                    "Please send a cancelled cheque, or a letter or statement from your bank that shows its name.", ev(BANK_PROOF.label, "Page " + bank.page() + " of " + bank.fileName())));
         }
         if (p.has(REGISTRATION_FORM)) {
             List<String> missing = new ArrayList<>();
@@ -230,9 +304,15 @@ public class RuleEngine {
                 out.add(finding("NOT_A_FORM", Group.COMPLETENESS, Outcome.NOTE, "The details did not come on a form", "The vendor sent " + what + ". Every detail in it went through the same checks as a form.", null,
                         ev("Page " + p.doc(REGISTRATION_FORM).page() + " of " + p.doc(REGISTRATION_FORM).fileName(), what)));
             }
-            if (!p.yes(REGISTRATION_FORM, "signed")) {
+            boolean typed = "typed".equalsIgnoreCase(p.get(REGISTRATION_FORM, "signed"));
+            String words = typed ? p.raw(REGISTRATION_FORM, TextReader.TYPED) : null;
+            if (words != null && ELECTRONIC.matcher(words).find()) {
+                out.add(finding("SIGNED_ELECTRONICALLY", Group.COMPLETENESS, Outcome.REVIEW, "The signature is only typed, as an electronic one",
+                        "Anybody can type these words. A real electronic signature can only be checked in the file that the vendor signed, with a program such as Adobe Reader.",
+                        "The signature on your form is only typed. Please sign the form with a pen, or send us the original file with your electronic signature.", ev("In the signature box", words)));
+            } else if (!p.yes(REGISTRATION_FORM, "signed")) {
                 out.add(finding("NOT_SIGNED", Group.COMPLETENESS, Outcome.VENDOR_ACTION, letter ? "Nobody signed the details" : "The form is not signed",
-                        letter ? "There is no signature on it." : "No ink was found in the signature box.",
+                        typed ? "There are only typed letters in the signature box" + (words == null ? "." : ": \"" + words + "\".") : letter ? "There is no signature on it." : "No ink was found in the signature box.",
                         letter ? "Please send your details again with a signature, on our registration form or in a signed letter." : "Please sign the registration form in the box marked \"Authorised signature\"."));
             } else {
                 out.add(finding("SIGNED", Group.COMPLETENESS, Outcome.PASS, "The form is signed",
@@ -519,6 +599,61 @@ public class RuleEngine {
         }
     }
 
+    /**
+     * An earlier round of the same case that was left to a person.
+     *
+     * @param before what that person had on the screen, with everything typed until then
+     * @param papers what the papers say now, without anything typed since
+     */
+    public record Round(Packet before, Packet papers, List<Finding> findings) {}
+
+    /** Whoever may correct one of these may also change the others next to it. */
+    private static final List<Set<String>> TOGETHER = List.of(Set.of("accountNumber", "ifsc", "bankCode", "bankName", "accountHolder"),
+            Set.of("legalName", "tradeName", "pan", "gstin", "taxNumber"), Set.of("email"), Set.of("phone"));
+
+    /**
+     * A person was already checking this case, for example by asking the bank, and then other papers came in. Nobody may
+     * approve the new account because the old one was fine. What the vendor was asked to correct is no surprise, and what
+     * a person typed in is not the vendor's doing.
+     */
+    public Optional<Finding> changedMeanwhile(Packet p, List<Round> leftToAPerson) {
+        Map<String, String> before = new LinkedHashMap<>();
+        for (Round r : leftToAPerson) {
+            // What nobody had read yet, nobody could check either.
+            if (formUnread(r.before())) continue;
+            Set<String> asked = new HashSet<>();
+            for (Finding f : r.findings()) if (f.vendorMessage() != null) Sheet.keys(r.before(), f).forEach(k -> asked.add(k.substring(k.lastIndexOf('.') + 1)));
+            List<String> now = differing(r.before(), p), changed = differing(r.before(), r.papers()).stream().filter(now::contains).toList();
+            for (Set<String> group : TOGETHER) {
+                if (group.stream().anyMatch(asked::contains)) continue;
+                changed.stream().filter(group::contains).forEach(f -> before.putIfAbsent(f, r.before().get(REGISTRATION_FORM, f)));
+            }
+        }
+        if (before.isEmpty()) return Optional.empty();
+        return Optional.of(new Finding("CHANGED_MEANWHILE", Group.CROSS_CHECK, Outcome.REVIEW, "The vendor changed details that were already being checked",
+                "These papers came in after the case was left to a person, and nobody asked for this change. Whatever was confirmed until then, for example by the bank, was about the old details.",
+                before.entrySet().stream().map(e -> ev(label(e.getKey()), e.getValue() + "  ->  " + p.get(REGISTRATION_FORM, e.getKey()))).toList(), null)
+                .about(REGISTRATION_FORM, before.keySet().toArray(String[]::new)));
+    }
+
+    /** True when the form was only guessed at, because AI was not there and nobody had typed in what it says. */
+    private static boolean formUnread(Packet p) {
+        if (!p.has(REGISTRATION_FORM) || p.typed(REGISTRATION_FORM)) return false;
+        String page = "page " + p.doc(REGISTRATION_FORM).page() + " of " + p.doc(REGISTRATION_FORM).fileName();
+        return p.read.unreadPages().stream().anyMatch(u -> u.equals(page) || u.startsWith(page + " ("));
+    }
+
+    /** Details that both have, but not the same. */
+    private static List<String> differing(Packet before, Packet now) {
+        if (!before.formReadable()) return List.of();
+        List<String> out = new ArrayList<>(changedFields(now, new Vendor(null, null, before.get(REGISTRATION_FORM, "legalName"), before.get(REGISTRATION_FORM, "tradeName"), null, null, before.code(REGISTRATION_FORM, "gstin"),
+                before.get(REGISTRATION_FORM, "state"), before.get(REGISTRATION_FORM, "address"), null, before.get(REGISTRATION_FORM, "email"), before.get(REGISTRATION_FORM, "phone"), before.get(REGISTRATION_FORM, "bankName"),
+                before.get(REGISTRATION_FORM, "accountHolder"), before.code(REGISTRATION_FORM, "accountNumber"), before.code(REGISTRATION_FORM, "ifsc"), before.country(), null, before.code(REGISTRATION_FORM, "bankCode"))));
+        for (String f : List.of("pan", "taxNumber")) if (now.code(REGISTRATION_FORM, f) != null && !now.code(REGISTRATION_FORM, f).equals(before.code(REGISTRATION_FORM, f))) out.add(f);
+        out.removeIf(f -> before.get(REGISTRATION_FORM, f) == null);
+        return out;
+    }
+
     /** "TN" and "Tamilnadu" are Tamil Nadu, and so is "Tamil Nad", which is reported as a spelling mistake. */
     private static boolean sameState(String a, String b) {
         return Names.compare(a, b) != Match.DIFFERENT || India.stateOr(a).equalsIgnoreCase(India.stateOr(b));
@@ -534,7 +669,7 @@ public class RuleEngine {
         String account = p.code(REGISTRATION_FORM, "accountNumber"), ifsc = foreign ? null : p.code(REGISTRATION_FORM, "ifsc");
         String legal = p.get(REGISTRATION_FORM, "legalName"), holder = p.get(REGISTRATION_FORM, "accountHolder");
 
-        blocklist(out, ref, pan, account);
+        blocklist(p, out, ref, pan, account);
         Optional<Vendor> known = ref.known(p);
         // Numbers in the wrong boxes of the form do not make a business unknown or known. The certificates show the right ones.
         boolean nobodyKnows = !foreign && known.isEmpty() && nobodyKnows(ref, TaxIds.isPan(pan) ? pan : p.code(PAN_CARD, "pan"), TaxIds.gstinChecksumOk(gstin) ? gstin : p.code(GST_CERTIFICATE, "gstin"), account, ifsc);
@@ -547,7 +682,7 @@ public class RuleEngine {
         boolean confirmedAbroad = foreign && registersAbroad(p, out, ref, account, legal, holder);
 
         if (known.isPresent()) {
-            existingVendor(p, out, known.get());
+            existingVendor(p, out, known.get(), ref.earlierContacts(known.get()));
         } else {
             if (!nobodyKnows) originalRecord(p, out, ref, pan, gstin);
             sameContact(p, out, ref);
@@ -559,20 +694,23 @@ public class RuleEngine {
                         "Your form asks to change existing details, but you are not registered with us yet. Please tick \"New vendor\" on the form and send it again.",
                         foreign ? ev("Tax number", p.get(REGISTRATION_FORM, "taxNumber")) : ev("PAN", pan)));
             }
-            if (account != null && (ifsc != null || foreign)) {
-                List<Vendor> sharing = ref.vendorsByAccount(account, ifsc);
-                if (!sharing.isEmpty()) {
-                    Vendor v = sharing.getFirst();
-                    out.add(finding("ACCOUNT_USED_BY_OTHER_VENDOR", Group.DATABASE, Outcome.REVIEW,
+        }
+        // Somebody we know may go on using an account that is shared already. Only a new one says something.
+        boolean newAccount = known.isEmpty() || changedFields(p, known.get()).contains("accountNumber");
+        if (newAccount && account != null && (ifsc != null || foreign)) {
+            ref.vendorsByAccount(account, ifsc).stream().filter(v -> known.isEmpty() || !v.id().equals(known.get().id())).findFirst()
+                    .ifPresent(v -> out.add(finding("ACCOUNT_USED_BY_OTHER_VENDOR", Group.DATABASE, Outcome.REVIEW,
                             "Bank account already belongs to another vendor",
                             "Two businesses sharing one account can be a group company, or one person posing as two vendors.",
-                            null, ev("This submission", legal), ev("Vendor " + v.vendorCode(), v.legalName())));
-                }
-            }
+                            null, ev("This submission", legal), ev("Vendor " + v.vendorCode(), v.legalName()))));
         }
-        marks(p, out, marks);
+        marks(p, out, marks, known.isPresent() || !foreign && ref.applicant(pan, gstin).isPresent());
+        List<Finding> before = Stream.of(out, completeness(p), format(p), crossCheck(p)).flatMap(l -> stops(l).stream()).toList();
+        // While the vendor has something to correct, a person need not look yet.
+        Finding name = known.isPresent() ? null : sameName(p, ref, before.stream().anyMatch(f -> f.outcome() == Outcome.VENDOR_ACTION) ? Outcome.NOTE : Outcome.REVIEW);
+        if (name != null) out.add(name);
         // Nothing here proves a business that the registers do not know.
-        boolean onlyThis = stops(out).isEmpty() && stops(completeness(p)).isEmpty() && stops(format(p)).isEmpty() && stops(crossCheck(p)).isEmpty();
+        boolean onlyThis = before.isEmpty() && name == null;
         if (foreign && !confirmedAbroad && onlyThis) {
             out.add(finding("FOREIGN_NOT_CONFIRMED", Group.DATABASE, Outcome.REVIEW, "A person has to confirm this foreign business",
                     "The registers do not have this tax number and bank account. Check both in " + p.country() + " before you approve.", null, ev("Tax number", p.get(REGISTRATION_FORM, "taxNumber")),
@@ -630,6 +768,21 @@ public class RuleEngine {
                 ev("Vendor " + v.vendorCode(), v.legalName())).about(REGISTRATION_FORM, mail ? "email" : "phone"));
     }
 
+    /** Somebody can pose as a vendor we know, with a name that looks the same on paper. */
+    private static Finding sameName(Packet p, ReferenceData ref, Outcome outcome) {
+        String legal = p.get(REGISTRATION_FORM, "legalName"), pan = p.code(REGISTRATION_FORM, "pan");
+        List<String> names = Stream.of(!p.foreign() && TaxIds.isPerson(pan) ? null : legal, p.get(REGISTRATION_FORM, "tradeName")).filter(Objects::nonNull).toList();
+        return ref.vendorNamedLike(names).map(v -> finding("NAME_USED_BY_OTHER_VENDOR", Group.DATABASE, outcome, "A vendor with this name is already in our list",
+                "The name is the same or looks the same, and the " + (v.pan() == null ? "tax number" : "PAN") + " is another one. It can be the same business with a wrong number, a company of the same group, or somebody who poses as our vendor.",
+                null, ev("This submission", String.join(" / ", names) + number(p.foreign() ? p.get(REGISTRATION_FORM, "taxNumber") : pan)),
+                ev("Vendor " + v.vendorCode(), v.legalName() + (v.tradeName() == null ? "" : " / " + v.tradeName()) + number(v.pan() == null ? v.taxNumber() : v.pan())))
+                .about(REGISTRATION_FORM, "legalName")).orElse(null);
+    }
+
+    private static String number(String s) {
+        return s == null ? "" : ", " + s;
+    }
+
     /** The tax office and bank of another country. True when both know this business and nothing is wrong. */
     private static boolean registersAbroad(Packet p, List<Finding> out, ReferenceData ref, String account, String legal, String holder) {
         int before = out.size();
@@ -681,7 +834,7 @@ public class RuleEngine {
     /** Without a form nothing can be confirmed. This only says whether we know the business at all. */
     private List<Finding> withoutForm(Packet p, ReferenceData ref) {
         List<Finding> out = new ArrayList<>();
-        blocklist(out, ref, TaxIds.clean(p.about("pan")), TaxIds.clean(p.about("accountNumber")));
+        blocklist(p, out, ref, TaxIds.clean(p.about("pan")), TaxIds.clean(p.about("accountNumber")));
         List<Evidence> looked = new ArrayList<>();
         for (String f : List.of("legalName", "pan", "gstin", "taxNumber", "accountNumber")) {
             if (p.about(f) != null) looked.add(ev(label(f), p.about(f)));
@@ -696,7 +849,7 @@ public class RuleEngine {
         return out;
     }
 
-    private static void blocklist(List<Finding> out, ReferenceData ref, String pan, String account) {
+    private static void blocklist(Packet p, List<Finding> out, ReferenceData ref, String pan, String account) {
         if (pan != null) {
             ref.blockedReason("PAN", pan).ifPresent(r -> out.add(finding("BLOCKLISTED", Group.DATABASE, Outcome.REJECT,
                     "This PAN is on the blocklist", r, null, ev("PAN", pan))));
@@ -707,14 +860,46 @@ public class RuleEngine {
                     r + " The business name is new, but the money would go to the same account.", null,
                     ev("Account", account))));
         }
+        // On the cheque alone a blocked number would look like a slip of the pen. It can also be somebody else's paper, so a person decides.
+        Set<String> told = new HashSet<>(Arrays.asList(pan, account));
+        for (DocRead d : p.read.docs()) {
+            String gstin = TaxIds.clean(d.get("gstin"));
+            blocked(d, "pan", "PAN", TaxIds.clean(d.get("pan")), "The PAN", told, out, ref);
+            blocked(d, "gstin", "PAN", TaxIds.gstinChecksumOk(gstin) ? TaxIds.panInside(gstin) : null, "The PAN inside the GSTIN", told, out, ref);
+            blocked(d, "accountNumber", "ACCOUNT", TaxIds.clean(d.get("accountNumber")), "The bank account", told, out, ref);
+        }
     }
 
-    /** Compares the signature and stamp with the ones we hold. A missing signature was already reported before this. */
-    private void marks(Packet p, List<Finding> out, List<Mark> marks) {
+    private static void blocked(DocRead d, String field, String kind, String value, String what, Set<String> told, List<Finding> out, ReferenceData ref) {
+        if (value == null || !told.add(value)) return;
+        ref.blockedReason(kind, value).ifPresent(r -> out.add(new Finding("BLOCKLISTED_ON_PAPER", Group.DATABASE, Outcome.REVIEW, what + " on " + FieldChecks.the(d) + " is on the blocklist",
+                r + " It is not the one that counts for this case, but the two may belong together.", List.of(ev(kind.equals("PAN") ? "PAN" : "Account", value), ev("Where", FieldChecks.place(d))), null,
+                List.of(FieldChecks.key(d) + "." + field))));
+    }
+
+    /**
+     * Compares the signature and stamp with the ones we hold. A missing signature was already reported before this.
+     *
+     * @param sure false when only the name or the bank account led to the ones we hold. Then this can be somebody who poses
+     *             as that business, and nobody tells them that the signature gave them away.
+     */
+    private void marks(Packet p, List<Finding> out, List<Mark> marks, boolean sure) {
         for (Mark m : marks) {
             boolean signature = m.field().equals("signed");
             if (!p.yes(REGISTRATION_FORM, m.field())) continue;
             String name = signature ? "Signature" : "Company stamp", code = signature ? "SIGNATURE" : "STAMP";
+            if (signature && m.doubt() == Doubt.TYPED) {
+                out.add(finding("SIGNATURE_LOOKS_TYPED", Group.DATABASE, Outcome.REVIEW, "The signature looks like printed letters",
+                        "Its letters stand exactly on one line, which a pen does not do. Please look at the form.",
+                        "The signature on your form looks typed. Please sign the form with a pen and send it again."));
+                continue;
+            }
+            if (signature && m.doubt() == Doubt.NOT_THERE) {
+                out.add(finding("SIGNATURE_NOT_FOUND", Group.DATABASE, Outcome.REVIEW, "The signature was not found on the page",
+                        "AI read that the form is signed, but could not point at a signature when it was asked where it is. Please look at the form.",
+                        "We could not find the signature on your form. Please sign it with a pen and send it again."));
+                continue;
+            }
             if (!m.onFile()) {
                 out.add(finding(code + "_NOT_ON_FILE", Group.DATABASE, Outcome.NOTE, "No " + name.toLowerCase() + " on file to compare with",
                         "It is on the form. Our database holds none for this business, so there is nothing to compare it with.", null));
@@ -728,7 +913,7 @@ public class RuleEngine {
             } else {
                 out.add(finding(code + "_DIFFERS", Group.DATABASE, Outcome.REVIEW, name + " is not the one on file",
                         "It looks different from the " + name.toLowerCase() + " in our database. Fetch the original details to see them side by side.",
-                        signature ? "The signature on your form is not the one we have for your business. Please send the form again, signed by your authorised signatory."
+                        !sure ? null : signature ? "The signature on your form is not the one we have for your business. Please send the form again, signed by your authorised signatory."
                                 : "The company stamp on your form is not the one we have for your business. Please send the form again with your company's own stamp.",
                         likeness(m)));
             }
@@ -864,7 +1049,10 @@ public class RuleEngine {
         };
     }
 
-    private void existingVendor(Packet p, List<Finding> out, Vendor v) {
+    /** Before these are approved, somebody has to call the vendor. */
+    public static final Set<String> NEEDS_A_CALL = Set.of("BANK_DETAILS_CHANGED", "CONTACT_DETAILS_CHANGED");
+
+    private void existingVendor(Packet p, List<Finding> out, Vendor v, List<Earlier> earlier) {
         List<String> changed = changedFields(p, v);
         if (changed.isEmpty()) {
             out.add(finding("ALREADY_ONBOARDED", Group.DATABASE, Outcome.REJECT, "This vendor is already onboarded",
@@ -876,16 +1064,23 @@ public class RuleEngine {
         boolean bank = changed.contains("accountNumber") || changed.contains("ifsc") || changed.contains("bankCode");
         String code = p.foreign() ? "bankCode" : "ifsc";
         boolean contact = changed.contains("email") || changed.contains("phone");
+        // Somebody who wants the money can first ask for another phone number, and for another bank account a week later.
+        Earlier phone = earlier.stream().filter(e -> e.field().equals("phone")).findFirst().orElse(null), email = earlier.stream().filter(e -> e.field().equals("email")).findFirst().orElse(null);
+        String toCall = phone == null ? v.phone() : phone.value();
+        String call = (toCall == null ? "We have no phone number of this vendor, so reach them in a way that does not come from this form."
+                : phone == null ? "Call the vendor on the number we already have: " + toCall + "."
+                : "Call the vendor on the older number " + phone.value() + ". The one on file now, " + v.phone() + ", was only entered on " + phone.until() + ", and whoever asked for that may be behind this as well.")
+                + (email == null ? "" : " The email address on file was changed on " + email.until() + ". Before that it was " + email.value() + ".")
+                + " Do not use the phone number or email on this form.";
+        Evidence number = ev("Number to call", toCall == null ? "none on file" : toCall);
         if (bank) {
             out.add(finding("BANK_DETAILS_CHANGED", Group.DATABASE, Outcome.REVIEW,
                     "Existing vendor wants to be paid into a new account",
-                    "This is a well-known way to steal payments. Call the vendor on the number we already have: "
-                            + v.phone() + ". Do not use the phone number or email on this form."
+                    "This is a well-known way to steal payments. " + call
                             + (contact ? " The contact details were changed in the same request, which raises the risk." : ""),
                     null, ev("Account on file", v.accountNumber() + " / " + onFile(v, code)),
                     ev("Account requested", p.code(REGISTRATION_FORM, "accountNumber") + " / "
-                            + p.code(REGISTRATION_FORM, code)),
-                    ev("Phone on file", v.phone())));
+                            + p.code(REGISTRATION_FORM, code)), number));
         }
         List<String> rest = changed.stream().filter(f -> !List.of("accountNumber", "ifsc", "bankCode").contains(f)).toList();
         if (!rest.isEmpty()) {
@@ -895,6 +1090,10 @@ public class RuleEngine {
                     "Details differ from our records",
                     "Vendor " + v.vendorCode() + " is already onboarded. Confirm the changes before updating the record.",
                     evidence, null));
+        }
+        if (contact && !bank) {
+            out.add(finding("CONTACT_DETAILS_CHANGED", Group.DATABASE, Outcome.REVIEW, "Existing vendor wants another phone number or email address",
+                    "Whoever gets our calls and emails can ask for another bank account later, and confirm it as well. " + call, null, number));
         }
     }
 
@@ -985,6 +1184,18 @@ public class RuleEngine {
         return all.stream().filter(f -> f.outcome() != Outcome.PASS && f.outcome() != Outcome.NOTE).toList();
     }
 
+    /** A few typed lines on a certificate are not a cheque. A page that is also the form is not in here, because that is said anyway. */
+    private static Map<String, List<DocType>> proofsOnOnePage(Packet p) {
+        Map<String, List<DocType>> pages = new LinkedHashMap<>();
+        if (p.manuallyRead) return pages;
+        for (DocType type : documentsFor(p)) {
+            DocRead d = p.doc(type);
+            if (d != null && d.page() > 0) pages.computeIfAbsent("page " + d.page() + " of " + d.fileName(), k -> new ArrayList<>()).add(type);
+        }
+        pages.values().removeIf(types -> types.size() < 2 || types.contains(REGISTRATION_FORM));
+        return pages;
+    }
+
     /** "Cancelled cheque" becomes "cancelled cheque", but "GST" and "PAN" keep their capitals. */
     private static String inSentence(DocType t) {
         boolean shortName = Character.isUpperCase(t.label.charAt(1));
@@ -992,7 +1203,7 @@ public class RuleEngine {
     }
 
     private static boolean unreadable(Packet p, DocType type) {
-        return p.has(type) && "unreadable".equals(p.doc(type).legibility()) && !p.manuallyRead;
+        return p.has(type) && "unreadable".equals(p.doc(type).legibility()) && !p.typed(type);
     }
 
     private static String titles(List<Finding> f) {
@@ -1012,6 +1223,8 @@ public class RuleEngine {
             case "signed" -> "Signature";
             case "stamped" -> "Company stamp";
             case "declaration" -> "Declaration ticked";
+            case Orders.FIELD -> "Note to the computer";
+            case HiddenText.FIELD -> "Text that nobody can see";
             default -> REQUIRED.getOrDefault(field, field);
         };
     }

@@ -5,6 +5,7 @@ import static com.vendorgate.model.Model.DocType.GST_CERTIFICATE;
 import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
 import static com.vendorgate.model.Model.DocType.TAX_DOCUMENT;
 
+import com.vendorgate.docs.Clean;
 import com.vendorgate.model.Model.Detail;
 import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.DocType;
@@ -71,7 +72,7 @@ final class FieldChecks {
             String city = India.stateOfCity(state);
             if (India.state(state) == null && India.stateNear(state) == null) {
                 out.add(wrong(p, "state", "STATE_UNKNOWN", "State is not an Indian state", city != null ? state + " is a city in " + city + "." : "No state or union territory has this name.",
-                        city != null ? "Please write the state on the form. " + state + " is a city in " + city + "." : "Please check the state on the form. No Indian state or union territory is called \"" + state + "\".", state));
+                        city != null ? "Please write the state on the form. " + brief(state) + " is a city in " + city + "." : "Please check the state on the form. No Indian state or union territory is called \"" + brief(state) + "\".", state));
             }
         }
         if (account != null && (TaxIds.isAccount(account) || foreign)) {
@@ -105,6 +106,7 @@ final class FieldChecks {
         ownValues(p, out);
         extras(p, out, today);
         twoReadings(p, out);
+        seenOnce(p, out);
         writing(p, out);
         spelling(p, out);
         return out;
@@ -203,28 +205,46 @@ final class FieldChecks {
 
     /**
      * AI read every page twice, and the two readings of one number differ in a character or two. Usually one of them is a
-     * misreading, but it can also be a mistake on the page that one reading put right without a word.
+     * misreading, but it can also be a mistake on the page that one reading put right without a word. That the first
+     * reading fits another paper proves nothing: AI expects the same number everywhere and may have taken it from there.
      */
     private static void twoReadings(Packet p, List<Finding> out) {
         for (DocType t : List.of(REGISTRATION_FORM, GST_CERTIFICATE, DocType.PAN_CARD, TAX_DOCUMENT, BANK_PROOF)) {
             if (!p.has(t) || p.doc(t).page() < 1) continue;
             for (String f : READ_TWICE) {
-                String first = p.written(t, f);
-                List<String> second = onPage(p, p.doc(t), f);
-                if (first == null || second.size() != 1 || p.corrected(t, f)) continue;
-                String a = plain(f, first), b = plain(f, second.getFirst());
-                if (a.equals(b) || b.length() < 6 || a.contains(b) || b.contains(a) || Typos.distance(a, b) > 2) continue;
+                String first = p.written(t, f), second = p.corrected(t, f) ? null : Readings.other(f, first, onPage(p, p.doc(t), f));
                 // Check digits fit in one reading only, so the other one is a misreading.
-                if (checkDigits(p, f, first) && !checkDigits(p, f, second.getFirst())) continue;
-                // The same number on another paper settles it.
-                boolean confirmed = t != REGISTRATION_FORM && first.equals(p.written(REGISTRATION_FORM, f)) || List.of(GST_CERTIFICATE, DocType.PAN_CARD, TAX_DOCUMENT, BANK_PROOF).stream()
-                        .anyMatch(o -> o != t && p.written(o, f) != null && plain(f, p.written(o, f)).equals(a));
-                boolean pay = List.of("accountNumber", "ifsc", "bankCode").contains(f) && !confirmed && !plain(f, a.replace('O', '0')).equals(b.replace('O', '0'));
-                out.add(new Finding("READ_TWO_WAYS", Group.FORMAT, pay ? Outcome.REVIEW : Outcome.NOTE, RuleEngine.label(f) + " can be read in two ways",
+                if (second == null || checkDigits(p, f, first) && !checkDigits(p, f, second)) continue;
+                String a = Readings.plain(f, first), b = Readings.plain(f, second);
+                boolean decides = Readings.DECIDING.contains(f) && !a.replace('O', '0').equals(b.replace('O', '0'));
+                out.add(new Finding("READ_TWO_WAYS", Group.FORMAT, decides ? Outcome.REVIEW : Outcome.NOTE, RuleEngine.label(f) + " can be read in two ways",
                         "AI read the page twice. " + Typos.difference(a, b, "in one reading", "in the other") + " Please compare it with the page.",
-                        List.of(new Evidence("First reading", first), new Evidence("Second reading", second.getFirst())), null).about(t, f));
+                        List.of(new Evidence("First reading", first), new Evidence("Second reading", second)), null).about(t, f));
             }
         }
+    }
+
+    /**
+     * Nobody is paid on the word of a single look. The second one failed, for example because the calls of the day were used
+     * up, or it did not find the number, and the third one did not help. A list that came later can still confirm it.
+     */
+    private static void seenOnce(Packet p, List<Finding> out) {
+        List<Evidence> shown = new ArrayList<>();
+        List<String> fields = new ArrayList<>();
+        for (DocType t : List.of(REGISTRATION_FORM, GST_CERTIFICATE, DocType.PAN_CARD, TAX_DOCUMENT, BANK_PROOF)) {
+            DocRead d = p.doc(t);
+            if (d == null || p.typed(t) || "unreadable".equals(d.legibility()) || d.get(Readings.SEEN_ONCE) == null) continue;
+            for (String f : d.get(Readings.SEEN_ONCE).split(",")) {
+                String place = t.name() + "." + f;
+                if (p.written(t, f) == null || Readings.agrees(f, p.written(t, f), p.details(d)) || out.stream().anyMatch(x -> x.code().equals("READ_TWO_WAYS") && x.fields().contains(place))) continue;
+                shown.add(new Evidence(RuleEngine.label(f) + " on page " + d.page() + " of " + d.fileName(), p.written(t, f)));
+                fields.add(place);
+            }
+        }
+        if (shown.isEmpty()) return;
+        out.add(new Finding(Readings.UNCONFIRMED, Group.FORMAT, Outcome.REVIEW, shown.size() == 1 ? "An important number was only read once" : shown.size() + " important numbers were only read once",
+                "AI looks twice at every number that matters, because it sometimes sees the number it expects. This time no second look confirmed it. Press \"Run again\" in a few minutes, or compare it with the page.",
+                shown, null, fields));
     }
 
     private static boolean checkDigits(Packet p, String field, String v) {
@@ -234,14 +254,6 @@ final class FieldChecks {
             case "accountNumber" -> TaxIds.isIbanShape(TaxIds.clean(v)) && TaxIds.isAccountAbroad(TaxIds.clean(v)) || Countries.isClabeShape(p.country(), TaxIds.clean(v)) && Countries.clabeOk(TaxIds.clean(v));
             default -> false;
         };
-    }
-
-    private static String plain(String field, String v) {
-        // With +91, with 0 and without either, it is the same number.
-        if (field.equals("phone")) return v.replaceAll("\\D", "").replaceFirst("^.*(?=\\d{10}$)", "");
-        String s = v.toUpperCase(Locale.ROOT).replaceAll(field.equals("email") ? "\\s" : "[^\\p{L}\\p{N}]", "");
-        // The place in a PAN or GSTIN says whether it is a letter or a digit, so O and 0 are not a difference.
-        return List.of("pan", "gstin").contains(field) ? s.replace('O', '0').replace('I', '1').replace('S', '5').replace('B', '8').replace('Z', '2') : s;
     }
 
     private static void date(Packet p, List<Finding> out, List<String> checked, String date, LocalDate today) {
@@ -317,7 +329,7 @@ final class FieldChecks {
                         // A form only mentions the certificate that has run out, such as an ISO certificate.
                         boolean needed = p.read.docs().stream().anyMatch(x -> x.type() != DocType.OTHER && x.type() != REGISTRATION_FORM && x.fileName().equals(look.fileName()) && x.page() == d.page());
                         out.add(new Finding("DOCUMENT_EXPIRED", Group.FORMAT, needed ? Outcome.REVIEW : Outcome.NOTE, "A document has expired", "Its last day was " + d.value() + ".", shown,
-                                needed ? "One of your documents expired on " + d.value() + " (page " + d.page() + " of " + look.fileName() + "). Please send a valid one." : null, List.of(box)));
+                                needed ? "One of your documents expired on " + brief(d.value()) + " (page " + d.page() + " of " + brief(look.fileName()) + "). Please send a valid one." : null, List.of(box)));
                     }
                 }
             }
@@ -403,6 +415,11 @@ final class FieldChecks {
 
     // ------------------------------------------------- values that have to fit each other
 
+    /** For a mail to the vendor. The papers may come from a stranger who wants to write a message of their own there. */
+    private static String brief(String value) {
+        return value.length() <= 60 ? value : Clean.text(value, 59).strip() + "…";
+    }
+
     static List<Finding> cross(Packet p) {
         List<Finding> out = new ArrayList<>();
         if (p.has(REGISTRATION_FORM)) {
@@ -412,7 +429,7 @@ final class FieldChecks {
             if (!foreign && written != null && !written.equals("India") && (pan != null || p.code(REGISTRATION_FORM, "gstin") != null)) {
                 out.add(new Finding("COUNTRY_TAX_ID", Group.CROSS_CHECK, Outcome.VENDOR_ACTION, "Tax numbers are not from the country on the form",
                         "The country is " + written + ", but PAN and GSTIN only exist in India.", List.of(new Evidence("Country", written), new Evidence("PAN or GSTIN", pan != null ? pan : p.get(REGISTRATION_FORM, "gstin"))),
-                        "Your form says " + written + ", but the tax numbers are Indian. Please correct the country, or send the tax number of " + written + ".").about(REGISTRATION_FORM, "country", "pan", "gstin"));
+                        "Your form says " + brief(written) + ", but the tax numbers are Indian. Please correct the country, or send the tax number of " + brief(written) + ".").about(REGISTRATION_FORM, "country", "pan", "gstin"));
             }
             String form = legalForm(legal), ticked = kind(entity);
             Character letter = TaxIds.panLetterFor(entity);
@@ -420,7 +437,7 @@ final class FieldChecks {
             if (!foreign && form != null && ticked != null && !form.equals(ticked) && !saidAlready) {
                 out.add(new Finding("NAME_ENTITY_MISMATCH", Group.CROSS_CHECK, Outcome.VENDOR_ACTION, "Business type does not fit the name",
                         "The name is that of a " + form + " business, but the form says \"" + entity + "\".", List.of(new Evidence("Legal name", legal), new Evidence("Business type", entity)),
-                        "Your legal name ends like the name of a " + form + " business, but the business type on the form is \"" + entity + "\". Please correct the one that is wrong.").about(REGISTRATION_FORM, "legalName", "entityType"));
+                        "Your legal name ends like the name of a " + form + " business, but the business type on the form is \"" + brief(entity) + "\". Please correct the one that is wrong.").about(REGISTRATION_FORM, "legalName", "entityType"));
             }
             if (!foreign && TaxIds.isPan(pan) && legal != null && latin(legal) && !hasInitial(legal, pan.charAt(4)) && !hasInitial(p.get(REGISTRATION_FORM, "tradeName"), pan.charAt(4))) {
                 out.add(new Finding("PAN_INITIAL", Group.CROSS_CHECK, Outcome.NOTE, "PAN does not fit the name",
@@ -453,7 +470,7 @@ final class FieldChecks {
         boolean sure = India.bankLetters(name) != null;
         out.add(new Finding("IFSC_OTHER_BANK", Group.CROSS_CHECK, sure ? Outcome.VENDOR_ACTION : Outcome.NOTE, "IFSC code belongs to another bank",
                 "Codes that start with " + ifsc.substring(0, 4) + " are not from " + name + (sure ? ", whose codes start with " + India.bankLetters(name) + "." : "."), List.of(new Evidence("Bank name", name), new Evidence("IFSC", ifsc)),
-                sure ? "The IFSC code " + ifsc + " on your form does not belong to " + name + ". Please correct the bank name or the IFSC code." : null).about(doc(p, "ifsc"), "ifsc").about(doc(p, "bankName"), "bankName"));
+                sure ? "The IFSC code " + ifsc + " on your form does not belong to " + brief(name) + ". Please correct the bank name or the IFSC code." : null).about(doc(p, "ifsc"), "ifsc").about(doc(p, "bankName"), "bankName"));
     }
 
     private static void bankAbroad(Packet p, List<Finding> out) {
@@ -642,11 +659,11 @@ final class FieldChecks {
         return d.type() == DocType.OTHER ? "OTHER " + d.page() + " " + d.fileName() : d.type().name();
     }
 
-    private static String the(DocRead d) {
+    static String the(DocRead d) {
         return d.type() == DocType.OTHER ? RuleEngine.describe(d).replaceFirst("^(an?|one|some) ", "the ") : "the " + d.type().label;
     }
 
-    private static String place(DocRead d) {
+    static String place(DocRead d) {
         return "Page " + d.page() + " of " + d.fileName();
     }
 

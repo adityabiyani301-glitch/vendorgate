@@ -11,10 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import javax.imageio.ImageIO;
-import org.apache.pdfbox.Loader;
-import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.rendering.ImageType;
-import org.apache.pdfbox.rendering.PDFRenderer;
 
 /**
  * Cuts the signature and the stamp out of a form and compares their shape with the ones we hold. This is plain
@@ -47,36 +44,37 @@ public final class Marks {
 
     /** The mark with noise removed, dark on white, or empty when there is no ink in that place. */
     public static Optional<BufferedImage> cut(byte[] pdf, int page, Kind kind) throws IOException {
-        try (PDDocument doc = Loader.loadPDF(pdf)) {
+        return SafePdf.open(pdf, doc -> {
             if (page < 1 || page > doc.getNumberOfPages()) return Optional.empty();
             float[] label = TextReader.markLabel(doc, page, kind);
             // Text without the label means another layout, so nobody knows where the marks are on it.
             if (label == null && TextReader.hasText(doc, page)) return Optional.empty();
             if (label == null) label = kind == Kind.SIGNATURE ? SIGNATURE_LABEL : STAMP_LABEL;
-            BufferedImage all = new PDFRenderer(doc).renderImageWithDPI(page - 1, DPI, ImageType.GRAY);
-            float s = DPI / 72f;
+            SafePdf.Drawn drawn = SafePdf.draw(doc, page, DPI, ImageType.GRAY);
+            BufferedImage all = drawn.image();
+            float s = drawn.scale();
             int x = Math.clamp((int) ((label[0] - 8) * s), 0, all.getWidth() - 1), y = Math.clamp((int) ((label[1] - 72) * s), 0, all.getHeight() - 1);
-            int w = Math.min((int) (190 * s), all.getWidth() - x), h = Math.min((int) (56 * s), all.getHeight() - y);
+            int w = Math.clamp((int) (190 * s), 1, all.getWidth() - x), h = Math.clamp((int) (56 * s), 1, all.getHeight() - y);
             boolean[][] ink = ink(all.getSubimage(x, y, w, h));
             return ink == null ? Optional.empty() : Optional.of(picture(ink));
-        }
+        });
     }
 
     /** OURS has the labels under the marks as text, OTHER has text without them, and a PICTURE has no text at all. */
     public enum Layout { OURS, OTHER, PICTURE }
 
     public static Layout layout(byte[] pdf, int page) throws IOException {
-        try (PDDocument doc = Loader.loadPDF(pdf)) {
+        return SafePdf.open(pdf, doc -> {
             if (page < 1 || page > doc.getNumberOfPages() || !TextReader.hasText(doc, page)) return Layout.PICTURE;
             return TextReader.markLabel(doc, page, Kind.SIGNATURE) != null ? Layout.OURS : Layout.OTHER;
-        }
+        });
     }
 
     /** The whole page as a picture. */
     static BufferedImage page(byte[] pdf, int page) throws IOException {
-        try (PDDocument doc = Loader.loadPDF(pdf)) {
-            return new PDFRenderer(doc).renderImageWithDPI(page - 1, DPI, ImageType.RGB);
-        }
+        BufferedImage picture = SafePdf.open(pdf, doc -> page < 1 || page > doc.getNumberOfPages() ? null : SafePdf.draw(doc, page, DPI, ImageType.RGB).image());
+        if (picture == null) throw new IOException("There is no page " + page);
+        return picture;
     }
 
     /**
@@ -155,10 +153,112 @@ public final class Marks {
             // A little room around it, but not below, because there the printed line and its label begin.
             int x0 = (int) Math.max(0, (b[1] - 0.008) * w), y0 = (int) Math.max(0, (b[0] - 0.006) * h);
             int x1 = (int) Math.min(w, (b[3] + 0.008) * w), y1 = (int) Math.min(h, (b[2] + 0.002) * h);
+            if (x1 <= x0 || y1 <= y0) return;
             BufferedImage part = new BufferedImage(x1 - x0, y1 - y0, BufferedImage.TYPE_INT_RGB);
             part.createGraphics().drawImage(all, -x0, -y0, null);
             out.put(field, part);
         });
+        return out;
+    }
+
+    /** Printed letters are easier to tell apart with more dots than are needed for comparing. */
+    private static final int FINE = 200;
+
+    /**
+     * Whether a mark consists of printed letters, such as "Digitally signed by A. Rao". Many of them stand exactly on one
+     * line, one beside the other, and a pen does not do that. A font that imitates handwriting is not noticed.
+     */
+    public static boolean typed(byte[] pdf, int page, double[] b) throws IOException {
+        BufferedImage all = SafePdf.open(pdf, doc -> page < 1 || page > doc.getNumberOfPages() ? null : SafePdf.draw(doc, page, FINE, ImageType.GRAY).image());
+        if (all == null) return false;
+        int x0 = Math.max(0, (int) ((b[1] - 0.005) * all.getWidth())), x1 = Math.min(all.getWidth(), (int) Math.ceil((b[3] + 0.005) * all.getWidth()));
+        int y0 = Math.max(0, (int) ((b[0] - 0.003) * all.getHeight())), y1 = Math.min(all.getHeight(), (int) Math.ceil((b[2] + 0.003) * all.getHeight()));
+        return x1 - x0 > 20 && y1 - y0 > 6 && typed(all.getSubimage(x0, y0, x1 - x0, y1 - y0));
+    }
+
+    static boolean typed(BufferedImage image) {
+        return letters(image) >= 6;
+    }
+
+    /** How many parts stand on one line and look like letters, or 0 when most of the ink is something else. */
+    static int letters(BufferedImage image) {
+        List<Part> parts = parts(image);
+        if (parts.size() < 6) return 0;
+        double[] heights = parts.stream().mapToDouble(p -> p.y1 - p.y0 + 1).sorted().toArray();
+        double usual = heights[heights.length / 2];
+        List<Part> letters = parts.stream().filter(p -> p.y1 - p.y0 + 1 >= usual * 0.6 && p.y1 - p.y0 + 1 <= usual * 2.2 && p.x1 - p.x0 + 1 <= usual * 2.6).toList();
+        long all = parts.stream().mapToLong(Part::size).sum(), best = 0;
+        double near = Math.max(1, usual * 0.09);
+        int most = 0;
+        // The scan can be a little tilted.
+        for (double slope = -0.06; slope <= 0.0601; slope += 0.005) {
+            for (Part first : letters) {
+                double line = first.y1 - slope * first.x0;
+                int n = 0;
+                long ink = 0;
+                for (Part p : letters) {
+                    double off = p.y1 - slope * p.x0 - line;
+                    if (Math.abs(off) <= near) n++;
+                    // "g" and "y" reach below the line, and quotation marks stand above it.
+                    if (off > -usual * 1.6 && off <= usual * 0.6) ink += p.size;
+                }
+                if (n > most || n == most && ink > best) {
+                    most = n;
+                    best = ink;
+                }
+            }
+        }
+        return best < all * 0.6 / Math.max(1, rows(parts, usual)) ? 0 : most;
+    }
+
+    /** About how many lines of letters there can be above each other. */
+    private static int rows(List<Part> parts, double usual) {
+        int top = parts.stream().mapToInt(Part::y0).min().orElse(0), bottom = parts.stream().mapToInt(Part::y1).max().orElse(0);
+        return (int) Math.clamp((bottom - top) / (usual * 1.7), 1, 4);
+    }
+
+    private record Part(int x0, int y0, int x1, int y1, int size) {}
+
+    /** Everything dark that hangs together, without specks and without printed lines. */
+    private static List<Part> parts(BufferedImage image) {
+        int w = image.getWidth(), h = image.getHeight();
+        double[][] v = new double[h][w];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) v[y][x] = image.getRaster().getSample(x, y, 0);
+        if (grain(v) > 9) v = smooth(v);
+        double paper = paper(v);
+        boolean[][] ink = new boolean[h][w];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) ink[y][x] = v[y][x] < paper * 0.62;
+            for (int x = 0; x < w; x++) {
+                int end = x;
+                while (end < w && ink[y][end]) end++;
+                if (end - x >= 50) java.util.Arrays.fill(ink[y], x, end, false);
+                x = Math.max(x, end);
+            }
+        }
+        List<Part> out = new ArrayList<>();
+        ArrayDeque<int[]> todo = new ArrayDeque<>();
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if (!ink[y][x]) continue;
+                ink[y][x] = false;
+                todo.push(new int[] {x, y});
+                int x0 = x, x1 = x, y0 = y, y1 = y, n = 0;
+                while (!todo.isEmpty()) {
+                    int[] p = todo.pop();
+                    n++;
+                    x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]);
+                    for (int j = Math.max(0, p[1] - 1); j <= Math.min(h - 1, p[1] + 1); j++) {
+                        for (int i = Math.max(0, p[0] - 1); i <= Math.min(w - 1, p[0] + 1); i++) {
+                            if (!ink[j][i]) continue;
+                            ink[j][i] = false;
+                            todo.push(new int[] {i, j});
+                        }
+                    }
+                }
+                if (n >= 10 && y1 - y0 >= 4) out.add(new Part(x0, y0, x1, y1, n));
+            }
+        }
         return out;
     }
 

@@ -62,7 +62,8 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect }: { caseId
     const other = from === 'page' ? list.current : pages.current
     requestAnimationFrame(() => other?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: from === 'page' ? 'center' : 'nearest', behavior: 'smooth' }))
   }
-  const count = Array.from({ length: Math.max(0, doc.lastPage - doc.firstPage + 1) }, (_, i) => doc.firstPage + i)
+  // A document that is missing has no page to show.
+  const count = doc.fileId ? Array.from({ length: Math.max(0, doc.lastPage - doc.firstPage + 1) }, (_, i) => doc.firstPage + i) : []
 
   return (
     <section className="sheet">

@@ -12,6 +12,11 @@ import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.Finding;
 import com.vendorgate.model.Model.Look;
 import com.vendorgate.model.Model.Slip;
+import com.vendorgate.rules.Readings;
+import com.vendorgate.rules.RuleEngine;
+import com.vendorgate.synth.PacketFactory;
+import com.vendorgate.synth.Scenario;
+import com.vendorgate.synth.TestPacket;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.apache.pdfbox.Loader;
@@ -75,6 +82,11 @@ class StrangeLayoutsTest {
     }
 
     private static volatile boolean busy;
+    /** Papers that a test has made itself. They are read without a mistake. */
+    private static final Map<String, List<DocRead>> made = new ConcurrentHashMap<>();
+    /** Where the marks are, or null when nobody can say it. */
+    private static volatile Map<String, double[]> places;
+    private static final List<Integer> askedForMarksOnPage = new CopyOnWriteArrayList<>();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry r) {
@@ -100,6 +112,7 @@ class StrangeLayoutsTest {
 
                 @Override
                 public List<DocRead> read(String fileName, byte[] pdf) throws Unavailable {
+                    if (made.containsKey(fileName)) return made.get(fileName);
                     JsonNode a = ANSWERS.path(fileName);
                     if (a.isMissingNode()) throw new Unavailable("not recorded: " + fileName);
                     return GeminiReader.parse(fileName, a.path("read"), a.path("by").asString());
@@ -112,8 +125,16 @@ class StrangeLayoutsTest {
                 }
 
                 @Override
+                public Map<String, double[]> findMarks(byte[] pdf, int page) throws Unavailable {
+                    askedForMarksOnPage.add(page);
+                    if (places == null) throw new Unavailable("not recorded");
+                    return places;
+                }
+
+                @Override
                 public Look inspect(String fileName, byte[] pdf, int pages) throws Unavailable {
                     if (busy) throw new Unavailable("Google is busy");
+                    if (made.containsKey(fileName)) return TestPacket.sameAgain(fileName, made.get(fileName));
                     List<Detail> details = new ArrayList<>();
                     List<Slip> slips = new ArrayList<>();
                     ANSWERS.path(fileName).path("looks").properties().forEach(e -> {
@@ -138,6 +159,8 @@ class StrangeLayoutsTest {
     @BeforeEach
     void startClean() {
         busy = false;
+        places = null;
+        askedForMarksOnPage.clear();
         demo.reset();
     }
 
@@ -248,6 +271,52 @@ class StrangeLayoutsTest {
         db.sql("update runs set finished_at = now() - interval '3 minutes'").update();
         sheets.catchUp();
         assertThat(db.sql("select count(*) from runs").query(Integer.class).single()).as("only once").isEqualTo(runs);
+    }
+
+    /** The calls of the day can be used up between the two looks. Right papers then wait, and are approved by themselves as soon as the second look works. */
+    @Test
+    void theNumbersOfAScanWaitForTheSecondLook() throws Exception {
+        String name = "right-papers.pdf";
+        byte[] pdf = PacketFactory.build(Scenario.CLEAN, 4);
+        made.put(name, TextReader.read(name, pdf).docs().stream().map(d -> new DocRead(d.type(), name, d.page(), d.fields(), "good", null, "Recorded answers")).toList());
+        places = Map.of("signed", new double[] {0.838, 0.093, 0.872, 0.246}, "stamped", new double[] {0.829, 0.605, 0.882, 0.731});
+        busy = true;
+        UUID id = send(name, ToPdf.asSeen(pdf));
+        finish();
+        assertThat(status(id)).isEqualTo("Pending: needs a person");
+        assertThat(RuleEngine.stops(cases.findings(id))).extracting(Finding::code).containsExactly(Readings.UNCONFIRMED);
+
+        busy = false;
+        db.sql("update runs set finished_at = now() - interval '3 minutes'").update();
+        sheets.catchUp();
+        finish();
+        assertThat(status(id)).as(RuleEngine.stops(cases.findings(id)) + " " + db.sql("select action || ' ' || detail from audit_log where case_id = :c order by id").param("c", id).query(String.class).list()).isEqualTo("APPROVED");
+        assertThat(db.sql("select detail from audit_log where case_id = :c and action = 'RUN_AGAIN'").param("c", id).query(String.class).list()).containsExactly("A second look has now confirmed the numbers");
+        assertThat(db.sql("select count(*) from vendors where source_case_id = :c").param("c", id).query(Integer.class).single()).isEqualTo(1);
+    }
+
+    /** AI says too easily that a form is signed. So it has to point at the signature, and what is there must not be typed. This form is signed overleaf. */
+    @Test
+    void theSignatureHasToBeOnThePage() throws Exception {
+        String name = "11-spread-over-two-pages.pdf";
+        byte[] file = files().get(name);
+        Map<String, List<String>> expected = new LinkedHashMap<>();
+        expected.put("nothing", List.of("SIGNATURE_NOT_FOUND"));
+        expected.put("the name of the bank", List.of("SIGNATURE_LOOKS_TYPED"));
+        expected.put("the signature", List.of());
+        for (var e : expected.entrySet()) {
+            startClean();
+            places = switch (e.getKey()) {
+                case "nothing" -> Map.of();
+                case "the signature" -> Map.of("signed", new double[] {0.46, 0.13, 0.499, 0.344});
+                default -> Map.of("signed", new double[] {0.13, 0.128, 0.146, 0.342});
+            };
+            UUID id = send(name, file);
+            finish();
+            assertThat(cases.findings(id).stream().map(Finding::code).filter(c -> c.startsWith("SIGNATURE_") && !c.equals("SIGNATURE_NOT_ON_FILE"))).as(e.getKey()).isEqualTo(e.getValue());
+            // It has no stamp, which is then looked for on its first page as well.
+            assertThat(askedForMarksOnPage).as(e.getKey()).startsWith(2);
+        }
     }
 
     /** The button on a case that was checked before every detail was listed. */

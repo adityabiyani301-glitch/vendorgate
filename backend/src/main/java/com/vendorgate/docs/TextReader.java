@@ -13,11 +13,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.rendering.ImageType;
-import org.apache.pdfbox.rendering.PDFRenderer;
-import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
 
 /**
@@ -30,11 +27,14 @@ public final class TextReader {
     /**
      * @param complete  false when a form was found but its layout was not understood
      * @param pageTexts all text of every page, empty for a picture
+     * @param written   the same letters in the order in which they are in the file
      */
-    public record Result(List<DocRead> docs, List<Integer> picturePages, List<String> notes, int pages, boolean complete, List<String> pageTexts) {}
+    public record Result(List<DocRead> docs, List<Integer> picturePages, List<String> notes, int pages, boolean complete, List<String> pageTexts, List<String> written) {}
 
     /** Who read a document when no AI looked at it. */
     public static final String READ_BY = "PDF text";
+    /** The words that are typed where a signature belongs. */
+    public static final String TYPED = "signatureText";
 
     private static final Pattern TICKED = Pattern.compile("\\[\\s*[Xx]\\s*]\\s*([^\\[]+)");
     private static final int RENDER_DPI = 100;
@@ -61,54 +61,63 @@ public final class TextReader {
                     "ifsc code", "ifsc", "ifsc", "ifsc"));
 
     public static Result read(String fileName, byte[] pdf) throws IOException {
+        return SafePdf.open(pdf, doc -> read(fileName, doc));
+    }
+
+    private static Result read(String fileName, PDDocument doc) throws IOException {
         List<DocRead> docs = new ArrayList<>();
         List<Integer> pictures = new ArrayList<>();
         List<String> notes = new ArrayList<>();
         boolean complete = true;
-        List<String> pageTexts = new ArrayList<>();
-        try (PDDocument doc = Loader.loadPDF(pdf)) {
-            PDFRenderer renderer = new PDFRenderer(doc);
-            for (int i = 1; i <= doc.getNumberOfPages(); i++) {
-                LabelFinder finder = new LabelFinder();
-                finder.setSortByPosition(true);
-                finder.setStartPage(i);
-                finder.setEndPage(i);
-                String text = finder.getText(doc);
-                pageTexts.add(text);
-                if (text.strip().length() < 40) {
-                    BufferedImage page = renderer.renderImageWithDPI(i - 1, 60, ImageType.GRAY);
-                    if (inkShare(page, 0, 0, page.getWidth(), page.getHeight()) < 0.001) {
-                        notes.add("Page " + i + " of " + fileName + " is blank and was skipped.");
-                    } else {
-                        pictures.add(i);
-                    }
-                    continue;
+        List<String> pageTexts = new ArrayList<>(), written = new ArrayList<>();
+        for (int i = 1; i <= doc.getNumberOfPages(); i++) {
+            LabelFinder finder = new LabelFinder(i);
+            String text = finder.getText(doc);
+            pageTexts.add(text);
+            written.add(finder.written.toString());
+            if (text.strip().length() < 40) {
+                SafePdf.Drawn page = SafePdf.draw(doc, i, 60, ImageType.GRAY);
+                // A picture that this program cannot draw looks like an empty page.
+                if (page.complete() && inkShare(page.image(), 0, 0, page.image().getWidth(), page.image().getHeight()) < 0.001) {
+                    notes.add("Page " + i + " of " + fileName + " is blank and was skipped.");
+                } else {
+                    pictures.add(i);
                 }
-                DocType type = classify(text);
-                if (type == DocType.OTHER) {
-                    docs.add(new DocRead(type, fileName, i, Map.of(), "good", "a page titled \"" + firstLine(text) + "\"", READ_BY));
-                    continue;
-                }
-                Map<String, String> fields = new LinkedHashMap<>();
-                int seen = readLabels(text, LABELS.get(type), fields);
-                if (type == DocType.BANK_PROOF && !fields.containsKey("bankName")) letterhead(text).ifPresent(name -> fields.put("bankName", name));
-                if (type == DocType.REGISTRATION_FORM) {
-                    ticked(fields, "requestType");
-                    ticked(fields, "entityType");
-                    ticked(fields, "msme");
-                    Matcher declared = Pattern.compile("\\[\\s*([Xx]?)\\s*]\\s*I declare", Pattern.CASE_INSENSITIVE).matcher(text);
-                    fields.put("declaration", declared.find() && !declared.group(1).isEmpty() ? "yes" : "no");
-                    BufferedImage page = renderer.renderImageWithDPI(i - 1, RENDER_DPI, ImageType.GRAY);
-                    fields.put("signed", hasInkAbove(page, finder.signature) ? "yes" : "no");
-                    fields.put("stamped", hasInkAbove(page, finder.stamp) ? "yes" : "no");
-                    if (seen < 12 || finder.signature == null) complete = false;
-                } else if (seen < 2) {
-                    complete = false;
-                }
-                docs.add(new DocRead(type, fileName, i, fields, "good", null, READ_BY));
+                continue;
             }
-            return new Result(docs, pictures, notes, doc.getNumberOfPages(), complete, pageTexts);
+            DocType type = classify(text);
+            if (type == DocType.OTHER) {
+                docs.add(new DocRead(type, fileName, i, Map.of(), "good", "a page titled \"" + firstLine(text) + "\"", READ_BY));
+                continue;
+            }
+            Map<String, String> fields = new LinkedHashMap<>();
+            int seen = readLabels(text, LABELS.get(type), fields);
+            if (type == DocType.BANK_PROOF && !fields.containsKey("bankName")) letterhead(text).ifPresent(name -> fields.put("bankName", name));
+            if (type == DocType.REGISTRATION_FORM) {
+                ticked(fields, "requestType");
+                ticked(fields, "entityType");
+                ticked(fields, "msme");
+                Matcher declared = Pattern.compile("\\[\\s*([Xx]?)\\s*]\\s*I declare", Pattern.CASE_INSENSITIVE).matcher(text);
+                fields.put("declaration", declared.find() && !declared.group(1).isEmpty() ? "yes" : "no");
+                SafePdf.Drawn page = SafePdf.draw(doc, i, RENDER_DPI, ImageType.GRAY);
+                boolean ink = hasInkAbove(page, finder.signature);
+                // Typed letters are dark as well. Without them, only what a pen or a stamp left is on the page.
+                boolean typed = ink && !hasInkAbove(SafePdf.draw(doc, i, RENDER_DPI, ImageType.GRAY, false), finder.signature);
+                fields.put("signed", typed ? "typed" : ink ? "yes" : "no");
+                if (typed) {
+                    String words = finder.above(finder.signature);
+                    // Programs such as Adobe Reader put a signature on top of the page, and its words do not belong to the text of the page.
+                    fields.put(TYPED, words.isEmpty() ? "an electronic signature or a typed comment" : words);
+                }
+                fields.put("stamped", hasInkAbove(page, finder.stamp) ? "yes" : "no");
+                if (seen < 12 || finder.signature == null) complete = false;
+            } else if (seen < 2) {
+                complete = false;
+            }
+            if (more(text, fields)) complete = false;
+            docs.add(new DocRead(type, fileName, i, fields, "good", null, READ_BY));
         }
+        return new Result(docs, pictures, notes, doc.getNumberOfPages(), complete, pageTexts, written);
     }
 
     /** The labels that one of the usual details can have on a page, in small letters. */
@@ -123,27 +132,16 @@ public final class TextReader {
 
     /** The text as it was written into the file, so columns are not mixed. Empty for a page that does not exist. */
     static String inDrawingOrder(byte[] pdf, int page) throws IOException {
-        try (PDDocument doc = Loader.loadPDF(pdf)) {
-            PDFTextStripper all = new PDFTextStripper();
-            all.setStartPage(page);
-            all.setEndPage(page);
-            return page < 1 || page > doc.getNumberOfPages() ? "" : all.getText(doc);
-        }
+        return SafePdf.open(pdf, doc -> page < 1 || page > doc.getNumberOfPages() ? "" : new SafePdf.Text(page).getText(doc));
     }
 
     static boolean hasText(PDDocument doc, int page) throws IOException {
-        PDFTextStripper all = new PDFTextStripper();
-        all.setStartPage(page);
-        all.setEndPage(page);
-        return all.getText(doc).strip().length() >= 40;
+        return new SafePdf.Text(page).getText(doc).strip().length() >= 40;
     }
 
     /** Where the label under the signature or stamp is printed, or null when the page has no such text. */
     static float[] markLabel(PDDocument doc, int page, Marks.Kind kind) throws IOException {
-        LabelFinder finder = new LabelFinder();
-        finder.setSortByPosition(true);
-        finder.setStartPage(page);
-        finder.setEndPage(page);
+        LabelFinder finder = new LabelFinder(page);
         finder.getText(doc);
         return kind == Marks.Kind.SIGNATURE ? finder.signature : finder.stamp;
     }
@@ -162,29 +160,41 @@ public final class TextReader {
         return text.strip().lines().map(String::strip).limit(3).filter(l -> classify(l) == DocType.OTHER && l.length() <= 60 && l.matches("(?iu)[\\p{L}&.' ]*\\bbank\\b[\\p{L}&.' ]*")).findFirst();
     }
 
-    /** Fills in values and returns how many labels were recognised, including ones left empty. */
+    private static final Pattern LONG_NUMBER = Pattern.compile("\\d(?:[ -]?\\d){7,}"), EMAIL = Pattern.compile("[\\w.+-]+@[\\w.-]+\\w");
+
+    /** True when there is a second account number or email address on a page. Nobody would notice which of them was taken. */
+    private static boolean more(String text, Map<String, String> fields) {
+        String digits = String.join(" ", fields.values().stream().map(v -> v.replaceAll("\\D", "")).toList()), all = String.join(" ", fields.values()).toLowerCase(Locale.ROOT);
+        return LONG_NUMBER.matcher(text).results().anyMatch(m -> !digits.contains(m.group().replaceAll("\\D", "")))
+                || EMAIL.matcher(text).results().anyMatch(m -> !all.contains(m.group().toLowerCase(Locale.ROOT)));
+    }
+
+    /**
+     * Fills in values and returns how many labels were recognised, including ones left empty. It is 0 when a label stands
+     * there twice and does not say the same, because then this is not our own form.
+     */
     private static int readLabels(String text, Map<String, String> labels, Map<String, String> fields) {
         int seen = 0;
+        boolean twice = false;
         for (String line : text.split("\\R")) {
-            String trimmed = line.strip(), lower = trimmed.toLowerCase(Locale.ROOT);
+            String trimmed = line.replace('\u00A0', ' ').strip(), lower = trimmed.toLowerCase(Locale.ROOT);
             for (Map.Entry<String, String> l : labels.entrySet()) {
                 String label = l.getKey();
                 if (!lower.startsWith(label)) continue;
                 if (lower.length() > label.length() && Character.isLetterOrDigit(lower.charAt(label.length()))) continue;
-                String value = trimmed.substring(label.length()).replaceFirst("^[\\s:]+", "").strip();
+                String value = Clean.value(trimmed.substring(label.length()).replaceFirst("^[\\s:]+", "")).strip();
                 // "Tax number (EIN)": the part in brackets still belongs to the label.
                 if (IDS.contains(l.getValue())) value = value.replaceFirst("^\\([^)]*\\)[\\s:]*", "");
                 // A page title such as "Permanent Account Number Record" looks like a label with a value.
                 // ID numbers always contain a digit, so text without one is not the value.
                 if (IDS.contains(l.getValue()) && !value.isEmpty() && value.chars().noneMatch(Character::isDigit)) break;
-                if (!fields.containsKey(l.getValue())) {
-                    fields.put(l.getValue(), value);
-                    seen++;
-                }
+                String first = fields.putIfAbsent(l.getValue(), value);
+                if (first == null) seen++;
+                else twice |= !value.isEmpty() && !value.equalsIgnoreCase(first);
                 break;
             }
         }
-        return seen;
+        return twice ? 0 : seen;
     }
 
     /** With two boxes ticked, both are returned, because only the vendor knows which one is right. */
@@ -195,16 +205,18 @@ public final class TextReader {
     }
 
     private static String firstLine(String text) {
-        String line = text.strip().lines().findFirst().orElse("Untitled").strip();
-        return line.length() > 60 ? line.substring(0, 60) : line;
+        return Clean.text(text.strip().lines().findFirst().orElse("Untitled").strip(), 60);
     }
 
+    /** The space for a mark: from 62 to 16 points above its label, and as wide as this. */
+    private static final int ABOVE = 62, BELOW = 16, WIDE = 175;
+
     /** Looks for pen marks in the space just above a label such as "Authorised signature". */
-    private static boolean hasInkAbove(BufferedImage page, float[] label) {
+    private static boolean hasInkAbove(SafePdf.Drawn page, float[] label) {
         if (label == null) return false;
-        float s = RENDER_DPI / 72f;
-        int x = (int) (label[0] * s), bottom = (int) ((label[1] - 16) * s), top = (int) ((label[1] - 62) * s);
-        return inkShare(page, x, top, (int) (175 * s), bottom - top) > 0.004;
+        float s = page.scale();
+        int x = (int) (label[0] * s), bottom = (int) ((label[1] - BELOW) * s), top = (int) ((label[1] - ABOVE) * s);
+        return inkShare(page.image(), x, top, (int) (WIDE * s), bottom - top) > 0.004;
     }
 
     private static double inkShare(BufferedImage page, int x, int y, int w, int h) {
@@ -223,9 +235,26 @@ public final class TextReader {
     }
 
     /** Remembers where the signature and stamp labels are printed. */
-    private static final class LabelFinder extends PDFTextStripper {
+    private static final class LabelFinder extends SafePdf.Text {
         float[] signature;
         float[] stamp;
+        /** Every piece of text, and where it begins. */
+        private final List<Map.Entry<float[], String>> pieces = new ArrayList<>();
+        final StringBuilder written = new StringBuilder();
+        private TextPosition last;
+
+        LabelFinder(int page) {
+            super(page);
+            setSortByPosition(true);
+        }
+
+        @Override
+        void letter(TextPosition t) {
+            if (last != null && (Math.abs(t.getYDirAdj() - last.getYDirAdj()) > 1 || t.getXDirAdj() - last.getXDirAdj() - last.getWidthDirAdj() > last.getFontSizeInPt() * 0.15)) written.append(' ');
+            if (t.getUnicode() != null) written.append(t.getUnicode());
+            last = t;
+            super.letter(t);
+        }
 
         @Override
         protected void writeString(String text, List<TextPosition> positions) throws IOException {
@@ -233,7 +262,14 @@ public final class TextReader {
             int s = lower.indexOf("authorised signature"), c = lower.indexOf("company stamp");
             if (s >= 0 && s < positions.size()) signature = at(positions.get(s));
             if (c >= 0 && c < positions.size()) stamp = at(positions.get(c));
+            if (!positions.isEmpty()) pieces.add(Map.entry(at(positions.getFirst()), text));
             super.writeString(text, positions);
+        }
+
+        /** What is typed in the space above a label. */
+        String above(float[] label) {
+            return Clean.text(String.join(" ", pieces.stream().filter(p -> p.getKey()[0] > label[0] - 20 && p.getKey()[0] < label[0] + WIDE
+                    && p.getKey()[1] > label[1] - ABOVE && p.getKey()[1] < label[1] - BELOW / 2f).map(Map.Entry::getValue).toList()), 300).strip();
         }
 
         private static float[] at(TextPosition p) {

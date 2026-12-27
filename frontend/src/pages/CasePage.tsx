@@ -4,7 +4,7 @@ import {
   AlertTriangle, ArrowLeft, Check, Circle, CircleX, Database, Download, Loader, Minus, Pencil, RotateCw, ScanSearch, Split, UserRoundSearch, Info,
 } from 'lucide-react'
 import { call, duration, post, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Outcome, type Sheet, type Stage } from '../api'
-import { CopyNote, DropZone, EmailBody, ErrorNote, StatusBadge, useReviewer, vendorMail } from '../ui'
+import { CopyNote, DropZone, EmailBody, ErrorNote, sizeProblem, StatusBadge, useReviewer, vendorMail } from '../ui'
 import { AllDetails, Counts } from './AllDetails'
 
 const TABS = ['Checks', 'All details', 'Compare details', 'Emails', 'Audit trail'] as const
@@ -33,6 +33,7 @@ export default function CasePage() {
         <div className="row"><StatusBadge status={c.status} owner={c.owner} />
           <a className="button" href={`/api/cases/${c.id}/report.pdf`}><Download size={16} aria-hidden />PDF report</a></div>
       </header>
+      {error && <ErrorNote>{error} This page goes on by itself as soon as there is an answer.</ErrorNote>}
 
       {sorted && (
         <div className="notice row"><p className="grow"><b>You uploaded several vendors at once.</b> {sorted}.</p>
@@ -67,7 +68,7 @@ export default function CasePage() {
                 <ScanSearch size={16} aria-hidden />Show them on the page</button></section>)}
 
           {open && <Actions key={`actions ${run.id}`} c={c} onDone={reload} onEdit={() => { setTab('Compare details'); setEditing(true) }}
-            several={has('SEVERAL_VENDORS')} bankChange={has('BANK_DETAILS_CHANGED')} manual={has('MANUAL_READ_NEEDED')} blocked={run.findings.find((f) => f.outcome === 'VENDOR_ACTION')} />}
+            several={has('SEVERAL_VENDORS')} call={run.findings.find((f) => f.code === 'BANK_DETAILS_CHANGED' || f.code === 'CONTACT_DETAILS_CHANGED')} manual={has('MANUAL_READ_NEEDED')} blocked={run.findings.find((f) => f.outcome === 'VENDOR_ACTION')} />}
 
           <div className="tabs" role="tablist" ref={tabs}>{TABS.map((t) => (
             <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}{t === 'Emails' && ` (${c.emails.length})`}</button>))}
@@ -125,8 +126,8 @@ function Findings({ list }: { list: Finding[] }) {
   )
 }
 
-function Actions({ c, onDone, onEdit, several, bankChange, manual, blocked }: {
-  c: CaseDetail; onDone: () => void; onEdit: () => void; several: boolean; bankChange: boolean; manual: boolean; blocked?: Finding
+function Actions({ c, onDone, onEdit, several, call: toCall, manual, blocked }: {
+  c: CaseDetail; onDone: () => void; onEdit: () => void; several: boolean; call?: Finding; manual: boolean; blocked?: Finding
 }) {
   const [name, setName] = useReviewer()
   const [note, setNote] = useState('')
@@ -154,6 +155,8 @@ function Actions({ c, onDone, onEdit, several, bankChange, manual, blocked }: {
       </div>
       <details><summary>Add new files from the vendor</summary>
         <DropZone hint="A newer document replaces the old one of the same kind. Everything else is kept." onFiles={(files) => act(() => {
+          const tooLarge = sizeProblem(files)
+          if (tooLarge) throw new Error(tooLarge)
           const body = new FormData()
           files.forEach((f) => body.append('files', f))
           return call(`/api/cases/${c.id}/files`, { method: 'POST', body })
@@ -164,16 +167,16 @@ function Actions({ c, onDone, onEdit, several, bankChange, manual, blocked }: {
       <fieldset disabled={busy}>
         <legend>Decide yourself</legend>
         <div className="two">
-          <label>Your name<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
-          <label>Reason<input value={note} onChange={(e) => setNote(e.target.value)} placeholder="For example: stamp was wrong" /></label>
+          <label>Your name<input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
+          <label>Reason<input value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} placeholder="For example: stamp was wrong" /></label>
         </div>
         <label className="tick"><input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} />
           If I reject: put my reason and what to correct in the email to the vendor. Untick it if you suspect fraud.</label>
-        {bankChange && <label className="tick"><input type="checkbox" checked={called} onChange={(e) => setCalled(e.target.checked)} />
-          I called the vendor on the number we already had ({c.onFile?.phone}) and they confirmed the new account.</label>}
+        {toCall && <label className="tick"><input type="checkbox" checked={called} onChange={(e) => setCalled(e.target.checked)} />
+          I called the vendor on the number we already had ({toCall.evidence.find((e) => e.source === 'Number to call')?.value ?? c.onFile?.phone}) and they confirmed the new {toCall.code === 'BANK_DETAILS_CHANGED' ? 'account' : 'contact details'}.</label>}
         <div className="row">
-          <button className="primary" disabled={!!cannotApprove} onClick={() => act(() => post(`/api/cases/${c.id}/decision`, { approve: true, reviewer: name, note, calledVendor: called, tellVendor: tell }))}>Approve</button>
-          <button className="danger" onClick={() => act(() => post(`/api/cases/${c.id}/decision`, { approve: false, reviewer: name, note, calledVendor: called, tellVendor: tell }))}>Reject</button>
+          <button className="primary" disabled={!!cannotApprove} onClick={() => act(() => post(`/api/cases/${c.id}/decision`, { run: c.runs[0].id, approve: true, reviewer: name, note, calledVendor: called, tellVendor: tell }))}>Approve</button>
+          <button className="danger" onClick={() => act(() => post(`/api/cases/${c.id}/decision`, { run: c.runs[0].id, approve: false, reviewer: name, note, calledVendor: called, tellVendor: tell }))}>Reject</button>
           {cannotApprove && <span className="soft small">{cannotApprove}</span>}
         </div>
       </fieldset>
@@ -230,7 +233,7 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
     setBusy(true)
     setError(null)
     try {
-      await post(`/api/cases/${c.id}/corrections`, { fields: edits, reviewer: name, note: null })
+      await post(`/api/cases/${c.id}/corrections`, { run: c.runs[0].id, fields: edits, reviewer: name, note: null })
       onDone()
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
@@ -245,8 +248,8 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
     const options = YES_NO.includes(field) ? ['yes', 'no'] : field === 'entityType' ? TYPES : field === 'requestType' ? ['New vendor', 'Change to existing details'] : null
     return (
       <label key={key} className={`${key in edits ? 'touched' : ''} ${off ? 'off' : ''}`}>{label(field)}
-        {options ? <select value={value} onChange={(e) => set(e.target.value)}><option value="">{taken ? `Blank, used: ${taken}` : 'Not set'}</option>{options.map((o) => <option key={o}>{o}</option>)}</select>
-          : <input value={value} onChange={(e) => set(e.target.value)} spellCheck={false} />}
+        {options ? <select value={value} onChange={(e) => set(e.target.value)}><option value="">{taken ? `Blank, used: ${taken}` : 'Not set'}</option>{(options.includes(value) || !value ? options : [value, ...options]).map((o) => <option key={o}>{o}</option>)}</select>
+          : <input value={value} maxLength={500} onChange={(e) => set(e.target.value)} spellCheck={false} />}
         {taken && !value && !options && <small className="soft">Blank, used: {taken}</small>}
         {off && <small>Original: {known.value}</small>}
       </label>)
@@ -281,7 +284,7 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
             {docFields.map(([doc, title, fields]) => (
               <div key={doc}><h3>{title}</h3><div className="fields">{fields.map((f) =>
                 input(doc, f, c.comparison.find((r) => r.field === f)?.documents.find((d) => d.type === doc)?.value ?? ''))}</div></div>))}
-            <label>Your name<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
+            <label>Your name<input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
             <ErrorNote>{error}</ErrorNote>
             <div className="row"><button className="primary" disabled={busy || Object.keys(edits).length === 0}>Save and check again</button>
               <button type="button" onClick={() => { setEdits({}); setEditing(false) }}>Cancel</button></div>

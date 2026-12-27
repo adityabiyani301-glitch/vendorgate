@@ -4,6 +4,9 @@ import com.zaxxer.hikari.HikariDataSource;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
+import java.util.function.Predicate;
 import javax.sql.DataSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -36,6 +39,26 @@ public class DatabaseConfig {
         ds.setIdleTimeout(60_000);
         ds.setConnectionTimeout(30_000);
         return ds;
+    }
+
+    /** True when the database could not be reached, or had no free connection. Trying again later helps. */
+    public static boolean gone(Throwable e) {
+        // 08 is a broken connection, 57P a database that is stopping or starting.
+        return any(e, s -> s instanceof SQLTransientConnectionException || state(s).startsWith("08") || state(s).startsWith("57P"));
+    }
+
+    /** True for text that a database cannot hold, such as a zero character in the middle of a word. */
+    public static boolean badLetters(Throwable e) {
+        return any(e, s -> state(s).equals("22021") || state(s).equals("22P05"));
+    }
+
+    private static String state(SQLException e) {
+        return e.getSQLState() == null ? "" : e.getSQLState();
+    }
+
+    private static boolean any(Throwable e, Predicate<SQLException> which) {
+        for (Throwable t = e; t != null; t = t.getCause()) if (t instanceof SQLException s && which.test(s)) return true;
+        return false;
     }
 
     private static String decode(String s) {

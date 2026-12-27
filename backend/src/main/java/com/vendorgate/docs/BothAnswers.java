@@ -6,11 +6,15 @@ import com.vendorgate.model.Model.DocType;
 import com.vendorgate.model.Model.Look;
 import com.vendorgate.rules.Countries;
 import com.vendorgate.rules.India;
+import com.vendorgate.rules.Readings;
 import com.vendorgate.rules.TaxIds;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.IntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -62,9 +66,12 @@ final class BothAnswers {
             next.fields().forEach((k, v) -> {
                 if (BANK.contains(k) || k.equals("date")) fields.putIfAbsent(k, v);
             });
-            for (String mark : MARKS) if (has(after, mark)) fields.put(mark, "yes");
+            for (String mark : MARKS) if (has(after, mark)) mark(fields, mark, after);
             out.set(i, with(form, form.type(), fields, form.note()));
             out.remove(i + 1);
+            List<DocRead> noted = List.copyOf(Orders.add(out, List.of(next)));
+            out.clear();
+            out.addAll(noted);
             i--;
         }
         return out;
@@ -88,25 +95,96 @@ final class BothAnswers {
         for (String f : COPIED) {
             if (fields.get(f) != null) continue;
             List<String> values = details.stream().filter(d -> f.equals(d.field()) && d.value() != null && d.writing().equals("clear")).map(d -> d.value().strip()).distinct().toList();
-            if (values.size() == 1) fields.put(f, Digits.plain(values.getFirst()));
+            if (values.size() == 1) fields.put(f, tidy(f, values.getFirst(), fields.get("country")));
         }
         if (fields.get("state") == null) details.stream().filter(d -> "state".equals(d.field())).map(d -> India.state(d.value())).filter(java.util.Objects::nonNull).findFirst().ifPresent(s -> fields.put("state", s));
     }
 
     /**
-     * Where both answers differ in a number, the text in the PDF decides. On a picture the check digits decide, because
-     * a misread number hardly ever passes them. Any other difference stays, and the checks point it out.
+     * Where both answers differ in a number, the text in the PDF decides. On a picture the check digits only decide between
+     * letters and digits that look alike. For a number that decides, any other difference is settled by a third look.
      */
     private static void settle(Map<String, String> fields, List<Detail> details, String text) {
         for (String f : List.of("gstin", "accountNumber", "taxNumber", "pan", "ifsc", "email")) {
             String mine = fields.get(f);
-            List<String> values = details.stream().filter(d -> f.equals(d.field()) && d.value() != null).map(d -> Digits.plain(d.value().strip())).distinct().toList();
+            List<String> values = details.stream().filter(d -> f.equals(d.field()) && d.value() != null).map(d -> tidy(f, d.value(), fields.get("country"))).distinct().toList();
             if (mine == null || values.size() != 1 || same(mine, values.getFirst())) continue;
             String other = values.getFirst();
             if (plain(other).length() < 6 || plain(other).contains(plain(mine)) || plain(mine).contains(plain(other))) continue;
-            boolean printed = text.contains(plain(other)) && !text.contains(plain(mine));
-            if (printed || !text.contains(plain(mine)) && !proven(f, mine, fields.get("country")) && proven(f, other, fields.get("country"))) fields.put(f, other);
+            boolean printed = text.contains(plain(other)) && !text.contains(plain(mine)), alike = !Readings.DECIDING.contains(f) || Readings.same(f, mine, other);
+            if (printed || alike && !text.contains(plain(mine)) && !proven(f, mine, fields.get("country")) && proven(f, other, fields.get("country"))) fields.put(f, other);
         }
+    }
+
+    /** The values, and the list of details without what turned out to be a misreading. */
+    record Agreed(List<DocRead> docs, Look look) {}
+
+    /** One question for each of them. More pages with a number in doubt are a case for a person. */
+    private static final int PAGES_READ_ALONE = 4;
+
+    /**
+     * Beside other papers, AI sometimes sees the number that it expects. A cheque with another account number then seems
+     * to fit the form. So a number that decides only counts when two looks agree on it, or when it is printed in the file.
+     * Otherwise the page is read once more without the others, and two of the three readings have to be the same. What is
+     * still open then is shown to a person.
+     *
+     * @param look  without any details when the second look failed. Then nothing on a picture is confirmed
+     * @param pages how many the file has
+     * @param alone reads one page, or gives an empty list when that is not possible
+     */
+    static Agreed agreed(List<DocRead> docs, Look look, List<String> pageTexts, int pages, IntFunction<List<DocRead>> alone) {
+        List<DocRead> out = new ArrayList<>();
+        List<Detail> details = new ArrayList<>(look.details());
+        Map<Integer, List<DocRead>> again = new HashMap<>();
+        for (DocRead d : docs) {
+            Map<String, String> fields = new LinkedHashMap<>(d.fields());
+            List<String> once = new ArrayList<>();
+            // Also what AI calls somebody else's. Another business has a completely different number.
+            List<Detail> there = pagesOf(look, d, docs);
+            for (String f : Readings.DECIDING) {
+                String mine = d.get(f), country = d.get("country");
+                if (mine == null) continue;
+                List<Detail> said = there.stream().filter(x -> f.equals(x.field()) && x.value() != null && !List.of("crossed out", "unreadable").contains(x.writing())).toList();
+                String other = Readings.other(f, mine, said.stream().map(x -> tidy(f, x.value(), country)).toList()), second = null;
+                Detail differs = other == null ? null : said.stream().filter(x -> tidy(f, x.value(), country).equals(other)).findFirst().orElseThrow();
+                boolean first = printed(pageTexts, d, docs, mine);
+                // When both looks had the form beside this paper, it proves nothing that they agree.
+                if (!first && differs == null) first = Readings.agrees(f, mine, there) && !(f.equals("accountNumber") && besideTheForm(d, docs, pages));
+                if (!first) {
+                    int page = differs == null ? d.page() : differs.page();
+                    if (again.size() < PAGES_READ_ALONE) again.computeIfAbsent(page, alone::apply);
+                    List<String> third = again.getOrDefault(page, List.of()).stream().map(x -> x.get(f)).filter(Objects::nonNull).toList();
+                    first = third.stream().anyMatch(v -> Readings.same(f, v, mine));
+                    second = said.stream().map(x -> tidy(f, x.value(), country)).filter(v -> !Readings.same(f, v, mine) && third.stream().anyMatch(t -> Readings.same(f, t, v))).findFirst().orElse(null);
+                    if (first == (second != null)) {
+                        once.add(f);
+                        if (differs != null) continue;
+                        // Instead of the look that proves nothing, the list says what the third one saw.
+                        details.removeAll(there.stream().filter(x -> Readings.agrees(f, mine, List.of(x))).toList());
+                        third.stream().filter(v -> !Readings.same(f, v, mine)).findFirst().ifPresent(v -> details.add(new Detail(d.page(), said.isEmpty() ? "Third look" : said.getFirst().label(),
+                                said.isEmpty() ? null : said.getFirst().english(), v, f, "VENDOR", "clear", said.isEmpty() ? null : said.getFirst().box())));
+                        continue;
+                    }
+                }
+                if (second != null) fields.put(f, second);
+                else if (differs != null) details.replaceAll(x -> x == differs ? new Detail(x.page(), x.label(), x.english(), mine, x.field(), x.whose(), x.writing(), x.box()) : x);
+            }
+            if (!once.isEmpty()) fields.put(Readings.SEEN_ONCE, String.join(",", once));
+            out.add(with(d, d.type(), fields, d.note()));
+        }
+        return new Agreed(out, new Look(look.fileName(), details, look.slips(), look.by()));
+    }
+
+    /** True when the number is in the text of the file, on one of the pages of this document. */
+    private static boolean printed(List<String> pageTexts, DocRead d, List<DocRead> all, String value) {
+        for (int page = d.page(); page <= Math.min(lastPage(d, all), pageTexts.size()); page++) if (text(pageTexts, page).contains(plain(value))) return true;
+        return false;
+    }
+
+    /** True for a paper from the bank with the account number of the form, when the second look saw both in one question. */
+    private static boolean besideTheForm(DocRead d, List<DocRead> docs, int pages) {
+        return d.type() == DocType.BANK_PROOF && docs.stream().anyMatch(x -> x.type() == DocType.REGISTRATION_FORM && Readings.same("accountNumber", x.get("accountNumber"), d.get("accountNumber"))
+                && GeminiReader.parts(pages).stream().anyMatch(p -> p[0] <= Math.min(x.page(), d.page()) && Math.max(x.page(), d.page()) <= p[1]));
     }
 
     /** True when the number has check digits and they fit. */
@@ -145,7 +223,7 @@ final class BothAnswers {
         List<Detail> details = details(looks, found, docs);
         Map<String, String> fields = new LinkedHashMap<>(found.fields());
         fill(fields, details);
-        for (String mark : MARKS) if (fields.get(mark) == null) fields.put(mark, has(details, mark) ? "yes" : "no");
+        for (String mark : MARKS) if (fields.get(mark) == null) mark(fields, mark, details);
         DocRead form = with(found, DocType.REGISTRATION_FORM, fields, DocRead.STANDS_IN + (found.note() == null ? "another paper" : found.note()));
         return docs.stream().map(d -> d == found ? form : d).toList();
     }
@@ -156,10 +234,38 @@ final class BothAnswers {
         return looks.stream().filter(l -> l.fileName().equals(d.fileName())).findFirst().map(l -> on(l, d, all)).orElse(List.of());
     }
 
-    /** What the second answer says about the vendor on the pages of this document. It ends where the next one starts. */
+    /** What the second answer says about the vendor on the pages of this document. */
     private static List<Detail> on(Look look, DocRead d, List<DocRead> all) {
-        int end = all.stream().filter(x -> x.fileName().equals(d.fileName()) && x.page() > d.page()).mapToInt(DocRead::page).min().orElse(Integer.MAX_VALUE);
-        return look.details().stream().filter(x -> x.page() >= d.page() && x.page() < end && !List.of("CUSTOMER", "OFFICE_USE", "AUTHORITY").contains(x.whose())).toList();
+        return pagesOf(look, d, all).stream().filter(x -> !List.of("CUSTOMER", "OFFICE_USE", "AUTHORITY").contains(x.whose())).toList();
+    }
+
+    private static List<Detail> pagesOf(Look look, DocRead d, List<DocRead> all) {
+        return look.details().stream().filter(x -> x.page() >= d.page() && x.page() <= lastPage(d, all)).toList();
+    }
+
+    /** A document ends where the next one starts. */
+    private static int lastPage(DocRead d, List<DocRead> all) {
+        return all.stream().filter(x -> x.fileName().equals(d.fileName()) && x.page() > d.page()).mapToInt(DocRead::page).min().orElse(Integer.MAX_VALUE) - 1;
+    }
+
+    private static final Pattern TYPED = Pattern.compile("(?is)typed( (words|letters|text|name))?\\s*:?\\s*(.*)");
+
+    /** Says "typed" for a signature of letters, as the first answer does. */
+    private static void mark(Map<String, String> fields, String mark, List<Detail> details) {
+        String seen = details.stream().filter(d -> mark.equals(d.field()) && d.value() != null).map(Detail::value).findFirst().orElse(null);
+        Matcher typed = TYPED.matcher(seen == null ? "" : seen.strip());
+        boolean letters = mark.equals("signed") && typed.matches();
+        fields.put(mark, seen == null ? "no" : letters ? "typed" : "yes");
+        if (letters) fields.put(TextReader.TYPED, typed.group(3));
+    }
+
+    /** Put right in the same way as the first answer: only a letter can stand at the fifth place of a PAN, never a zero. */
+    private static String tidy(String field, String value, String country) {
+        Map<String, String> one = new HashMap<>();
+        one.put("country", country);
+        one.put(field, Digits.plain(value.strip()));
+        LookAlikes.fix(one);
+        return one.get(field);
     }
 
     private static boolean has(List<Detail> details, String field) {

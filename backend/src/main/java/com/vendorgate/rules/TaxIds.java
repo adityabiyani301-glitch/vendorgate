@@ -74,13 +74,18 @@ public final class TaxIds {
         return sum % 10 == 0;
     }
 
-    /** Removes spaces and dashes and makes letters capital, so "27 aabc" and "27AABC" match. */
+    /** Removes spaces and dashes of every kind, also invisible ones, and makes letters capital, so "27 aabc" and "27AABC" match. */
     public static String clean(String s) {
-        return s == null ? null : s.replaceAll("[\\s\\-]", "").toUpperCase(Locale.ROOT);
+        return s == null ? null : s.replaceAll("[\\s\\p{Z}\\p{Pd}\\p{Cf}]", "").toUpperCase(Locale.ROOT);
     }
 
     public static boolean isPan(String s) {
         return s != null && PAN.matcher(s).matches();
+    }
+
+    /** The fourth letter says whose number it is. */
+    public static boolean isPerson(String pan) {
+        return isPan(pan) && pan.charAt(3) == 'P';
     }
 
     public static boolean isGstinShape(String s) {

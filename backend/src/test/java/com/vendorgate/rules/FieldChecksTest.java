@@ -287,8 +287,14 @@ class FieldChecksTest {
     @Test
     void twoReadingsOfOneNumberArePointedOut() {
         assertThat(problems(looking(List.of(), seen("IFSC", "HDFCO000123", "ifsc", "BANK", "clear")))).containsExactly("READ_TWO_WAYS");
-        // The cheque shows the same number as the first reading, so nobody has to stop.
+        // The first reading fits the cheque, but AI may have taken the number from there. So a person compares it with the page.
         List<Finding> found = looking(List.of(), seen("A/c", "990010000079", "accountNumber", "VENDOR", "clear"));
+        assertThat(problems(found)).containsExactly("READ_TWO_WAYS");
+        assertThat(RuleEngine.stops(found)).extracting(Finding::outcome).containsExactly(Outcome.REVIEW);
+        assertThat(RuleEngine.stops(looking(List.of(), seen("A/c", "99001000001", "accountNumber", "VENDOR", "clear")))).as("a digit is missing").hasSize(1);
+        assertThat(RuleEngine.stops(looking(List.of(), seen("PAN", "ZZZCZ1001A", "pan", "VENDOR", "clear")))).hasSize(1);
+        // A letter in the name of a person decides nothing.
+        found = looking(List.of(), seen("Contact", "Asha Testvala", "contactName", "VENDOR", "clear"));
         assertThat(problems(found)).containsExactly("READ_TWO_WAYS");
         assertThat(RuleEngine.stops(found)).isEmpty();
         // The check character only fits in one of them.

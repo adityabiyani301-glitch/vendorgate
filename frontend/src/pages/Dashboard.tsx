@@ -14,7 +14,7 @@ export default function Dashboard() {
   const [params, setParams] = useSearchParams()
   const go = useNavigate()
   const status = params.get('status') ?? '', owner = params.get('owner') ?? '', batch = params.get('batch') ?? ''
-  const page = Number(params.get('page') ?? 0)
+  const page = Math.min(1e6, Math.max(0, Math.floor(Number(params.get('page')) || 0)))
   const [typed, setTyped] = useState(params.get('q') ?? '')
   const [resetting, setResetting] = useState(false)
 
@@ -37,6 +37,11 @@ export default function Dashboard() {
   if (batch) query.set('batch', batch)
   const list = useLoad<{ total: number; rows: CaseRow[] }>(`/api/cases?${query}`,
     (d) => (d.rows.some((r) => r.status === 'PROCESSING') || (stats.data?.processing ?? 0) > 0 || (stats.data?.sorting.files ?? 0) > 0 ? 1500 : 5000))
+  // A link to a page that no longer exists, for example after the demo data was reset.
+  const last = list.data ? Math.max(0, Math.ceil(list.data.total / PAGE) - 1) : page
+  useEffect(() => {
+    if (page > last) change({ page: last > 0 ? String(last) : '' })
+  }, [page, last])
   const s = stats.data
   const share = s && s.total - s.processing > 0 ? Math.round((100 * s.handledAutomatically) / (s.total - s.processing)) : null
 

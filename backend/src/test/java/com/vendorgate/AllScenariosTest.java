@@ -9,10 +9,12 @@ import com.vendorgate.docs.TextReader;
 import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.DocType;
 import com.vendorgate.model.Model.Finding;
+import com.vendorgate.model.Model.Look;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.synth.Abroad;
 import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.Scenario;
+import com.vendorgate.synth.TestPacket;
 import com.vendorgate.synth.World;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -72,6 +74,11 @@ class AllScenariosTest {
                         }
                     }
                     throw new Unavailable("not a test file");
+                }
+
+                @Override
+                public Look inspect(String fileName, byte[] pdf, int pages) throws Unavailable {
+                    return TestPacket.sameAgain(fileName, read(fileName, pdf));
                 }
 
                 private List<DocRead> see(Scenario s, int v, String fileName) {

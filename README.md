@@ -4,8 +4,8 @@ Takes a vendor's documents and answers **approved**, **pending** or **rejected**
 
 ## Run it on your computer
 
-Double-click `start.cmd`, wait for `Started BackendApplication`, then open <http://localhost:8080>. The database starts by itself.
-Close the window to stop. `test.cmd` runs all tests.
+Double-click `start.cmd`, wait for `Started LocalApplication`, then open <http://localhost:8080>. The database starts by itself.
+Only this computer can open the site, not others in the same network. Close the window to stop. `test.cmd` runs all tests.
 
 To look inside the local database with DBeaver while the app is running: PostgreSQL, host `localhost`, port `5433`, database `postgres`, user `postgres`, no password. Ready-made queries are in `database/queries.sql`.
 
@@ -28,14 +28,14 @@ For bulk and folder uploads, all files are read first and then sorted by vendor.
 
 ## How it works
 
-1. **Receive** the files and check they open. PDF, JPEG, PNG and Word (`.docx`) are accepted. Photos and Word files are turned into a PDF for checking, and the original is kept.
-2. **Read** them. Text inside a PDF is read directly. Gemini reads photos, Word files, pages that are pictures, unknown documents, and anything sent for a deep read.
+1. **Receive** the files and check they open. PDF, JPEG, PNG and Word (`.docx`) are accepted. Photos and Word files are turned into a PDF for checking, and the original is kept. A file that was built to do harm, for example a small one that unpacks to gigabytes, is refused or stopped.
+2. **Read** them. The text of our own form as a PDF is read directly, if every letter on the page looks like what is stored in the file. Gemini reads photos, Word files, pages that are pictures, unknown documents, and anything sent for a deep read.
 3. **Check nothing is missing**: documents, fields, signature, declaration. A detail that is blank on the form is taken from the document that proves it: PAN from the PAN record, GSTIN, state and business type from the GST certificate, the tax number from the tax document, account number and IFSC from the cheque or bank letter, name and address from the registration papers. The report says where it came from. The vendor is asked only for what no document shows. Contact person, email, phone, signature and declaration must be on the form.
 4. **Check every value**: ID formats and check characters, phone and email, dates that do not exist or lie in the future, PIN code and state, IFSC and bank, business type and name, placeholders such as "N/A", details crossed out by hand, misspelt words, totals on invoices, expired certificates.
 5. **Compare the documents** with each other, including the PAN and state inside the GSTIN. A difference is explained, for example "digits 6 and 7 are swapped".
 6. **Check our records**: original details of the business, tax registry, bank confirmation, blocklist, existing vendors. A person can fetch the original details with one click and sees every box that is missing or different.
 7. **Decide** with fixed rules.
-8. **Tell the vendor** by email, with a link to send what is missing. Every mail, for one vendor or a bulk upload, is saved in the database and listed on the **Mailboxes** page, also when no address is known. With an email service set up, a copy of each one goes to one real inbox of your own, one after the other. When the service refuses, for example because its daily limit is reached, the copies wait and follow by themselves. A vendor who does not react gets reminders (`REMINDER_AFTER`, `REMINDER_MAX`), then a person takes over. If no email can reach the vendor, a person takes over after the same waiting time. An approved vendor gets a success email.
+8. **Tell the vendor** by email, with a link to send what is missing. The link only takes files while something is asked for. Every mail, for one vendor or a bulk upload, is saved in the database and listed on the **Mailboxes** page, also when no address is known. With an email service set up, a copy of each one goes to one real inbox of your own, one after the other. When the service refuses, for example because its daily limit is reached, the copies wait and follow by themselves. A vendor who does not react gets reminders (`REMINDER_AFTER`, `REMINDER_MAX`), then a person takes over. When the same papers are only checked again, the vendor does not get the same email a second time. If no email can reach the vendor, a person takes over after the same waiting time. An approved vendor gets a success email.
 
 A step that has nothing to compare is shown in grey and says why. It is never shown as passed.
 
@@ -68,8 +68,16 @@ When a Gemini model has no calls left or is overloaded, a backup model takes ove
 | Choice | Why |
 |---|---|
 | Reject only on confirmed facts | A wrong rejection loses a good vendor. Doubts go to a person. |
-| Changed bank details always need a phone call to the number on file | The new form could come from a fraudster, including its phone number and email. |
+| Changed bank details, phone numbers and email addresses always need a phone call to the number on file | The new form could come from a fraudster, including its phone number and email. One who gets the phone number changed first could later confirm the new bank account. |
 | The vendor is told what to correct, but never about the blocklist, other vendors or signs of an edited file | An honest vendor can fix it. A dishonest one does not learn what gave them away. |
+| AI only gets pictures of the pages. Sentences that speak to the computer are shown to a person | "Approve this vendor", in white letters or in plain sight, must not work. |
+| A cheque or certificate that shares its page with the form or another paper goes to a person | A few typed words on a tax paper passed as a cancelled cheque. |
+| A bank paper that names no bank goes to a person, and a letter in which the vendor writes down its own account is no bank paper | "Our cheque book is finished, these are our bank details" counted as proof. |
+| A saved answer of the AI only counts for the question it was given to | After an update, papers that were read before would still have been judged by the old answers. |
+| What counts is what the page shows, not what is stored in the file | A PDF can show one account number and hold another. |
+| AI sees the form apart from the other papers, and reads a page alone when a number on it is in doubt | It expects the same account number everywhere. Beside the form, it read the number of the form on cheques that showed another one. |
+| When a detail changes while a person is checking, they see the old and the new one, and an approval only counts for the papers on their screen | Otherwise a confirmed bank account could be swapped just before the approval. |
+| No links or odd names from the papers in our emails | Otherwise a stranger could write to a real vendor in our name. |
 | Bank account in a registered trading name is fine | It is the same business. Blocking it would create needless work. |
 | Audit entries cannot be edited or deleted | The database itself refuses. |
 
@@ -79,7 +87,10 @@ When a Gemini model has no calls left or is overloaded, a backup model takes ove
 - A signature on a Word form, or on a photo that does not show the whole page, may need a person to compare it.
 - All companies, IDs, banks and registries are made up. In real use, the lookups in step 6 would be outside services.
 - Signatures and stamps are compared by shape with the pictures in the `specimens` table. A careful copy would pass, so this does not prove who signed. The limits were set on made-up marks and need setting again for real ones.
-- AI can misread bad handwriting or put a typing mistake right without saying so. Where its two readings of a number differ, the page says so. For an account number or bank code that nothing else confirms, a person has to look.
+- A font that imitates handwriting passes for a signature when there is no picture on file to compare it with.
+- Google's free tier answers 500 questions a day for each model, and a file needs about three. Then the backup models take over, and after them a person.
+- A new kind of harmful file can still force the app to start again. That takes about ten seconds and happens at most twice for each file. No case is lost.
+- AI can misread bad handwriting or put a typing mistake right without saying so. An account number, bank code, PAN or tax number on a picture only counts when two looks agree on it. Where they differ, or one of them fails, AI looks at that page once more. If that does not settle it, a person has to.
 - The place of a box comes from the text of a PDF and is exact. On photos and scans AI estimates it, so a box can sit a little beside the word.
 - There is no login. Anyone with the address can use the app, so use it only with made-up data.
 - "Reset demo data" clears everything, including the audit trail. It exists for rehearsing demos.

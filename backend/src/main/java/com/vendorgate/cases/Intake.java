@@ -5,6 +5,7 @@ import com.vendorgate.cases.CaseService.Problem;
 import com.vendorgate.cases.CaseService.Refused;
 import com.vendorgate.cases.CaseService.Upload;
 import com.vendorgate.config.AppProperties;
+import com.vendorgate.config.DatabaseConfig;
 import com.vendorgate.docs.DocumentReader;
 import com.vendorgate.docs.DocumentReader.InputFile;
 import com.vendorgate.docs.Hashes;
@@ -20,15 +21,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
@@ -41,7 +46,14 @@ import tools.jackson.databind.json.JsonMapper;
 public class Intake {
     private static final Logger log = LoggerFactory.getLogger(Intake.class);
 
-    private record Waiting(UUID id, String fileName, byte[] content, String originalKind) {}
+    /** One upload is sorted in one go, and that takes longer the more files there are. */
+    private static final int MOST_FILES = 1000;
+    /** A file that was being read during so many stops of the server is probably what stops it. */
+    private static final int MOST_TRIES = 3;
+    /** About an hour without a database. */
+    private static final int MOST_RETRIES = 120;
+
+    private record Waiting(UUID id, String fileName, byte[] content, String originalKind, int tries) {}
 
     private record Seen(UUID id, String folder, String fileName, String read) {}
 
@@ -66,8 +78,13 @@ public class Intake {
 
     @EventListener(ApplicationReadyEvent.class)
     public void resume() {
-        db.sql("delete from uploads where status = 'RECEIVING' and created_at < now() - interval '1 day'").update();
+        forget();
         db.sql("select id from uploads where status = 'SORTING' order by created_at").query(UUID.class).list().forEach(this::sort);
+    }
+
+    /** Files that were sent, but whose sender closed the page before the last part. */
+    private void forget() {
+        db.sql("delete from uploads where status = 'RECEIVING' and created_at < now() - interval '1 day'").update();
     }
 
     @PreDestroy
@@ -76,15 +93,19 @@ public class Intake {
     }
 
     /**
-     * Can be called many times for one upload, because hundreds of files do not fit into one request.
+     * Can be called many times for one upload, because hundreds of files do not fit into one request. A part that comes
+     * twice, because the connection broke off before the answer arrived, is kept once.
      *
      * @param folders where each file was inside the chosen folder, or null for files that were chosen one by one
      * @return the files that cannot be used. One bad file must not stop the rest.
      */
     public List<Refused> add(UUID upload, List<Upload> files, List<String> folders, boolean deepRead) {
-        db.sql("insert into uploads (id, deep_read) values (:id, :d) on conflict (id) do nothing").param("id", upload).param("d", deepRead).update();
+        if (db.sql("insert into uploads (id, deep_read) values (:id, :d) on conflict (id) do nothing").param("id", upload).param("d", deepRead).update() == 1) forget();
         if (!"RECEIVING".equals(db.sql("select status from uploads where id = :id").param("id", upload).query(String.class).single())) {
             throw new Problem(409, "This upload is already being processed. Start a new one");
+        }
+        if (files.size() + db.sql("select count(*) from upload_files where upload_id = :id").param("id", upload).query(Long.class).single() > MOST_FILES) {
+            throw new Problem(400, "One upload can have up to " + MOST_FILES + " files. Send the rest as another upload");
         }
         List<Refused> refused = new ArrayList<>();
         for (int i = 0; i < files.size(); i++) {
@@ -93,7 +114,7 @@ public class Intake {
                 Checked c = cases.check(f);
                 db.sql("""
                         insert into upload_files (id, upload_id, folder, file_name, sha256, size_bytes, pages, content, original, original_kind)
-                        values (:id,:u,:folder,:n,:sha,:size,:p,:content,:original,:kind)""")
+                        values (:id,:u,:folder,:n,:sha,:size,:p,:content,:original,:kind) on conflict do nothing""")
                         .param("id", UUID.randomUUID()).param("u", upload).param("folder", folders == null ? null : folders.get(i), Types.VARCHAR)
                         .param("n", f.name()).param("sha", Hashes.sha256(f.content())).param("size", f.content().length).param("p", c.pages())
                         .param("content", c.pdf()).param("original", c.converted() == null ? null : f.content(), Types.BINARY)
@@ -113,26 +134,69 @@ public class Intake {
     }
 
     private void sort(UUID upload) {
-        List<UUID> files = db.sql("select id from upload_files where upload_id = :u and not seen order by position").param("u", upload).query(UUID.class).list();
-        boolean deep = db.sql("select deep_read from uploads where id = :u").param("u", upload).query(Boolean.class).single();
-        AtomicInteger left = new AtomicInteger(files.size());
-        if (files.isEmpty()) finish(upload);
-        for (UUID file : files) {
-            workers.submit(() -> {
-                look(file, deep);
-                if (left.decrementAndGet() == 0) finish(upload);
-            });
+        try {
+            List<UUID> files = db.sql("select id from upload_files where upload_id = :u and not seen order by position").param("u", upload).query(UUID.class).list();
+            if (files.isEmpty()) {
+                finish(upload);
+                return;
+            }
+            boolean deep = db.sql("select deep_read from uploads where id = :u").param("u", upload).query(Boolean.class).single();
+            AtomicInteger left = new AtomicInteger(files.size());
+            AtomicBoolean gone = new AtomicBoolean();
+            for (UUID file : files) {
+                workers.execute(() -> {
+                    try {
+                        look(file, deep);
+                    } catch (Throwable e) { // What was read could not be saved. The next file still gets its turn.
+                        log.error("File {} of upload {} is looked at again later", file, upload, e);
+                        gone.set(true);
+                    }
+                    if (left.decrementAndGet() > 0) return;
+                    if (gone.get()) later(upload);
+                    else finish(upload);
+                });
+            }
+        } catch (RejectedExecutionException e) {
+            log.info("The app is stopping. The upload goes on after the next start");
+        } catch (RuntimeException e) {
+            log.error("Upload {} could not be sorted", upload, e);
+            later(upload);
         }
     }
 
+    /** Uploads that stopped because the database was gone, and how often. */
+    private final Map<UUID, Integer> retries = new ConcurrentHashMap<>();
+    private final Set<UUID> waiting = ConcurrentHashMap.newKeySet();
+
+    private void later(UUID upload) {
+        if (retries.merge(upload, 1, Integer::sum) < MOST_RETRIES || !fail(upload)) waiting.add(upload);
+        else retries.remove(upload);
+    }
+
+    /** @return false when not even that could be saved */
+    private boolean fail(UUID upload) {
+        try {
+            db.sql("update uploads set status = 'FAILED' where id = :u and status = 'SORTING'").param("u", upload).update();
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Only the files that were not read yet are read then. */
+    @Scheduled(initialDelay = 30, fixedDelay = 30, timeUnit = TimeUnit.SECONDS)
+    void goOn() {
+        for (UUID upload : List.copyOf(waiting)) if (waiting.remove(upload)) sort(upload);
+    }
+
     private void look(UUID file, boolean deep) {
+        var found = db.sql("update upload_files set tries = tries + 1 where id = :f returning id, file_name, content, original_kind, tries").param("f", file).query(Waiting.class).optional();
+        if (found.isEmpty()) return; // the demo data was reset
+        Waiting w = found.get();
         ReadResult read = null;
         try {
-            var found = db.sql("select id, file_name, content, original_kind from upload_files where id = :f").param("f", file).query(Waiting.class).optional();
-            if (found.isEmpty()) return; // the demo data was reset
-            Waiting w = found.get();
-            read = reader.readEarly(new InputFile(w.fileName(), w.content(), w.originalKind() != null), deep);
-        } catch (Exception e) {
+            if (w.tries() <= MOST_TRIES) read = reader.readEarly(new InputFile(w.fileName(), w.content(), w.originalKind() != null), deep);
+        } catch (Throwable e) { // Also a full memory
             // It gets a case of its own, where the same error is shown together with "Run again".
             log.warn("File {} could not be read while sorting", file, e);
         }
@@ -144,11 +208,10 @@ public class Intake {
         try {
             List<UUID> runs = tx.execute(t -> makeCases(upload));
             runs.forEach(pipeline::submit);
-        } catch (RejectedExecutionException e) {
-            log.info("The app is stopping. The upload goes on after the next start");
+            retries.remove(upload);
         } catch (RuntimeException e) {
             log.error("Upload {} could not be sorted", upload, e);
-            db.sql("update uploads set status = 'FAILED' where id = :u").param("u", upload).update();
+            if (DatabaseConfig.gone(e) || !fail(upload)) later(upload);
         }
     }
 

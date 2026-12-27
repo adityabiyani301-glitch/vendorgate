@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** Decides whether two business names are the same, nearly the same, or different. Works for any alphabet. */
 public final class Names {
@@ -99,6 +100,24 @@ public final class Names {
         return t.trim();
     }
 
+    private static final Set<String> FORMS = Set.of("PRIVATE", "LIMITED", "LLP", "LLC", "INC", "INCORPORATED", "CORP", "CORPORATION", "COMPANY", "PLC", "GMBH", "AG", "KG", "UG",
+            "SARL", "SAS", "SA", "SL", "DE", "CV", "BV", "NV", "SRL", "SPA", "THE", "AND");
+    /** Cyrillic and Greek letters and digits that look like a Latin letter, and what they look like. */
+    private static final String SHAPES = "АВЕЅІЈКМНОРСТУХΑΒΕΖΗΙΚΜΝΟΡΤΥΧ01L", LIKE = "ABESIJKMHOPCTYXABEZHIKMNOPTYXOII";
+
+    /** What a name looks like at a quick glance, without its legal form. Empty when there is hardly anything to compare. */
+    public static String looks(String name) {
+        StringBuilder out = new StringBuilder();
+        for (String word : normalise(name).split(" ")) {
+            if (FORMS.contains(word)) continue;
+            for (int i = 0; i < word.length(); i++) {
+                int at = SHAPES.indexOf(word.charAt(i));
+                out.append(at < 0 ? word.charAt(i) : LIKE.charAt(at));
+            }
+        }
+        return out.length() < 4 ? "" : out.toString();
+    }
+
     static double similarity(String a, String b) {
         int max = Math.max(a.length(), b.length());
         return max == 0 ? 1 : 1 - (double) distance(a, b) / max;
@@ -134,9 +153,25 @@ public final class Names {
     private static String without(String address, String... regions) {
         String s = address.strip();
         for (int i = 0; i < 2; i++) {
-            for (String r : regions) if (r != null) s = s.replaceFirst("(?iu)[,\\s]+" + java.util.regex.Pattern.quote(r) + "[.\\s]*$", "");
+            for (String r : regions) if (r != null) s = withoutEnd(s, r);
         }
         return s;
+    }
+
+    /** "12 MG Road, Pune, Maharashtra." without ", Maharashtra.". Letter by letter, because a search pattern gives up on a very long address. */
+    private static String withoutEnd(String s, String region) {
+        String r = region.substring(0, endOf(region, region.length(), ". "));
+        int end = endOf(s, s.length(), ". "), start = end - r.length();
+        if (r.isBlank() || start < 1 || !s.regionMatches(true, start, r, 0, r.length())) return s;
+        int before = endOf(s, start, ", ");
+        return before == start ? s : s.substring(0, before);
+    }
+
+    /** Where the text ends when these signs and all spaces before that place are left out. */
+    private static int endOf(String s, int from, String signs) {
+        int end = from;
+        while (end > 0 && (signs.indexOf(s.charAt(end - 1)) >= 0 || Character.isWhitespace(s.charAt(end - 1)))) end--;
+        return end;
     }
 
     /**

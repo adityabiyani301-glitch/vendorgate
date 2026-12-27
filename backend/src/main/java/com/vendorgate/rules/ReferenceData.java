@@ -30,6 +30,19 @@ public interface ReferenceData {
         return List.of();
     }
 
+    /** A vendor whose legal or trading name looks like one of these on paper. */
+    default Optional<Vendor> vendorNamedLike(List<String> names) {
+        return Optional.empty();
+    }
+
+    /** A phone number or email address that a vendor had until lately. Field is "phone" or "email". */
+    record Earlier(String field, String value, String until) {}
+
+    /** What was on file before somebody changed it. Whoever did that may also be behind the next change. */
+    default List<Earlier> earlierContacts(Vendor v) {
+        return List.of();
+    }
+
     /** The vendor we already work with that this submission is about. */
     default Optional<Vendor> known(Packet p) {
         if (p.foreign()) {

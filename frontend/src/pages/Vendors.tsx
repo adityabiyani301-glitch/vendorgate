@@ -9,7 +9,7 @@ interface Change { changedAt: string; field: string; oldValue: string | null; ne
 export default function Vendors() {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<VendorRow | null>(null)
-  const { data, error } = useLoad<VendorRow[]>(`/api/vendors?q=${encodeURIComponent(q)}`, () => 5000)
+  const { data, error } = useLoad<VendorRow[]>(`/api/vendors?${new URLSearchParams({ q })}`, () => 5000)
   return (
     <>
       <header className="page"><div><h1>Vendors</h1><p>Businesses we already work with. New submissions are compared with these records. All of them are made up.</p></div></header>

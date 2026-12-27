@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useRef } from 'react'
+import { Component, StrictMode, useEffect, useRef, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { BookOpenCheck, Building2, LayoutDashboard, Mail, ScanEye, Upload } from 'lucide-react'
@@ -25,8 +25,23 @@ function useFreshSite() {
   }, [data, pathname])
 }
 
+/** Without this, one mistake on a page leaves nothing but a white screen. */
+class Safe extends Component<{ children: ReactNode }, { broken: boolean }> {
+  state = { broken: false }
+  static getDerivedStateFromError() {
+    return { broken: true }
+  }
+  render() {
+    return !this.state.broken ? this.props.children : (
+      <div className="empty"><h1>This page could not be shown</h1><p>Nothing is lost. Load the page again, or open another one.</p>
+        <button className="primary" onClick={() => window.location.reload()}>Load again</button></div>
+    )
+  }
+}
+
 function Shell() {
   useFreshSite()
+  const { pathname } = useLocation()
   const { data } = useLoad<AppStatus>('/api/status', () => 10000)
   const items = [
     ['/', 'Dashboard', LayoutDashboard], ['/new', 'New submission', Upload],
@@ -47,7 +62,7 @@ function Shell() {
           </div>
         )}
       </nav>
-      <main><Outlet /></main>
+      <main><Safe key={pathname}><Outlet /></Safe></main>
     </div>
   )
 }
@@ -56,7 +71,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <Routes>
-        <Route path="/respond/:token" element={<Respond />} />
+        <Route path="/respond/:token" element={<Safe><Respond /></Safe>} />
         <Route element={<Shell />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/new" element={<NewSubmission />} />

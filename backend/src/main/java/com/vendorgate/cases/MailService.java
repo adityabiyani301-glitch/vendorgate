@@ -48,11 +48,9 @@ public class MailService {
      */
     public Message compose(String ref, String token, String name, String formEmail, Vendor onFile, Original original, Decision d,
                            List<Finding> findings, String reason) {
-        // A match on the name or bank account alone could be another business, so it is not enough to write to them.
-        boolean sure = original != null && List.of("PAN", "GSTIN", "tax number").contains(original.matchedBy()) && original.vendor().email() != null;
-        String to = onFile != null ? onFile.email() : sure ? original.vendor().email()
+        String to = onFile != null ? onFile.email() : sure(original) ? original.vendor().email()
                 : TaxIds.isEmail(formEmail) ? formEmail.trim() : null;
-        String hello = hello(name);
+        String hello = hello(greeted(name, onFile, original));
         List<String> asks = messages(findings, f -> true);
         boolean bankChange = findings.stream().anyMatch(f -> f.code().equals("BANK_DETAILS_CHANGED"));
         String end = end(ref);
@@ -60,7 +58,7 @@ public class MailService {
         if (d.status() == Status.APPROVED) {
             return onFile != null
                     ? new Message("APPROVED", to, "Your new details are saved (" + ref + ")", hello
-                            + "Your updated details have been checked and saved." + taken(findings) + end)
+                            + "Your updated details have been checked and saved. If you did not ask for this, please call your usual contact in our team straight away." + taken(findings) + end)
                     : new Message("APPROVED", to, "Onboarding successful: you are now an approved vendor (" + ref + ")", hello
                             + "Welcome. We have checked your documents, your onboarding is complete and you are now an approved vendor. "
                             + "You do not need to do anything else." + taken(findings) + end);
@@ -80,14 +78,16 @@ public class MailService {
                     + "Thank you. We have your registration and a colleague is checking it. " + checking(findings)
                     + "\n\nWe do not need anything more from you now. We will write to you as soon as this is done." + end);
         }
+        // Whoever is on file has to hear about it when somebody else asks in their name.
+        String changes = changes(findings);
         return new Message("INFO_NEEDED", to, "We need something from you to finish your registration (" + ref + ")", hello
-                + "Thank you for registering. Before we can finish, we need the following:\n\n" + bullets(asks) + spelling(findings) + "\n\n" + SOON + sendHere(token) + end);
+                + (changes == null ? "Thank you for registering. " : changes + "\n\n") + "Before we can finish, we need the following:\n\n" + bullets(asks) + spelling(findings) + "\n\n" + SOON + sendHere(token) + end);
     }
 
     /** Not worth an email of its own, but a vendor who corrects the form anyway can put these right as well. */
     private static String spelling(List<Finding> findings) {
         List<String> words = findings.stream().filter(f -> f.code().equals("SPELLING")).flatMap(f -> f.evidence().stream())
-                .map(e -> e.source() + ": " + e.value().replace("  ->  ", ", perhaps it should be ")).toList();
+                .map(e -> withoutLinks(e.source() + ": " + e.value().replace("  ->  ", ", perhaps it should be "))).toList();
         return words.isEmpty() ? "" : "\n\nWhile you are at it, please also check the spelling:\n\n" + bullets(words);
     }
 
@@ -95,7 +95,7 @@ public class MailService {
     public Message reminder(String ref, String token, String name, String to, List<String> asks, int number) {
         return new Message("REMINDER", to, "Reminder " + number + ": we are still waiting for your documents (" + ref + ")", hello(name)
                 + "We have not heard from you yet. To finish your registration, we still need the following:\n\n"
-                + bullets(asks) + "\n\n" + SOON + sendHere(token)
+                + bullets(asks.stream().map(MailService::withoutLinks).toList()) + "\n\n" + SOON + sendHere(token)
                 + "\n\nIf you have just sent it, you can ignore this message." + end(ref));
     }
 
@@ -116,14 +116,18 @@ public class MailService {
                 + (fixes.isEmpty() ? "" : "\n\nYou can apply again with a new registration. Please correct this first:\n\n" + bullets(fixes));
     }
 
+    /** The details that a vendor on file wants to have changed, or null. */
+    private static String changes(List<Finding> findings) {
+        return findings.stream().filter(f -> f.code().equals("VENDOR_DETAILS_CHANGED")).findFirst().map(f -> "You asked us to change these details, and we are confirming them first: "
+                + String.join(", ", f.evidence().stream().map(Evidence::source).toList())
+                + ". If you did not ask for this, please call your usual contact in our team straight away.").orElse(null);
+    }
+
     /** What a colleague is looking at, in words that do not reveal a fraud check. */
     private static String checking(List<Finding> findings) {
+        String changes = changes(findings);
+        if (changes != null) return changes;
         for (Finding f : findings) {
-            if (f.code().equals("VENDOR_DETAILS_CHANGED")) {
-                return "You asked us to change these details, and we are confirming them first: "
-                        + String.join(", ", f.evidence().stream().map(Evidence::source).toList())
-                        + ". If you did not ask for this, please call your usual contact in our team straight away.";
-            }
             if (f.code().equals("MANUAL_READ_NEEDED")) return "A person is reading your documents. You do not need to send anything now.";
             if (f.code().equals(RuleEngine.NEW_BUSINESS)) return "Your documents are complete. You are new to us, so we first confirm your tax registration and your bank account.";
         }
@@ -131,15 +135,36 @@ public class MailService {
     }
 
     private static List<String> messages(List<Finding> findings, Predicate<Finding> which) {
-        return findings.stream().filter(which).map(Finding::vendorMessage).filter(Objects::nonNull).distinct().toList();
+        return findings.stream().filter(which).map(Finding::vendorMessage).filter(Objects::nonNull).map(MailService::withoutLinks).distinct().toList();
     }
 
     private static String bullets(List<String> lines) {
         return String.join("\n", lines.stream().map(a -> "  - " + a).toList());
     }
 
+    /** A match on the name or bank account alone could be another business, so it is not enough to write to them. */
+    private static boolean sure(Original original) {
+        return original != null && List.of("PAN", "GSTIN", "tax number").contains(original.matchedBy()) && original.vendor().email() != null;
+    }
+
+    /** The name in the greeting. Whoever is on file is greeted with the name on file, because the form may come from a stranger. */
+    static String greeted(String onForm, Vendor onFile, Original original) {
+        return onFile != null ? onFile.legalName() : sure(original) ? original.vendor().legalName() : onForm;
+    }
+
+    /** What an email program would turn into a link: with http, with www, or the usual endings. */
+    private static final Pattern LINK = Pattern.compile("(?iu)(?:[a-z][a-z0-9+.-]*:/|www\\.)\\S*|(?<![\\p{L}\\p{N}@.-])(?:[\\p{L}\\p{N}-]+\\.)+"
+            + "(?:com|net|org|info|biz|io|app|xyz|top|site|online|shop|link|click|live|in|co|me|ru|cn|example)\\b(?:[/?#:]\\S*)?");
+    private static final Pattern PHONE = Pattern.compile("\\d{5}");
+
+    /** Our mails go out in our name, and words from the papers can be in them. So the only links are the ones we add ourselves. */
+    static String withoutLinks(String text) {
+        return LINK.matcher(text).replaceAll("[link removed]");
+    }
+
     private static String hello(String name) {
-        return "Hello" + (name == null ? "" : " " + name) + ",\n\n";
+        boolean looksLikeOne = name != null && name.length() <= 120 && !name.contains("@") && !LINK.matcher(name).find() && !PHONE.matcher(name).find();
+        return "Hello" + (looksLikeOne ? " " + name : "") + ",\n\n";
     }
 
     private String sendHere(String token) {
@@ -165,6 +190,14 @@ public class MailService {
     static String whereItWent(String to) {
         return to == null ? "No valid email address was given, so someone has to contact the vendor another way"
                 : hasMailbox(to) ? "Delivered to the synthetic mailbox" : "This is not a made-up address, so nothing was sent to it";
+    }
+
+    /** True when the vendor got exactly this email, and nothing else since then. */
+    boolean alreadyThere(UUID caseId, Message m) {
+        return db.sql("""
+                select exists (select 1 from emails where case_id = :c and to_address = :t and subject = :s and body = :b and status <> 'RECORDED'
+                  and created_at > coalesce((select max(created_at) from emails where case_id = :c and (subject <> :s or body <> :b)), '-infinity'))""")
+                .param("c", caseId).param("t", m.to(), Types.VARCHAR).param("s", m.subject()).param("b", m.body()).query(Boolean.class).single();
     }
 
     /**

@@ -5,10 +5,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.vendorgate.cases.CaseService;
 import com.vendorgate.cases.CaseService.Upload;
 import com.vendorgate.docs.AiReader;
+import com.vendorgate.docs.Hashes;
 import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.DocType;
 import com.vendorgate.model.Model.Finding;
+import com.vendorgate.model.Model.Look;
 import com.vendorgate.rules.RuleEngine;
+import com.vendorgate.synth.TestPacket;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -17,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.junit.jupiter.api.Test;
@@ -38,10 +42,12 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest(properties = {"app.workers=4", "app.ai.api-key="})
 class AbroadTest {
-    private static final JsonNode ANSWERS = answers();
+    private static final JsonNode ANSWERS = json("/abroad-answers.json");
+    /** Where Gemini saw the signature and the stamp on these forms, in thousandths of the page. */
+    private static final JsonNode MARKS = json("/foreign-marks.json");
 
-    private static JsonNode answers() {
-        try (InputStream in = AbroadTest.class.getResourceAsStream("/abroad-answers.json")) {
+    private static JsonNode json(String name) {
+        try (InputStream in = AbroadTest.class.getResourceAsStream(name)) {
             return JsonMapper.builder().build().readTree(in);
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -87,8 +93,20 @@ class AbroadTest {
                 }
 
                 @Override
-                public Map<String, double[]> findMarks(byte[] pdf, int page) {
-                    return Map.of("signed", new double[] {0.6, 0.1, 0.7, 0.35}, "stamped", new double[] {0.6, 0.5, 0.7, 0.8});
+                public Look inspect(String fileName, byte[] pdf, int pages) throws Unavailable {
+                    return TestPacket.sameAgain(fileName, read(fileName, pdf));
+                }
+
+                @Override
+                public Map<String, double[]> findMarks(byte[] pdf, int page) throws Unavailable {
+                    JsonNode known = MARKS.path(Hashes.sha256(pdf));
+                    if (known.path("page").asInt() != page) throw new Unavailable("no places known for this page");
+                    Map<String, double[]> places = new LinkedHashMap<>();
+                    for (String mark : List.of("signed", "stamped")) {
+                        JsonNode box = known.path(mark);
+                        if (box.isArray()) places.put(mark, IntStream.range(0, 4).mapToDouble(i -> box.get(i).asDouble() / 1000).toArray());
+                    }
+                    return places;
                 }
             };
         }
