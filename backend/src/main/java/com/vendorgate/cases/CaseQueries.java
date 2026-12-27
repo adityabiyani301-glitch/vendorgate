@@ -169,14 +169,18 @@ public class CaseQueries {
         out.put("files", db.sql("""
                 select id, round, file_name as "fileName", size_bytes as "size", pages, uploaded_at as "uploadedAt", original_kind as "originalKind"
                 from case_files where case_id = :id order by round, uploaded_at, file_name""").param("id", id).query().listOfRows());
-        out.put("emails", db.sql("""
+        List<Map<String, Object>> emails = db.sql("""
                 select id, kind, to_address as "to", subject, body, status, detail, created_at as "createdAt", copy_status as "copyStatus",
                        copy_to as "copyTo", copy_sent_at as "copySentAt", copy_next as "copyNext", copy_problem as "copyProblem"
-                from emails where case_id = :id order by created_at desc""").param("id", id).query().listOfRows());
+                from emails where case_id = :id order by created_at desc""").param("id", id).query().listOfRows();
+        emails.forEach(InboxCopies::hide);
+        out.put("emails", emails);
         out.put("reminders", reminders.forCase(id));
         out.put("vendorSeenAt", db.sql("select vendor_seen_at from cases where id = :c").param("c", id).query().singleRow().get("vendor_seen_at"));
-        out.put("audit", db.sql("select id, at, actor, action, detail from audit_log where case_id = :id order by id")
-                .param("id", id).query().listOfRows());
+        List<Map<String, Object>> audit = db.sql("select id, at, actor, action, detail from audit_log where case_id = :id order by id")
+                .param("id", id).query().listOfRows();
+        audit.stream().filter(a -> a.get("action").toString().startsWith("EMAIL_COPY_")).forEach(InboxCopies::hide);
+        out.put("audit", audit);
 
         Packet p = cases.packet(id);
         Vendor known = reference.known(p).orElse(null);

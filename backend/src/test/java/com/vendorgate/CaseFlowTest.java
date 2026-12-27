@@ -967,7 +967,7 @@ class CaseFlowTest {
             // The vendor's mailbox inside the app has all of them at once.
             JsonNode inbox = get("/api/mailboxes/messages?address=accounts@vendor.example").path("rows");
             assertThat(inbox).hasSize(3);
-            assertThat(inbox.get(2).get("detail").asString()).isEqualTo("Delivered to the synthetic mailbox. A no-reply copy was sent to me@demo.test");
+            assertThat(inbox.get(2).get("detail").asString()).isEqualTo("Delivered to the synthetic mailbox. A no-reply copy was sent to m**@demo.test");
             assertThat(get("/api/mailboxes/messages").toString()).contains("was not sent yet and is tried again. Brevo answered with error 402");
 
             // The next day.

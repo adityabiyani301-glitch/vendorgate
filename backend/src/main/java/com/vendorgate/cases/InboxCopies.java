@@ -19,6 +19,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -70,6 +72,28 @@ public class InboxCopies {
 
     public String inbox() {
         return on() ? config.redirectTo().strip() : null;
+    }
+
+    /** What stands in front of an @. */
+    private static final Pattern NAME = Pattern.compile("[^\\s\"<>(),:;@]+(?=@)");
+
+    /** Your own address is private and only the email service needs it. Everybody else sees ra**ku**rs**205@demo.test. */
+    public static String hidden(String text) {
+        return text == null ? null : NAME.matcher(text).replaceAll(m -> Matcher.quoteReplacement(stars(m.group())));
+    }
+
+    /** Two letters, two stars, and so on. A number at the end stays. */
+    private static String stars(String name) {
+        int number = name.length();
+        while (number > 0 && name.length() - number < 3 && Character.isDigit(name.charAt(number - 1))) number--;
+        // Of a short name nothing would be hidden that way.
+        if (number < 3) return name.substring(0, name.length() > 1 ? 1 : 0) + "**";
+        return name.substring(0, number).replaceAll("(..)..?", "$1**") + name.substring(number);
+    }
+
+    /** The database keeps the address as it is. What the website and the reports get about a copy goes through here. */
+    public static void hide(Map<String, Object> row) {
+        for (String field : List.of("copyTo", "detail")) row.computeIfPresent(field, (f, words) -> hidden(words.toString()));
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -188,7 +212,7 @@ public class InboxCopies {
                        min(copy_next) filter (where copy_status = 'WAITING' and copy_problem is not null) as "nextTry",
                        (array_agg(copy_problem order by copy_next) filter (where copy_status = 'WAITING' and copy_problem is not null))[1] as "problem"
                 from emails""").query().singleRow());
-        out.put("address", inbox());
+        out.put("address", hidden(inbox()));
         return out;
     }
 
@@ -209,7 +233,8 @@ public class InboxCopies {
             String why, code;
             try {
                 var answer = json.readTree(r.body());
-                why = answer.path("message").asString("");
+                // It can name your address when it complains.
+                why = hidden(answer.path("message").asString(""));
                 code = answer.path("code").asString("");
             } catch (RuntimeException e) {
                 why = code = "";

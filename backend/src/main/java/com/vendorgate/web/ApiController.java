@@ -378,6 +378,7 @@ public class ApiController {
                        e.copy_sent_at as "copySentAt", e.copy_next as "copyNext", e.copy_problem as "copyProblem\"""" + which
                 + " order by e.created_at desc, e.id limit :size", address, q, batch).param("size", Math.clamp(size, 1, 2000)).query().listOfRows();
         rows.forEach(m -> m.put("from", MailService.FROM));
+        rows.forEach(InboxCopies::hide);
         return Map.of("total", total, "rows", rows);
     }
 
