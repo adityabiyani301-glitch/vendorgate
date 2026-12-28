@@ -14,6 +14,16 @@ For testing by hand, **New submission** has two downloads, each with a checklist
 - 391 right, wrong and incomplete submissions of Indian businesses. Folder `10-not-in-our-database` has 42 of businesses that are in no record, each with a different mistake. Folder `11-strange-layouts` has a letter, a chat, a handwritten sheet, a poster, a photo taken upside down and other papers that look nothing like a form.
 - 58 submissions in German, French, Spanish, Chinese, Hindi, Italian and English, in 12 form designs, as PDF, scan, phone photo, PNG and Word. These all need AI.
 
+## Try a sample
+
+**New submission** has a button for each of these. One click sends the papers of a made-up vendor through the same process as an upload.
+
+- Samples 01, 02, 03 and 05, and a batch of five vendors in one upload (01, 02, 05, 06 and 07).
+- Twelve edge cases, one for each kind of folder in the test cases: a half-empty form, an ID with a wrong digit, a look-alike email address, a cancelled registration, a grainy scan, four loose files, a locked file, a signature of somebody else, a company from China, a company nobody knows, an email instead of a form, and a note to the computer.
+
+The descriptions do not give the result away. The samples need no key and cost no AI call: the answers of the AI were saved beforehand, and the case says "Read from saved result". Everything after the reading runs live.
+The same button always gives the same result. For that, the vendor record that its last run has added is cleared before the next one, and nothing else. Cases, emails and audit entries stay, and both cases get an audit entry about it.
+
 ## Uploading
 
 **New submission** has three ways:
@@ -33,9 +43,9 @@ For bulk and folder uploads, all files are read first and then sorted by vendor.
 3. **Check nothing is missing**: documents, fields, signature, declaration. A detail that is blank on the form is taken from the document that proves it: PAN from the PAN record, GSTIN, state and business type from the GST certificate, the tax number from the tax document, account number and IFSC from the cheque or bank letter, name and address from the registration papers. The report says where it came from. The vendor is asked only for what no document shows. Contact person, email, phone, signature and declaration must be on the form.
 4. **Check every value**: ID formats and check characters, phone and email, dates that do not exist or lie in the future, PIN code and state, IFSC and bank, business type and name, placeholders such as "N/A", details crossed out by hand, misspelt words, totals on invoices, expired certificates.
 5. **Compare the documents** with each other, including the PAN and state inside the GSTIN. A difference is explained, for example "digits 6 and 7 are swapped".
-6. **Check our records**: original details of the business, tax registry, bank confirmation, blocklist, existing vendors. A person can fetch the original details with one click and sees every box that is missing or different.
+6. **Check our records**: original details of the business, tax registry, bank confirmation, blocklist, existing vendors, and the other vendors in the same upload. A person can fetch the original details with one click and sees every box that is missing or different.
 7. **Decide** with fixed rules.
-8. **Tell the vendor** by email, with a link to send what is missing. The link only takes files while something is asked for. Every mail, for one vendor or a bulk upload, is saved in the database and listed on the **Mailboxes** page, also when no address is known. With an email service set up, a copy of each one goes to one real inbox of your own, one after the other. The website and the reports only show that address with stars, such as `ra**ku**rs**205@demo.test`. When the service refuses, for example because its daily limit is reached, the copies wait and follow by themselves. A vendor who does not react gets reminders (`REMINDER_AFTER`, `REMINDER_MAX`), then a person takes over. When the same papers are only checked again, the vendor does not get the same email a second time. If no email can reach the vendor, a person takes over after the same waiting time. An approved vendor gets a success email.
+8. **Tell the vendor** by email, with a link to send what is missing. The link only takes files while something is asked for. Every mail, for one vendor or a bulk upload, is saved in the database and listed on the **Mailboxes** page, also when no address is known. With an email service set up, a copy of each one goes to one real inbox of your own, one after the other. The website and the reports only show that address with stars, such as `ra**ku**rs**205@demo.test`. When the service refuses, for example because its daily limit is reached, the copies wait and follow by themselves. A vendor who does not react gets reminders (`REMINDER_AFTER`, `REMINDER_MAX`), then a person takes over. The list and the case show how long a vendor has been waiting, and the button **Send reminder** sends the next reminder at once. It counts as one of them, and the time to the next one starts again. When the same papers are only checked again, the vendor does not get the same email a second time. If no email can reach the vendor, a person takes over after the same waiting time. An approved vendor gets a success email.
 
 A step that has nothing to compare is shown in grey and says why. It is never shown as passed.
 
@@ -100,6 +110,6 @@ When a Gemini model has no calls left or is overloaded, a backup model takes ove
 - `backend` Java and Spring Boot. Rules are in `rules/RuleEngine.java`.
 - `frontend` React website.
 - `database/queries.sql` ready-made queries for DBeaver. The tables themselves are created by the files in `backend/src/main/resources/db/migration`, and the made-up vendors are filled in at the first start.
-- `sample-maker` creates the foreign test documents with the records that belong to them, and the strange layouts (`strange.mjs`). It needs Chrome and Microsoft Word. The app itself does not need it.
+- `sample-maker` creates the foreign test documents with the records that belong to them, and the strange layouts (`strange.mjs`). It needs Chrome and Microsoft Word. The app itself does not need it. `samples.mjs` and `Numbered.java` make the papers for **Try a sample**, together with `SampleMaker.java` in the tests. After a change to those papers or to the questions for the AI, `RecordSamples.java` in the tests has to read them once more. It says how.
 - `Dockerfile`, `render.yaml` for putting it online.
 - `.env.example` lists the settings. Copy it to `.env` and fill in your keys there. `.env` never goes to GitHub.

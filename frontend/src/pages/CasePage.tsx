@@ -4,10 +4,11 @@ import {
   AlertTriangle, ArrowLeft, Check, Circle, CircleX, Database, Download, Loader, Minus, Pencil, RotateCw, ScanSearch, Split, UserRoundSearch, Info,
 } from 'lucide-react'
 import { call, duration, post, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Outcome, type Sheet, type Stage } from '../api'
-import { CopyNote, DropZone, EmailBody, ErrorNote, sizeProblem, StatusBadge, useReviewer, vendorMail } from '../ui'
+import { CopyNote, DropZone, EmailBody, ErrorNote, RemindButton, sizeProblem, StatusBadge, useReviewer, vendorMail, WaitingFor } from '../ui'
 import { AllDetails, Counts } from './AllDetails'
 
 const TABS = ['Checks', 'All details', 'Compare details', 'Emails', 'Audit trail'] as const
+const SAVED = 'Read from saved result'
 
 export default function CasePage() {
   const { id } = useParams()
@@ -24,6 +25,7 @@ export default function CasePage() {
   const open = c.status === 'PENDING' || c.status === 'FAILED'
   const has = (code: string) => run.findings.some((f) => f.code === code)
   const sorted = c.audit.findLast((a) => a.action === 'SORTED_BY_VENDOR')?.detail
+  const saved = run.read?.notes.find((n) => n.startsWith(SAVED))
 
   return (
     <>
@@ -44,8 +46,9 @@ export default function CasePage() {
           <h2>Live run</h2>
           <p className="soft small">{run.trigger === 'UPLOAD' ? 'First submission' : run.trigger === 'RESUBMISSION' ? `New files from ${run.actor}` : run.trigger === 'CORRECTION' ? `After corrections by ${run.actor}` : `Run again by ${run.actor}`}
             {run.finishedAt && `, took ${duration(run.startedAt, run.finishedAt)}`}</p>
+          {saved && <p className="saved small"><b>{SAVED}</b>{saved.slice(SAVED.length)}</p>}
           <ol>{run.stages.map((s) => <StageItem key={s.code} s={s} />)}</ol>
-          {run.read?.notes.map((n) => <p key={n} className="soft small">{n}</p>)}
+          {run.read?.notes.filter((n) => n !== saved).map((n) => <p key={n} className="soft small">{n}</p>)}
         </section>
 
         <div className="grow">
@@ -54,10 +57,11 @@ export default function CasePage() {
               <h2>{c.status === 'APPROVED' ? 'Approved' : c.status === 'REJECTED' ? 'Rejected' : c.status === 'FAILED' ? 'The process stopped' : c.owner === 'VENDOR' ? 'Waiting for the vendor' : 'A person needs to decide'}</h2>
               <p>{c.summary}</p>
               <p className="small">{c.status === 'PENDING' ? 'Held by' : 'Decided by'} {c.decidedBy === 'Rules' ? 'the fixed rules' : c.decidedBy ?? 'nobody yet'}</p>
+              {c.waitingSince && <div className="held"><WaitingFor c={c} brief={c.reminders?.reached} /><RemindButton id={c.id} remindedAt={c.remindedAt} onSent={reload} /></div>}
               {c.status === 'PENDING' && c.reminders && !c.reminders.reached && (
                 <p className="small">No email could reach this vendor, so there are no reminders. A person takes over after {when(c.reminders.nextAt)}.</p>)}
               {c.status === 'PENDING' && c.reminders?.reached && (
-                <p className="small">{c.reminders.sent} of {c.reminders.max} reminders sent.
+                <p className="small">{c.reminders.sent}{c.reminders.sent <= c.reminders.max && ` of ${c.reminders.max}`} reminders sent{c.remindedAt && `, the last ${when(c.remindedAt)}`}.
                   {c.reminders.sent < c.reminders.max ? ` The next one goes out after ${when(c.reminders.nextAt)}` : ` A person takes over after ${when(c.reminders.nextAt)}`} if the vendor does not react.
                   {c.vendorSeenAt && ` The link was last opened ${when(c.vendorSeenAt)}.`}</p>)}
             </section>)}
@@ -161,7 +165,7 @@ function Actions({ c, onDone, onEdit, several, call: toCall, manual, blocked }: 
           files.forEach((f) => body.append('files', f))
           return call(`/api/cases/${c.id}/files`, { method: 'POST', body })
         })} />
-        {c.sample && c.sample !== 'BANK_CHANGE' && c.sample !== 'DUPLICATE_VENDOR' && (
+        {c.sample && !/^(TRY|EDGE)-|^(BANK_CHANGE|DUPLICATE_VENDOR)$/.test(c.sample) && (
           <p className="small">For this sample, you can <a href={`/api/samples/${c.sample}/pdf?variant=${Number(c.files[0].fileName.match(/-(\d+)\.pdf$/)?.[1] ?? 1) - 1}&corrected=true`}>download a corrected file</a> to send back.</p>)}
       </details>
       <fieldset disabled={busy}>

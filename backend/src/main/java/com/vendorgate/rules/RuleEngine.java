@@ -29,6 +29,7 @@ import com.vendorgate.model.Model.TaxRecord;
 import com.vendorgate.model.Model.Vendor;
 import com.vendorgate.rules.Names.Match;
 import com.vendorgate.rules.ReferenceData.Earlier;
+import com.vendorgate.rules.ReferenceData.InUpload;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -662,6 +663,11 @@ public class RuleEngine {
     // --------------------------------------------------------------- database
 
     public List<Finding> database(Packet p, ReferenceData ref, List<Mark> marks) {
+        return database(p, ref, marks, List.of());
+    }
+
+    /** @param sameAccount other businesses of the same upload with the same bank account */
+    public List<Finding> database(Packet p, ReferenceData ref, List<Mark> marks, List<InUpload> sameAccount) {
         if (!p.has(REGISTRATION_FORM)) return withoutForm(p, ref);
         List<Finding> out = new ArrayList<>();
         boolean foreign = p.foreign();
@@ -670,6 +676,12 @@ public class RuleEngine {
         String legal = p.get(REGISTRATION_FORM, "legalName"), holder = p.get(REGISTRATION_FORM, "accountHolder");
 
         blocklist(p, out, ref, pan, account);
+        if (!sameAccount.isEmpty()) {
+            List<Evidence> who = new ArrayList<>(List.of(ev("This submission", legal), ev("Account", account)));
+            sameAccount.stream().limit(5).forEach(o -> who.add(ev("Case " + o.ref(), o.legalName())));
+            out.add(new Finding("ACCOUNT_SHARED_IN_UPLOAD", Group.DATABASE, Outcome.REVIEW, "Another vendor in the same upload has the same bank account",
+                    "Two businesses sharing one account can be a group company, or one person posing as two vendors. Look at both cases before you approve either of them.", who, null).about(REGISTRATION_FORM, "accountNumber"));
+        }
         Optional<Vendor> known = ref.known(p);
         // Numbers in the wrong boxes of the form do not make a business unknown or known. The certificates show the right ones.
         boolean nobodyKnows = !foreign && known.isEmpty() && nobodyKnows(ref, TaxIds.isPan(pan) ? pan : p.code(PAN_CARD, "pan"), TaxIds.gstinChecksumOk(gstin) ? gstin : p.code(GST_CERTIFICATE, "gstin"), account, ifsc);

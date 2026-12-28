@@ -2,3 +2,5 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 *.zip binary
+# The saved readings of the samples belong to these exact files
+*.pdf binary

@@ -5,10 +5,13 @@ export type Owner = 'VENDOR' | 'REVIEWER' | null
 export type Outcome = 'PASS' | 'NOTE' | 'VENDOR_ACTION' | 'REVIEW' | 'REJECT'
 export type StageStatus = 'WAITING' | 'RUNNING' | 'PASSED' | 'ATTENTION' | 'FAILED' | 'SKIPPED'
 
-export interface CaseRow {
+export interface CaseRow extends Waiting {
   id: string; ref: string; vendorName: string | null; status: Status; owner: Owner; summary: string | null
   batchId: string | null; round: number; decidedBy: string | null; createdAt: string; seconds: number | null; fileName: string | null
+  sample: string | null
 }
+/** Only while a case waits for the vendor. Otherwise all three are null. */
+export interface Waiting { waitingSince: string | null; remindersSent: number | null; remindedAt: string | null }
 export interface Finding {
   code: string; group: string; outcome: Outcome; title: string; explanation: string
   evidence: { source: string; value: string }[]; vendorMessage: string | null
@@ -40,7 +43,7 @@ export interface Email {
   /** The copy to your own inbox. Null when none was asked for. */
   copyStatus: 'WAITING' | 'SENT' | 'FAILED' | null; copyTo: string | null; copySentAt: string | null; copyNext: string | null; copyProblem: string | null
 }
-export interface CaseDetail {
+export interface CaseDetail extends Waiting {
   id: string; ref: string; vendorName: string | null; status: Status; owner: Owner; summary: string | null; decidedBy: string | null
   round: number; batchId: string | null; sample: string | null; createdAt: string
   runs: Run[]; comparison: CompareRow[]; missingDocuments: string[]; foreign: boolean
@@ -84,6 +87,8 @@ export interface AppStatus {
 export interface Sample {
   id: string; title: string; description: string; expected: Status; expectedOwner: Owner; scanned: boolean; variants: number
 }
+/** One button under "Try a sample". The result is not in here, so it cannot be shown by mistake. */
+export interface TrySample { code: string; group: 'NUMBERED' | 'BATCH' | 'EDGE'; title: string; description: string; files: number }
 export interface MailMessage extends Email { from: string; caseId: string; ref: string; vendorName: string | null; bulk: boolean }
 export interface InboxState { address: string | null; sent: number; sentToday: number; waiting: number; missing: number; nextTry: string | null; problem: string | null }
 /** The address "none" stands for the emails to vendors whose address nobody knows. */
@@ -199,6 +204,14 @@ export const when = (iso: string) =>
 export function duration(from: string | null, to: string | null) {
   if (!from || !to) return ''
   return seconds((new Date(to).getTime() - new Date(from).getTime()) / 1000)
+}
+
+/** "5 min", "2 h 5 min" or "3 days 4 h", for something that is going on since then. */
+export function since(iso: string) {
+  const minutes = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000)), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24)
+  if (minutes < 1) return 'less than a minute'
+  if (days > 0) return `${days} day${days === 1 ? '' : 's'}${hours % 24 ? ` ${hours % 24} h` : ''}`
+  return hours > 0 ? `${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ''}` : `${minutes} min`
 }
 
 export const howLong = (minutes: number) =>

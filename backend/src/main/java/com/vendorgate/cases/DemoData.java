@@ -35,7 +35,9 @@ public class DemoData {
         // Also fills in records that a newer version of the app has added. Nothing that is already there is changed.
         Long newest = db.queryForObject("select count(*) from applicant_records where pan = ?", Long.class, World.applicants().getLast().pan());
         if (newest == null || newest == 0 || count("specimens") == 0) records();
-        if (count("tax_registry_abroad") == 0) abroad();
+        if (count("tax_registry_abroad") == 0) add(Abroad.load());
+        Abroad samples = Abroad.ofSamples();
+        if (!db.queryForList("select record_code from applicant_records", String.class).containsAll(samples.applicants().stream().map(Abroad.Business::code).toList())) add(samples);
     }
 
     private long count(String table) {
@@ -92,7 +94,8 @@ public class DemoData {
         db.execute("alter sequence vendor_code_seq restart");
         vendors();
         records();
-        abroad();
+        add(Abroad.load());
+        add(Abroad.ofSamples());
         db.update("insert into audit_log (actor, action, detail) values ('System', 'DEMO_RESET', 'All demo data was put back to the start')");
     }
 
@@ -109,9 +112,8 @@ public class DemoData {
         for (int i = 0; i < row.length; i++) ps.setString(i + 1, row[i]);
     }
 
-    /** Businesses from other countries and in other languages, with what their own tax offices and banks say. */
-    private void abroad() {
-        Abroad all = Abroad.load();
+    /** Businesses that were made together with their documents, and what the tax offices and banks say about them. */
+    private void add(Abroad all) {
         businesses("vendors", "vendor_code", ", onboarded_at", ", now() - interval '200 days'", all.vendors());
         businesses("applicant_records", "record_code", "", "", all.applicants());
         for (Abroad.Tax t : all.taxRegistry()) {
@@ -129,6 +131,8 @@ public class DemoData {
         for (Abroad.Block b : all.blocklist()) {
             db.update("insert into blocklist (kind, value, reason) values (?,?,?) on conflict do nothing", b.kind(), b.value(), b.reason());
         }
+        if (all.signatories() == null) return;
+        for (Specimen s : drawn(all.signatories().stream())) db.update("insert into specimens (pan, kind, image) values (?,?,?) on conflict do nothing", s.pan(), s.kind().name(), s.png());
     }
 
     private void businesses(String table, String code, String moreColumns, String moreValues, List<Abroad.Business> all) {
@@ -146,11 +150,12 @@ public class DemoData {
 
     /** Drawing more than a thousand small pictures takes a moment, so it happens once and only when needed. */
     private synchronized List<Specimen> specimens() {
-        if (specimens == null) {
-            specimens = World.signatories().parallelStream().flatMap(pan -> Stream.of(Marks.Kind.values())
-                    .map(k -> new Specimen(pan, k, Marks.png(PacketFactory.specimen(k, pan))))).toList();
-        }
+        if (specimens == null) specimens = drawn(World.signatories().parallelStream());
         return specimens;
+    }
+
+    private static List<Specimen> drawn(Stream<String> pans) {
+        return pans.flatMap(pan -> Stream.of(Marks.Kind.values()).map(k -> new Specimen(pan, k, Marks.png(PacketFactory.specimen(k, pan))))).toList();
     }
 
     /** The original details of new applicants, and what the made-up tax office, banks and blocklist say. */

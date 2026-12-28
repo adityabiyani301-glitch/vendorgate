@@ -1,5 +1,6 @@
 package com.vendorgate.cases;
 
+import com.vendorgate.cases.CaseService.Problem;
 import com.vendorgate.config.AppProperties;
 import com.vendorgate.model.Model.Finding;
 import com.vendorgate.rules.Packet;
@@ -8,6 +9,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
@@ -19,7 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Asks again when a vendor does not react to a request for missing items. The clock restarts when the vendor opens
- * the link. After the last reminder the case goes to a person.
+ * the link, and with every reminder that a person sends. After the last reminder the case goes to a person.
  */
 @Service
 public class Reminders {
@@ -33,6 +35,18 @@ public class Reminders {
             from cases c join lateral (select * from emails where case_id = c.id order by created_at desc limit 1) e on true
             where c.status = 'PENDING' and e.kind in ('INFO_NEEDED', 'REMINDER')
               and not exists (select 1 from audit_log a where a.case_id = c.id and a.action in ('NO_RESPONSE', 'NOT_REACHED') and a.at > e.created_at)
+            """;
+
+    /**
+     * For a case "c" that waits for the vendor: since when, and which reminders have gone out in that time. Empty for
+     * every other case. An email that is the same as the last one is not sent twice, so the first one counts.
+     */
+    static final String SINCE = """
+            left join lateral (
+              select coalesce(i.asked_at, c.updated_at) as since, count(r.id) as sent, max(r.created_at) as reminded_at
+              from (select max(created_at) as asked_at from emails where case_id = c.id and kind = 'INFO_NEEDED') i
+              left join emails r on r.case_id = c.id and r.kind = 'REMINDER' and r.created_at > i.asked_at
+              where c.status = 'PENDING' and c.owner = 'VENDOR' group by i.asked_at) w on true
             """;
 
     /** @param reached false when the vendor never got the request, because no usable address is known */
@@ -114,14 +128,51 @@ public class Reminders {
                            || coalesce(summary, '') where id = :c""").param("n", String.valueOf(due.sent())).param("c", id).update();
             return true;
         }
-        List<String> asks = cases.findings(id).stream().map(Finding::vendorMessage).filter(Objects::nonNull).distinct().toList();
+        List<String> asks = asks(id);
         if (asks.isEmpty()) return false;
+        send(id, due.toAddress(), asks, due.sent() + 1, "System");
+        return true;
+    }
+
+    private List<String> asks(UUID id) {
+        return cases.findings(id).stream().map(Finding::vendorMessage).filter(Objects::nonNull).distinct().toList();
+    }
+
+    /** @return what happened, in words */
+    private String send(UUID id, String to, List<String> asks, int number, String who) {
         var c = db.sql("select ref, respond_token, vendor_name from cases where id = :c").param("c", id).query().singleRow();
         Packet p = cases.packet(id);
         String name = MailService.greeted((String) c.get("vendor_name"), reference.known(p).orElse(null), reference.original(p, id).orElse(null));
-        MailService.Message m = mail.reminder((String) c.get("ref"), (String) c.get("respond_token"), name, due.toAddress(), asks, due.sent() + 1);
-        pipeline.audit(id, "System", "EMAIL_REMINDER", mail.deliver(id, m));
-        return true;
+        String result = mail.deliver(id, mail.reminder((String) c.get("ref"), (String) c.get("respond_token"), name, to, asks, number));
+        pipeline.audit(id, who, "EMAIL_REMINDER", result);
+        return result;
+    }
+
+    /** So that a double click, or two people at the same time, do not send it twice. */
+    private static final int SECONDS_BETWEEN = 60;
+
+    /**
+     * The button "Send reminder". It writes the same email with the same link as the automatic reminders, to the same
+     * address, and also works when those are switched off. It counts as one of them.
+     *
+     * @return what happened, in words
+     */
+    public String sendNow(UUID id, String reviewer) {
+        String who = CaseService.person(reviewer);
+        return tx.execute(t -> {
+            var c = db.sql("select status, owner from cases where id = :c for update").param("c", id).query().listOfRows();
+            if (c.isEmpty()) throw new Problem(404, "This case does not exist");
+            List<String> asks = asks(id);
+            if (!"PENDING".equals(c.getFirst().get("status")) || !"VENDOR".equals(c.getFirst().get("owner")) || asks.isEmpty()) {
+                throw new Problem(409, "This case is not waiting for the vendor any more, so no reminder was sent");
+            }
+            var before = db.sql("select w.sent, w.reminded_at > now() - make_interval(secs => :s) as just_now from cases c " + SINCE + " where c.id = :c")
+                    .param("s", SECONDS_BETWEEN).param("c", id).query().singleRow();
+            if (Boolean.TRUE.equals(before.get("just_now"))) throw new Problem(409, "A reminder went out less than a minute ago");
+            String to = db.sql("select to_address from emails where case_id = :c and kind in ('INFO_NEEDED', 'REMINDER') order by created_at desc limit 1").param("c", id)
+                    .query((rs, i) -> Optional.ofNullable(rs.getString(1))).optional().flatMap(a -> a).orElse(null);
+            return send(id, to, asks, ((Number) before.get("sent")).intValue() + 1, who);
+        });
     }
 
     /** What the case page shows. Null when this case is not waiting for the vendor. */

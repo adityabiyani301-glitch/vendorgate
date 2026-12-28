@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Download, Play } from 'lucide-react'
-import { call, callAgain, useLoad, type AppStatus, type Sample } from '../api'
+import { call, callAgain, useLoad, type AppStatus, type Sample, type TrySample } from '../api'
 import { useChosen, type Mode } from '../chosen'
 import { FileList } from '../FileList'
 import { DropZone, ErrorNote, StatusBadge, folderOf, isAccepted, isTooLarge, pathOf, remember, remembered, sizeProblem } from '../ui'
@@ -39,6 +39,7 @@ export default function NewSubmission() {
   // More files than one vendor can send in one go have to be from several.
   const bulk = mode !== 'one' || files.length > (status?.maxFiles ?? 25)
   const samples = useLoad<Sample[]>('/api/samples')
+  const tries = useLoad<TrySample[]>('/api/try-samples')
 
   const add = (more: File[]) => {
     setError(null)
@@ -148,7 +149,14 @@ export default function NewSubmission() {
       </section>
 
       <header className="page sub">
-        <div><h2>Samples</h2><p>Made-up vendors, each showing one situation. They go through the same process as an upload.</p></div>
+        <div><h2>Try a sample</h2><p>One click sends the papers of a made-up vendor through the same process as an upload. What the AI read comes from a saved result, so it is the same every time. Every check after that runs live.</p></div></header>
+      <ErrorNote>{tries.error}</ErrorNote>
+      <div className="samples">{tries.data?.filter((t) => t.group !== 'EDGE').map((t) => <TryCard key={t.code} t={t} slow={slow} />)}</div>
+      <header className="page sub"><div><h3>Edge cases</h3><p>Twelve awkward ones, each of a different kind and each with a vendor of its own.</p></div></header>
+      <div className="samples">{tries.data?.filter((t) => t.group === 'EDGE').map((t) => <TryCard key={t.code} t={t} slow={slow} />)}</div>
+
+      <header className="page sub">
+        <div><h2>Samples with the expected result</h2><p>Made-up vendors, each showing one situation. They go through the same process as an upload.</p></div>
         <div className="row"><a className="button" href="/api/samples/pack.zip"><Download size={16} aria-hidden />Download these as 225 files</a>
           <a className="button primary" href="/api/samples/test-cases.zip"><Download size={16} aria-hidden />Download 390 test cases with a checklist</a>
           <a className="button primary" href="/api/samples/foreign-test-cases.zip"><Download size={16} aria-hidden />Download 58 foreign cases in 7 languages</a></div>
@@ -156,6 +164,33 @@ export default function NewSubmission() {
       <ErrorNote>{samples.error}</ErrorNote>
       <div className="samples">{samples.data?.map((s) => <SampleCard key={s.id} s={s} aiReady={status?.aiReady ?? true} slow={slow} />)}</div>
     </>
+  )
+}
+
+/** Says what to watch, and never what comes out. */
+function TryCard({ t, slow }: { t: TrySample; slow: boolean }) {
+  const go = useNavigate()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const run = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      if (t.group === 'BATCH') go(`/?batch=${(await call<{ batch: string }>('/api/try-samples/batch', { method: 'POST' })).batch}`)
+      else go(`/cases/${(await call<{ id: string }>(`/api/try-samples/${t.code}?stepMode=${slow}`, { method: 'POST' })).id}`)
+    } catch (e) {
+      setError((e as Error).message)
+      setBusy(false)
+    }
+  }
+  return (
+    <article className="card sample">
+      <h3>{t.group === 'NUMBERED' && <span className="code">{t.code.slice(-2)}</span>}{t.title}</h3>
+      <p>{t.description}</p>
+      {error && <p className="notice small" role="alert">{error}</p>}
+      <footer><button className="primary" onClick={run} disabled={busy}><Play size={15} aria-hidden />{busy ? 'Starting' : 'Try it'}</button>
+        {t.files > 1 && <span className="soft small">{t.files} files</span>}</footer>
+    </article>
   )
 }
 

@@ -146,6 +146,28 @@ public class DbReference implements ReferenceData {
                 .param("v", accountNumber).param("i", ifsc, Types.VARCHAR).query(Vendor.class).list();
     }
 
+    /**
+     * Other vendors of the same upload who want their money on the same bank account. None of them is in our records yet,
+     * so without this the first one would be approved. A second form of the same business is not another vendor.
+     */
+    List<InUpload> sameAccountInUpload(UUID caseId) {
+        record Row(String ref, String vendorName, String business) {}
+        record Own(UUID batchId, String payAccount, String payBank, String vendorName, String business) {}
+        Own me = db.sql("select batch_id, pay_account, pay_bank, vendor_name, business from cases where id = :c").param("c", caseId).query(Own.class).single();
+        if (me.batchId() == null || me.payAccount() == null) return List.of();
+        return db.sql("select ref, vendor_name, business from cases where batch_id = :b and id <> :c and pay_account is not null and " + sameAccount("pay_account")
+                        + " and (cast(:i as text) is null or pay_bank is null or left(pay_bank, 4) = left(:i, 4)) order by created_at, ref")
+                .param("b", me.batchId()).param("c", caseId).param("v", me.payAccount()).param("i", me.payBank(), Types.VARCHAR).query(Row.class).list().stream()
+                .filter(o -> otherBusiness(me.vendorName(), me.business(), o.vendorName(), o.business())).map(o -> new InUpload(o.ref(), o.vendorName())).toList();
+    }
+
+    /** With the same name, one of the two numbers has a slip in it. Without a name, or in another alphabet, only the numbers can tell. */
+    private static boolean otherBusiness(String name, String number, String otherName, String otherNumber) {
+        if (number != null && number.equals(otherNumber)) return false;
+        Names.Match names = name == null || otherName == null ? Names.Match.OTHER_SCRIPT : Names.compare(name, otherName);
+        return names == Names.Match.DIFFERENT || names == Names.Match.OTHER_SCRIPT && number != null && otherNumber != null;
+    }
+
     @Override
     public List<Vendor> vendorsByContact(String email, String phone) {
         if (email == null && phone == null) return List.of();

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, CircleX, Clock3, FolderOpen, Loader, Mail, MailCheck, MailX, UploadCloud, UserRoundSearch, X } from 'lucide-react'
-import { when, type Email, type Owner, type Status } from './api'
+import { AlertTriangle, BellRing, Check, CircleX, Clock3, FolderOpen, Loader, Mail, MailCheck, MailX, UploadCloud, UserRoundSearch, X } from 'lucide-react'
+import { post, since, when, type Email, type Owner, type Status, type Waiting } from './api'
 
 export function StatusBadge({ status, owner }: { status: Status; owner?: Owner }) {
   const [cls, Icon, label] =
@@ -133,6 +133,40 @@ export function CopyNote({ m }: { m: Email }) {
       : m.copyStatus === 'WAITING' ? (m.copyProblem ? `The copy to ${inbox} has not gone out yet. ${m.copyProblem}. ${m.copyNext ? `Next try ${when(m.copyNext)}.` : ''}` : `A no-reply copy to ${inbox} is on its way.`)
       : 'No copy was sent to a real inbox.'}</p>
   )
+}
+
+/** How long the vendor has kept us waiting, and which reminders went out in that time. Brief when the page says that anyway. */
+export function WaitingFor({ c, brief }: { c: Waiting; brief?: boolean }) {
+  if (!c.waitingSince) return null
+  return (
+    <span className="waiting" title={`Asked ${when(c.waitingSince)}`}>Waiting {since(c.waitingSince)}
+      {!brief && c.remindersSent! > 0 && <small>{c.remindersSent} reminder{c.remindersSent === 1 ? '' : 's'}, the last {when(c.remindedAt!)}</small>}</span>)
+}
+
+/** Sends the usual reminder with the link for sending files. After that it rests for a minute, as the server does. */
+export function RemindButton({ id, remindedAt, onSent }: { id: string; remindedAt: string | null; onSent: () => void }) {
+  const [name] = useReviewer()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const left = remindedAt ? 60_000 - (Date.now() - new Date(remindedAt).getTime()) : 0
+  const [, wake] = useState(0)
+  useEffect(() => {
+    if (left <= 0) return
+    const t = setTimeout(() => wake((n) => n + 1), left + 200)
+    return () => clearTimeout(t)
+  }, [remindedAt])
+  const send = async () => {
+    setBusy(true)
+    setError(null)
+    try { await post(`/api/cases/${id}/reminder`, { reviewer: name || 'Reviewer' }) } catch (e) { setError((e as Error).message) }
+    setBusy(false)
+    onSent()
+  }
+  return (
+    <span className="remind">
+      <button disabled={busy || left > 0} onClick={(e) => { e.stopPropagation(); send() }}><BellRing size={15} aria-hidden />{busy ? 'Sending' : left > 0 ? 'Reminder sent' : 'Send reminder'}</button>
+      {error && <small role="alert">{error}</small>}
+    </span>)
 }
 
 /** What this browser remembers. Some browsers are set to remember nothing, and then even asking is an error. */

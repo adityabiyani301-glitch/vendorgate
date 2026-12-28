@@ -1,0 +1,68 @@
+{
+"vendors": [
+
+],
+"applicants": [
+{"code":"R-S02","legalName":"Bluepeak Logistics Private Limited","entityType":"Private Limited","pan":"XXXCB0202B","gstin":"29XXXCB0202B1Z2","state":"Karnataka","address":"22 Example Road, Bengaluru","contactName":"Rohan Shetty","email":"accounts@bluepeak.example.com","phone":"+91 00000 00002","bankName":"Sample Demo Bank","accountHolder":"Bluepeak Logistics Private Limited","accountNumber":"900010002222","ifsc":"SDBK0001234"},
+{"code":"R-S03","legalName":"Sundar Components Private Limited","entityType":"Private Limited","pan":"XXXCS0332C","gstin":"27XXXCS0332C1ZG","state":"Maharashtra","address":"8 Placeholder Marg, Pune","contactName":"Meera Kulkarni","email":"accounts@sundar.example.com","phone":"+91 00000 00003","bankName":"Sample Demo Bank","accountHolder":"Sundar Components Private Limited","accountNumber":"900010003333","ifsc":"SDBK0001234"},
+{"code":"R-S05","legalName":"Tritan Trade Links Private Limited","entityType":"Private Limited","pan":"XXXCT0505E","gstin":"07XXXCT0505E1ZE","state":"Delhi","address":"3 Example Block, New Delhi","contactName":"Nitin Arora","email":"accounts@tritan.example.com","phone":"+91 00000 00005","bankName":"Sample Demo Bank","accountHolder":"Tritan Trade Links Private Limited","accountNumber":"900010005555","ifsc":"SDBK0001234"},
+{"code":"R-S06","legalName":"Palm Grove Foods Private Limited","entityType":"Private Limited","pan":"XXXCP0606F","gstin":"32XXXCP0606F1ZL","state":"Kerala","address":"19 Sample Jetty Road, Kochi, 682001","contactName":"Anju Thomas","email":"accounts@palm.example.com","phone":"+91 00000 00006","bankName":"Sample Demo Bank","accountHolder":"Palm Grove Foods Private Limited","accountNumber":"900010006677","ifsc":"SDBK0001234"},
+{"code":"R-S07","legalName":"Redwood Packaging Private Limited","entityType":"Private Limited","pan":"XXXCR0707G","gstin":"24XXXCR0707G1ZC","state":"Gujarat","address":"77 Placeholder Estate, Ahmedabad","contactName":"Hetal Shah","email":"accounts@redwood.example.com","phone":"+91 00000 00007","bankName":"Sample Demo Bank","accountHolder":"Redwood Packaging Private Limited","accountNumber":"900010006677","ifsc":"SDBK0001234"},
+{"code":"R-E01","legalName":"Tamrelle Stationers Private Limited","entityType":"Private Limited","pan":"ZZHCT2501X","gstin":"29ZZHCT2501X1ZF","state":"Karnataka","address":"21, Sample Market Road, Bengaluru","contactName":"Divya Testwala","email":"accounts@tamrelle.example","phone":"+91 00000 54007","bankName":"Navdeep Demo Bank","accountHolder":"Tamrelle Stationers Private Limited","accountNumber":"997795177863","ifsc":"ZNDB0000265"},
+{"code":"R-E02","legalName":"Kovanta Print Works LLP","entityType":"LLP / Partnership","pan":"ZZIFK2502E","gstin":"24ZZIFK2502E1ZT","state":"Gujarat","address":"22, Sample Market Road, Ahmedabad","contactName":"Chetan Demokar","email":"accounts@kovanta.example","phone":"+91 00000 54014","bankName":"Navdeep Demo Bank","accountHolder":"Kovanta Print Works LLP","accountNumber":"997721168033","ifsc":"ZNDB0000228"},
+{"code":"R-E03","legalName":"Drumeesh Electricals Private Limited","entityType":"Private Limited","pan":"ZZJCD2503L","gstin":"27ZZJCD2503L1ZJ","state":"Maharashtra","address":"23, Sample Market Road, Pune","contactName":"Bela Sampleja","email":"accounts@drumeesh.example","phone":"+91 00000 54021","bankName":"Navdeep Demo Bank","accountHolder":"Drumeesh Electricals Private Limited","accountNumber":"997720446871","ifsc":"ZNDB0000247"},
+{"code":"R-E04","legalName":"Palvetra Chemicals Limited","entityType":"Public Limited","pan":"ZZKCP2504S","gstin":"36ZZKCP2504S1ZS","state":"Telangana","address":"24, Sample Market Road, Hyderabad","contactName":"Anil Namunekar","email":"accounts@palvetra.example","phone":"+91 00000 54028","bankName":"Navdeep Demo Bank","accountHolder":"Palvetra Chemicals Limited","accountNumber":"997799780611","ifsc":"ZNDB0000294"},
+{"code":"R-E05","legalName":"Ruvanya Textiles Private Limited","entityType":"Private Limited","pan":"ZZLCR2505Z","gstin":"33ZZLCR2505Z1ZG","state":"Tamil Nadu","address":"25, Sample Market Road, Chennai","contactName":"Ekta Trialkar","email":"accounts@ruvanya.example","phone":"+91 00000 54035","bankName":"Navdeep Demo Bank","accountHolder":"Ruvanya Textiles Private Limited","accountNumber":"997786944010","ifsc":"ZNDB0000205"},
+{"code":"R-E06","legalName":"Ostrelia Furniture LLP","entityType":"LLP / Partnership","pan":"ZZMFO2506G","gstin":"08ZZMFO2506G1Z7","state":"Rajasthan","address":"26, Sample Market Road, Jaipur","contactName":"Naveen Protokar","email":"accounts@ostrelia.example","phone":"+91 00000 54042","bankName":"Navdeep Demo Bank","accountHolder":"Ostrelia Furniture LLP","accountNumber":"997719437476","ifsc":"ZNDB0000201"},
+{"code":"R-E08","legalName":"Senvorik Security Services Private Limited","entityType":"Private Limited","pan":"ZZOCS2508U","gstin":"07ZZOCS2508U1ZE","state":"Delhi","address":"28, Sample Market Road, New Delhi","contactName":"Jatin Exampuri","email":"accounts@senvorik.example","phone":"+91 00000 54056","bankName":"Navdeep Demo Bank","accountHolder":"Senvorik Security Services Private Limited","accountNumber":"997707036607","ifsc":"ZNDB0000244"},
+{"code":"R-E11","legalName":"Monsira Flowers Private Limited","entityType":"Private Limited","pan":"ZZRCM2511P","gstin":"19ZZRCM2511P1ZR","state":"West Bengal","address":"31, Sample Market Road, Kolkata - 700001","contactName":"Tanvi Mockery","email":"accounts@monsira.example","phone":"+91 00000 54077","bankName":"Navdeep Demo Bank","accountHolder":"Monsira Flowers Private Limited","accountNumber":"997714673266","ifsc":"ZNDB0000228"},
+{"code":"R-E12","legalName":"Fendrique Tools Private Limited","entityType":"Private Limited","pan":"ZZSCF2512W","gstin":"29ZZSCF2512W1ZH","state":"Karnataka","address":"32, Sample Market Road, Bengaluru","contactName":"Sameer Testwala","email":"accounts@fendrique.example","phone":"+91 00000 54084","bankName":"Navdeep Demo Bank","accountHolder":"Fendrique Tools Private Limited","accountNumber":"997780674757","ifsc":"ZNDB0000226"},
+{"code":"R-E09","legalName":"雾桥样品陶瓷有限公司","entityType":"有限责任公司","address":"示例省样本市演示路58号","contactName":"范例文","email":"accounts@wuqiao-taoci.example","phone":"+86 00000 54063","bankName":"样例银行样本市分行","accountHolder":"雾桥样品陶瓷有限公司","accountNumber":"9957422710399343205","country":"China","taxNumber":"91000000MA3090235W","bankCode":"999762861395"}
+],
+"taxRegistry": [
+{"number":"29XXXCB0202B1Z2","pan":"XXXCB0202B","state":"Karnataka","legalName":"Bluepeak Logistics Private Limited","status":"ACTIVE"},
+{"number":"27XXXCS0332C1ZG","pan":"XXXCS0332C","state":"Maharashtra","legalName":"Sundar Components Private Limited","status":"ACTIVE"},
+{"number":"07XXXCT0505E1ZE","pan":"XXXCT0505E","state":"Delhi","legalName":"Tritan Trade Links Private Limited","status":"ACTIVE"},
+{"number":"32XXXCP0606F1ZL","pan":"XXXCP0606F","state":"Kerala","legalName":"Palm Grove Foods Private Limited","status":"ACTIVE"},
+{"number":"24XXXCR0707G1ZC","pan":"XXXCR0707G","state":"Gujarat","legalName":"Redwood Packaging Private Limited","status":"ACTIVE"},
+{"number":"29ZZHCT2501X1ZF","pan":"ZZHCT2501X","state":"Karnataka","legalName":"Tamrelle Stationers Private Limited","status":"ACTIVE"},
+{"number":"24ZZIFK2502E1ZT","pan":"ZZIFK2502E","state":"Gujarat","legalName":"Kovanta Print Works LLP","status":"ACTIVE"},
+{"number":"27ZZJCD2503L1ZJ","pan":"ZZJCD2503L","state":"Maharashtra","legalName":"Drumeesh Electricals Private Limited","status":"ACTIVE"},
+{"number":"36ZZKCP2504S1ZS","pan":"ZZKCP2504S","state":"Telangana","legalName":"Palvetra Chemicals Limited","status":"CANCELLED"},
+{"number":"33ZZLCR2505Z1ZG","pan":"ZZLCR2505Z","state":"Tamil Nadu","legalName":"Ruvanya Textiles Private Limited","status":"ACTIVE"},
+{"number":"08ZZMFO2506G1Z7","pan":"ZZMFO2506G","state":"Rajasthan","legalName":"Ostrelia Furniture LLP","status":"ACTIVE"},
+{"number":"07ZZOCS2508U1ZE","pan":"ZZOCS2508U","state":"Delhi","legalName":"Senvorik Security Services Private Limited","status":"ACTIVE"},
+{"number":"19ZZRCM2511P1ZR","pan":"ZZRCM2511P","state":"West Bengal","legalName":"Monsira Flowers Private Limited","status":"ACTIVE"},
+{"number":"29ZZSCF2512W1ZH","pan":"ZZSCF2512W","state":"Karnataka","legalName":"Fendrique Tools Private Limited","status":"ACTIVE"},
+{"country":"China","number":"91000000MA3090235W","legalName":"雾桥样品陶瓷有限公司","status":"ACTIVE"}
+],
+"bankRegistry": [
+{"india":true,"account":"900010002222","code":"SDBK0001234","holderName":"Bluepeak Logistics Private Limited","bankName":"Sample Demo Bank"},
+{"india":true,"account":"900010003333","code":"SDBK0001234","holderName":"Sundar Components Private Limited","bankName":"Sample Demo Bank"},
+{"india":true,"account":"900010005555","code":"SDBK0001234","holderName":"Tritan Trade Links Private Limited","bankName":"Sample Demo Bank"},
+{"india":true,"account":"900010006677","code":"SDBK0001234","holderName":"Palm Grove Foods Private Limited","bankName":"Sample Demo Bank"},
+{"india":true,"account":"997795177863","code":"ZNDB0000265","holderName":"Tamrelle Stationers Private Limited","bankName":"Navdeep Demo Bank"},
+{"india":true,"account":"997721168033","code":"ZNDB0000228","holderName":"Kovanta Print Works LLP","bankName":"Navdeep Demo Bank"},
+{"india":true,"account":"997720446871","code":"ZNDB0000247","holderName":"Drumeesh Electricals Private Limited","bankName":"Navdeep Demo Bank"},
+{"india":true,"account":"997799780611","code":"ZNDB0000294","holderName":"Palvetra Chemicals Limited","bankName":"Navdeep Demo Bank"},
+{"india":true,"account":"997786944010","code":"ZNDB0000205","holderName":"Ruvanya Textiles Private Limited","bankName":"Navdeep Demo Bank"},
+{"india":true,"account":"997719437476","code":"ZNDB0000201","holderName":"Ostrelia Furniture LLP","bankName":"Navdeep Demo Bank"},
+{"india":true,"account":"997707036607","code":"ZNDB0000244","holderName":"Senvorik Security Services Private Limited","bankName":"Navdeep Demo Bank"},
+{"india":true,"account":"997714673266","code":"ZNDB0000228","holderName":"Monsira Flowers Private Limited","bankName":"Navdeep Demo Bank"},
+{"india":true,"account":"997780674757","code":"ZNDB0000226","holderName":"Fendrique Tools Private Limited","bankName":"Navdeep Demo Bank"},
+{"account":"9957422710399343205","code":"999762861395","holderName":"雾桥样品陶瓷有限公司","bankName":"样例银行样本市分行"}
+],
+"blocklist": [
+{"kind":"ACCOUNT","value":"900010005555","reason":"Account linked to a confirmed fake-invoice case (fictional vendor: Vertex Global Traders)."}
+],
+"signatories": [
+"ZZHCT2501X",
+"ZZIFK2502E",
+"ZZJCD2503L",
+"ZZKCP2504S",
+"ZZLCR2505Z",
+"ZZMFO2506G",
+"ZZOCS2508U",
+"ZZSCF2512W"
+]
+}

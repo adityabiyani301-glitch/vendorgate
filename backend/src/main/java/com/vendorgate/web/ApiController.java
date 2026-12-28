@@ -10,7 +10,9 @@ import com.vendorgate.cases.DemoData;
 import com.vendorgate.cases.InboxCopies;
 import com.vendorgate.cases.Intake;
 import com.vendorgate.cases.MailService;
+import com.vendorgate.cases.Reminders;
 import com.vendorgate.cases.Sheets;
+import com.vendorgate.cases.TrySamples;
 import com.vendorgate.config.AppProperties;
 import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.GeminiReader;
@@ -68,9 +70,13 @@ public class ApiController {
     private final JsonMapper json;
     private final Sheets sheets;
     private final Downloads downloads;
+    private final Reminders reminders;
+    private final TrySamples trying;
 
     public ApiController(CaseService cases, CaseQueries queries, DemoData demo, GeminiReader ai, AppProperties props, JdbcClient db, InboxCopies copies,
-                         Intake intake, JsonMapper json, Sheets sheets, Downloads downloads) {
+                         Intake intake, JsonMapper json, Sheets sheets, Downloads downloads, Reminders reminders, TrySamples trying) {
+        this.reminders = reminders;
+        this.trying = trying;
         this.downloads = downloads;
         this.sheets = sheets;
         this.copies = copies;
@@ -292,6 +298,12 @@ public class ApiController {
         cases.rerun(id, r.reviewer());
     }
 
+    /** The button "Send reminder" beside a case that waits for the vendor. */
+    @PostMapping("/cases/{id}/reminder")
+    Map<String, String> remind(@PathVariable UUID id, @RequestBody RerunRequest r) {
+        return Map.of("result", reminders.sendNow(id, r.reviewer()));
+    }
+
     // ------------------------------------------------- the vendor's own page
 
     /** Only what the vendor may know. Internal reasons are never included. */
@@ -398,6 +410,23 @@ public class ApiController {
     }
 
     // ---------------------------------------------------------------- samples
+
+    /** The buttons under "Try a sample". */
+    @GetMapping("/try-samples")
+    List<TrySamples.Tile> trySamples() {
+        return TrySamples.tiles();
+    }
+
+    @PostMapping("/try-samples/{code}")
+    Accepted trySample(@PathVariable String code, @RequestParam(defaultValue = "false") boolean stepMode) {
+        return trying.run(code, stepMode);
+    }
+
+    /** Several vendors in one upload, sorted and checked like any other. */
+    @PostMapping("/try-samples/batch")
+    Map<String, UUID> tryBatch() {
+        return Map.of("batch", trying.runBatch());
+    }
 
     @GetMapping("/samples")
     List<Map<String, Object>> samples() {

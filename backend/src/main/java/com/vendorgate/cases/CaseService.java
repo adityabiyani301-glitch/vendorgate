@@ -122,7 +122,7 @@ public class CaseService {
             String status = (String) c.getFirst().get("status");
             Object stays = status.equals("APPROVED") ? p.doc(DocType.REGISTRATION_FORM).fileName() : files.getFirst().get("file_name");
             vendors.removeIf(v -> v.stream().anyMatch(i -> files.get(i).get("file_name").equals(stays)));
-            List<UUID> started = new ArrayList<>(pipeline.split(caseId, vendors.stream().map(v -> v.stream().map(i -> (UUID) files.get(i).get("id")).toList()).toList(), who));
+            List<UUID> started = new ArrayList<>(pipeline.split(caseId, vendors.stream().map(v -> v.stream().map(i -> (UUID) files.get(i).get("id")).toList()).toList(), p.read.docs(), who));
             if (status.equals("PENDING") || status.equals("FAILED")) started.add(pipeline.createRun(caseId, (Integer) c.getFirst().get("round"), "RERUN", who));
             return started;
         });
@@ -380,7 +380,7 @@ public class CaseService {
     /** The names under which the program writes into the audit trail. */
     private static final Set<String> OURS = Set.of("system", "rules", "vendor", "uploader");
 
-    private static String person(String name) {
+    static String person(String name) {
         String s = typed(name, NAME, "Your name");
         if (s.isEmpty()) throw new Problem(400, "Enter your name. It goes into the audit trail");
         if (OURS.contains(s.toLowerCase(Locale.ROOT))) throw new Problem(400, "Enter your own name. In the audit trail, \"" + s + "\" stands for the program itself or for the vendor");

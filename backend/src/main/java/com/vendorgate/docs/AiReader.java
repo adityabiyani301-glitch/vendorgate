@@ -39,6 +39,11 @@ public interface AiReader {
         return new Look(fileName, List.of(), List.of(), name());
     }
 
+    /** True for a sample whose answers are delivered with the app. It can be read without a key. */
+    default boolean knows(byte[] pdf) {
+        return false;
+    }
+
     /** The AI could not be used: no key, daily limit reached, or the service failed. */
     class Unavailable extends Exception {
         public Unavailable(String message) {

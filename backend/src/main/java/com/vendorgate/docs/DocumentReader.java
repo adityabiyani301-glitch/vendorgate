@@ -132,6 +132,7 @@ public class DocumentReader {
                 all.notes.add("No second " + AI_READING + " of " + f.name() + ": " + e.getMessage() + ".");
             }
         }
+        if (all.methods.stream().anyMatch(m -> m.contains(SavedReadings.SAVED))) all.notes.addFirst(SavedReadings.NOTE);
         return new ReadResult(BothAnswers.standIn(all.docs, all.looks), all.conflicts, all.notes, all.unread, all.methods.isEmpty() ? "nobody yet" : String.join(" + ", all.methods), all.looks);
     }
 
@@ -150,7 +151,7 @@ public class DocumentReader {
         List<DocRead> seen = null;
         // The full list of details is asked for at the same time, so nobody waits longer for it.
         int pageCount = text.pages();
-        FutureTask<Look> inspecting = wantsAi && ai.available() ? new FutureTask<>(() -> ai.inspect(f.name(), f.content(), pageCount)) : null;
+        FutureTask<Look> inspecting = wantsAi && (ai.available() || ai.knows(f.content())) ? new FutureTask<>(() -> ai.inspect(f.name(), f.content(), pageCount)) : null;
         if (inspecting != null) Thread.startVirtualThread(inspecting);
         if (wantsAi) {
             try {

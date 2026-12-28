@@ -81,12 +81,13 @@ public class CaseQueries {
         long total = db.sql("select count(*) from cases c" + where).param("status", status).param("owner", owner)
                 .param("batch", batch).param("q", like).query(Long.class).single();
         List<Map<String, Object>> rows = db.sql("""
-                select c.id, c.ref, c.vendor_name as "vendorName", c.status, c.owner, c.summary, c.batch_id as "batchId",
+                select c.id, c.ref, c.vendor_name as "vendorName", c.status, c.owner, c.summary, c.batch_id as "batchId", c.sample,
                        c.round, c.decided_by as "decidedBy", c.created_at as "createdAt", c.updated_at as "updatedAt",
+                       w.since as "waitingSince", w.sent as "remindersSent", w.reminded_at as "remindedAt",
                        (select extract(epoch from (r.finished_at - r.started_at)) from runs r where r.case_id = c.id
                         order by r.queued_at desc limit 1) as "seconds",
                        (select f.file_name from case_files f where f.case_id = c.id order by f.uploaded_at limit 1) as "fileName"
-                from cases c""" + where + " order by c.created_at desc, c.ref desc limit :size offset :skip")
+                from (select c.* from cases c""" + where + " order by c.created_at desc, c.ref desc limit :size offset :skip) c " + Reminders.SINCE + " order by c.created_at desc, c.ref desc")
                 .param("status", status).param("owner", owner).param("batch", batch).param("q", like)
                 .param("size", size).param("skip", (long) page * size).query().listOfRows();
         return Map.of("total", total, "rows", rows);
@@ -143,9 +144,10 @@ public class CaseQueries {
 
     public Map<String, Object> detail(UUID id) {
         var found = db.sql("""
-                select id, ref, vendor_name as "vendorName", status, owner, summary, decided_by as "decidedBy", round,
-                       batch_id as "batchId", deep_read as "deepRead", sample, created_at as "createdAt", updated_at as "updatedAt"
-                from cases where id = :id""").param("id", id).query().listOfRows();
+                select c.id, c.ref, c.vendor_name as "vendorName", c.status, c.owner, c.summary, c.decided_by as "decidedBy", c.round,
+                       c.batch_id as "batchId", c.deep_read as "deepRead", c.sample, c.created_at as "createdAt", c.updated_at as "updatedAt",
+                       w.since as "waitingSince", w.sent as "remindersSent", w.reminded_at as "remindedAt"
+                from cases c""" + " " + Reminders.SINCE + " where c.id = :id").param("id", id).query().listOfRows();
         if (found.isEmpty()) throw new Problem(404, "This case does not exist");
         Map<String, Object> out = new LinkedHashMap<>(found.getFirst());
 

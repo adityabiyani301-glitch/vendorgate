@@ -11,6 +11,7 @@ import com.vendorgate.docs.DocumentReader.InputFile;
 import com.vendorgate.docs.Hashes;
 import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.ReadResult;
+import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.Sorter;
 import jakarta.annotation.PreDestroy;
 import java.sql.Types;
@@ -55,7 +56,7 @@ public class Intake {
 
     private record Waiting(UUID id, String fileName, byte[] content, String originalKind, int tries) {}
 
-    private record Seen(UUID id, String folder, String fileName, String read) {}
+    private record Seen(UUID id, String folder, String fileName, String sample, String read) {}
 
     private final JdbcClient db;
     private final TransactionTemplate tx;
@@ -100,6 +101,11 @@ public class Intake {
      * @return the files that cannot be used. One bad file must not stop the rest.
      */
     public List<Refused> add(UUID upload, List<Upload> files, List<String> folders, boolean deepRead) {
+        return add(upload, files, folders, null, deepRead);
+    }
+
+    /** @param samples which sample each file belongs to, or null for files that somebody has uploaded */
+    List<Refused> add(UUID upload, List<Upload> files, List<String> folders, List<String> samples, boolean deepRead) {
         if (db.sql("insert into uploads (id, deep_read) values (:id, :d) on conflict (id) do nothing").param("id", upload).param("d", deepRead).update() == 1) forget();
         if (!"RECEIVING".equals(db.sql("select status from uploads where id = :id").param("id", upload).query(String.class).single())) {
             throw new Problem(409, "This upload is already being processed. Start a new one");
@@ -113,8 +119,9 @@ public class Intake {
             try {
                 Checked c = cases.check(f);
                 db.sql("""
-                        insert into upload_files (id, upload_id, folder, file_name, sha256, size_bytes, pages, content, original, original_kind)
-                        values (:id,:u,:folder,:n,:sha,:size,:p,:content,:original,:kind) on conflict do nothing""")
+                        insert into upload_files (id, upload_id, folder, file_name, sha256, size_bytes, pages, content, original, original_kind, sample)
+                        values (:id,:u,:folder,:n,:sha,:size,:p,:content,:original,:kind,:sample) on conflict do nothing""")
+                        .param("sample", samples == null ? null : samples.get(i), Types.VARCHAR)
                         .param("id", UUID.randomUUID()).param("u", upload).param("folder", folders == null ? null : folders.get(i), Types.VARCHAR)
                         .param("n", f.name()).param("sha", Hashes.sha256(f.content())).param("size", f.content().length).param("p", c.pages())
                         .param("content", c.pdf()).param("original", c.converted() == null ? null : f.content(), Types.BINARY)
@@ -221,14 +228,17 @@ public class Intake {
                 where id = :u and status = 'SORTING'""").param("u", upload).update();
         if (open == 0) return List.of();
         boolean deep = db.sql("select deep_read from uploads where id = :u").param("u", upload).query(Boolean.class).single();
-        List<Seen> files = db.sql("select id, folder, file_name, read_result::text as read from upload_files where upload_id = :u order by position")
+        List<Seen> files = db.sql("select id, folder, file_name, sample, read_result::text as read from upload_files where upload_id = :u order by position")
                 .param("u", upload).query(Seen.class).list();
         List<Sorter.Item> items = files.stream().map(f -> new Sorter.Item(f.folder(), docs(f))).toList();
         List<List<Integer>> vendors = new ArrayList<>(Sorter.vendors(items, false));
         vendors.sort(Comparator.comparing(List::getFirst)); // the case numbers follow the order of the files
         List<UUID> runs = new ArrayList<>();
         for (List<Integer> vendor : vendors) {
-            Pipeline.NewCase c = pipeline.newCase(upload, deep, null, false);
+            String sample = files.get(vendor.getFirst()).sample(), actor = sample == null ? "Uploader" : TrySamples.ACTOR;
+            Pipeline.NewCase c = pipeline.newCase(upload, deep, sample, false);
+            // Before the first of them is decided, all of them have to be known.
+            pipeline.compareBy(c.id(), new Packet(new ReadResult(vendor.stream().flatMap(i -> items.get(i).docs().stream()).toList(), List.of(), List.of(), List.of(), ""), Map.of()));
             Set<String> names = new HashSet<>();
             List<String> sent = new ArrayList<>();
             for (int i : vendor) {
@@ -240,8 +250,8 @@ public class Intake {
                         .param("c", c.id()).param("n", name).param("f", f.id()).update();
                 sent.add(f.folder() == null || f.folder().isEmpty() ? name : f.folder() + "/" + name);
             }
-            pipeline.audit(c.id(), "Uploader", "SUBMITTED", String.join(", ", sent));
-            runs.add(pipeline.createRun(c.id(), 1, "UPLOAD", "Uploader"));
+            pipeline.audit(c.id(), actor, "SUBMITTED", String.join(", ", sent));
+            runs.add(pipeline.createRun(c.id(), 1, "UPLOAD", actor));
         }
         db.sql("delete from upload_files where upload_id = :u").param("u", upload).update();
         return runs;

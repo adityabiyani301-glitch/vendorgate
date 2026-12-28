@@ -194,6 +194,11 @@ public class GeminiReader implements AiReader {
         return "Gemini (" + model + ")";
     }
 
+    @Override
+    public boolean knows(byte[] pdf) {
+        return SavedReadings.about(Hashes.sha256(pdf));
+    }
+
     /** Calls since Google's own daily reset, which is at midnight in California. */
     public int usedToday() {
         return config.models().stream().mapToInt(this::usedToday).sum();
@@ -224,13 +229,20 @@ public class GeminiReader implements AiReader {
 
     @Override
     public List<DocRead> readAgain(String fileName, byte[] pdf, String firstReader) throws Unavailable {
-        List<String> others = config.models().stream().filter(m -> !name(m).equals(firstReader)).toList();
-        return others.isEmpty() ? List.of() : read(fileName, "", pdf, 1, Integer.MAX_VALUE, others);
+        String first = firstReader.replace(SavedReadings.SAVED, "");
+        List<String> others = config.models().stream().filter(m -> !name(m).equals(first)).toList();
+        boolean saved = SavedReadings.of(Hashes.sha256(pdf), "reading " + reading).stream().anyMatch(a -> !name(a.model()).equals(first));
+        return others.isEmpty() && !saved ? List.of() : read(fileName, "", pdf, 1, Integer.MAX_VALUE, others, first);
     }
 
     private List<DocRead> read(String fileName, String pages, byte[] pdf, int first, int last, List<String> models) throws Unavailable {
+        return read(fileName, pages, pdf, first, last, models, null);
+    }
+
+    /** @param notBy the reader whose answer is there already, or null */
+    private List<DocRead> read(String fileName, String pages, byte[] pdf, int first, int last, List<String> models, String notBy) throws Unavailable {
         byte[][] shown = new byte[1][];
-        return ask(models, "reading " + pages + reading, Hashes.sha256(pdf), PATIENCE, saved -> true, model -> {
+        return ask(models, notBy, "reading " + pages + reading, Hashes.sha256(pdf), PATIENCE, saved -> true, model -> {
             // Drawn only when there is no saved answer, and only once.
             if (shown[0] == null) shown[0] = ToPdf.asSeen(pdf, first, last);
             return request(shown[0], model);
@@ -260,7 +272,7 @@ public class GeminiReader implements AiReader {
         } catch (IOException | Limits.Unreadable | Limits.Busy e) {
             throw new Unavailable(NOT_DRAWN);
         }
-        return ask(config.models(), "marks on page " + page + " " + marking, Hashes.sha256(pdf), 40_000, saved -> fitted(saved, picture) != null, model -> marksRequest(Marks.png(picture), model), (result, model) -> {
+        return ask(config.models(), null, "marks on page " + page + " " + marking, Hashes.sha256(pdf), 40_000, saved -> fitted(saved, picture) != null, model -> marksRequest(Marks.png(picture), model), (result, model) -> {
             Map<String, double[]> found = fitted(result, picture);
             // Another model is asked then.
             if (found == null) throw new IllegalStateException("It pointed at an empty place");
@@ -354,14 +366,14 @@ public class GeminiReader implements AiReader {
 
     @Override
     public Look inspect(String fileName, byte[] pdf, int pages) throws Unavailable {
-        if (!available()) throw new Unavailable("No Gemini key is set up");
+        if (!available() && !knows(pdf)) throw new Unavailable(NO_KEY);
         String sha = Hashes.sha256(pdf);
         List<Look> parts = new ArrayList<>();
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Future<Look>> asked = new ArrayList<>();
             for (int[] part : parts(pages)) {
                 int from = part[0], to = part[1];
-                asked.add(pool.submit(() -> ask(config.models(), "every detail on pages " + from + " to " + to + " " + listing, sha, 100_000, saved -> saved.has("details"),
+                asked.add(pool.submit(() -> ask(config.models(), null, "every detail on pages " + from + " to " + to + " " + listing, sha, 100_000, saved -> saved.has("details"),
                         model -> detailsRequest(pages(pdf, from, to), model), (result, model) -> details(fileName, result, from, to, name(model)))));
             }
             for (Future<Look> f : asked) parts.add(f.get());
@@ -463,11 +475,14 @@ public class GeminiReader implements AiReader {
         T from(JsonNode result, String model) throws Unavailable;
     }
 
-    private static final String NOT_DRAWN = "The pages could not be drawn";
+    private static final String NOT_DRAWN = "The pages could not be drawn", NO_KEY = "No Gemini key is set up";
 
     /** One question about one file. Every answer is saved under the kind of question and the model. */
-    private <T> T ask(List<String> models, String question, String sha, long patience, Predicate<JsonNode> usable, Request request, Answer<T> answer) throws Unavailable {
-        if (!available()) throw new Unavailable("No Gemini key is set up");
+    private <T> T ask(List<String> models, String notBy, String question, String sha, long patience, Predicate<JsonNode> usable, Request request, Answer<T> answer) throws Unavailable {
+        for (SavedReadings.Answer a : SavedReadings.of(sha, question)) {
+            if (!name(a.model()).equals(notBy) && usable.test(a.result())) return answer.from(a.result(), a.model() + SavedReadings.SAVED);
+        }
+        if (!available()) throw new Unavailable(NO_KEY);
         // The same file is never paid for twice, which also makes rehearsed demos quick.
         for (String model : models) {
             var cached = db.sql("select result::text from read_cache where sha256 = :sha and model = :model")

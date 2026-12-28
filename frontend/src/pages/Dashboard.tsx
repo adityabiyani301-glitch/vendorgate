@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Mail, RotateCcw, Search, Upload, X } from 'lucide-react'
 import { post, seconds, useLoad, when, type AppStatus, type CaseRow, type Stats, type UploadState } from '../api'
-import { Dialog, ErrorNote, StatusBadge } from '../ui'
+import { Dialog, ErrorNote, RemindButton, StatusBadge, WaitingFor } from '../ui'
 
 const FILTERS = [
   ['', '', 'All'], ['PENDING', 'REVIEWER', 'Needs a person'], ['PENDING', 'VENDOR', 'Waiting for vendor'],
@@ -86,7 +86,8 @@ export default function Dashboard() {
 
       {u?.status === 'FAILED' && <ErrorNote>These files could not be sorted by vendor. Please upload them again.</ErrorNote>}
       {u?.status === 'DONE' && u.files > 1 && (
-        <p className="notice"><b>{u.files} files from {u.vendors} vendor{u.vendors === 1 ? '' : 's'}.</b> Every vendor has a case of their own below, with its own checks and email.</p>)}
+        <p className="notice"><b>{u.files} files from {u.vendors} vendor{u.vendors === 1 ? '' : 's'}.</b> Every vendor has a case of their own below, with its own checks and email.
+          {list.data?.rows.some((r) => r.sample?.startsWith('TRY-')) && ' The pages were read from a saved result, and every check runs live.'}</p>)}
       {s && s.sorting.files > 0 && (
         <p className="working" role="status"><progress max={s.sorting.files} value={s.sorting.read} />
           Reading the files and sorting them by vendor: {s.sorting.read} of {s.sorting.files}</p>
@@ -122,7 +123,8 @@ export default function Dashboard() {
               <tr key={r.id} className="link" onClick={() => go(`/cases/${r.id}`)}>
                 <td className="nowrap"><Link to={`/cases/${r.id}`} onClick={(e) => e.stopPropagation()}>{r.ref}</Link></td>
                 <td>{r.vendorName ?? <span className="soft">{r.fileName}</span>}</td>
-                <td><StatusBadge status={r.status} owner={r.owner} /></td>
+                <td><StatusBadge status={r.status} owner={r.owner} />
+                  {r.waitingSince && <div className="held"><WaitingFor c={r} /><RemindButton id={r.id} remindedAt={r.remindedAt} onSent={list.reload} /></div>}</td>
                 <td className="reason">{r.summary}</td>
                 <td>{r.decidedBy}</td>
                 <td className="nowrap">{when(r.createdAt)}</td>

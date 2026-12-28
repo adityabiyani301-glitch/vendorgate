@@ -25,6 +25,9 @@ public interface ReferenceData {
     /** The bank code may be null, which means any bank. */
     List<Vendor> vendorsByAccount(String accountNumber, String ifsc);
 
+    /** Another submission of the same upload. The name is null when its papers do not say it. */
+    record InUpload(String ref, String legalName) {}
+
     /** Vendors with this email address or these last ten digits of the phone number. Either may be null. */
     default List<Vendor> vendorsByContact(String email, String phone) {
         return List.of();

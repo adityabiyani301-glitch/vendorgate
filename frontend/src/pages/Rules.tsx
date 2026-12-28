@@ -13,6 +13,7 @@ const GROUPS: [string, string, string[]][] = [
     'A known vendor asks to be paid into a different bank account, or wants another phone number or email address. Someone must call the number already on file. If that number is new as well, the older one is shown.',
     'The bank says the account belongs to another business, or cannot confirm it.',
     'The bank account already belongs to another vendor, or a blocked PAN or bank account is only on one of the other papers.',
+    'Two vendors in the same upload have the same bank account. Both wait, and neither is told about the other.',
     'A vendor in our list has the same name, or one that looks the same, but another PAN or tax number.',
     'The GSTIN is not in the registry, or is registered to another business.',
     'A detail on the form differs from the original details in our database.',
@@ -72,6 +73,8 @@ export default function Rules() {
         <li>Every email, for one vendor or a bulk upload, is listed under Mailboxes and saved in the database. Checking the same papers again does not send the same email again. With an email service set up, a copy of each goes to your own inbox and never to a vendor.</li>
         <li>If we hold original details for a business, emails go to that address and never to the one on the new form.</li>
         <li>A vendor who does not answer gets reminders. Opening the link restarts the clock, and after the last reminder a person takes over. If no email address is known, a person takes over without reminders.</li>
+        <li>The button "Send reminder" sends the same email at once. It counts like the ones that go out by themselves, and the clock starts again.</li>
+        <li>The samples under "Try a sample" go through every step like any other upload. Only the AI answers were saved beforehand, and the case says so. Before a sample runs again, the vendor record of its last run is cleared, so it gives the same result each time. The old cases and the audit trail stay.</li>
       </ul></section>
     </>
   )

@@ -21,8 +21,10 @@ import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.ReferenceData.Earlier;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.rules.Sorter;
+import com.vendorgate.rules.TaxIds;
 import jakarta.annotation.PreDestroy;
 import java.security.SecureRandom;
+import java.sql.Types;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -40,6 +42,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -141,7 +144,39 @@ public class Pipeline {
                 values (:id,:ref,:tok,:batch,'PROCESSING',:deep,:sample,:step)""")
                 .param("id", id).param("ref", ref).param("tok", HexFormat.of().formatHex(token)).param("batch", batchId)
                 .param("deep", deepRead).param("sample", sample).param("step", stepMode).update();
+        clearEarlierRun(id, ref, sample);
         return new NewCase(id, ref);
+    }
+
+    private record Cleared(String vendorCode, String legalName, UUID caseId, String ref) {}
+
+    /**
+     * A sample starts from the same state every time, so the vendor that another run of it added to our records is taken
+     * out. Nothing else is touched: not that case, not its emails, no vendor of anybody else, and never an entry of the
+     * audit trail. Call this inside a transaction.
+     */
+    private void clearEarlierRun(UUID caseId, String ref, String sample) {
+        if (!TrySamples.is(sample)) return;
+        boolean any = db.sql("select exists (select 1 from vendors where source_case_id in (select id from cases where sample = :s and id <> :c))").param("s", sample).param("c", caseId).query(Boolean.class).single();
+        if (!any) return;
+        alone();
+        for (Cleared v : db.sql("""
+                delete from vendors where source_case_id in (select id from cases where sample = :s and id <> :c)
+                returning vendor_code, legal_name, source_case_id as case_id, (select ref from cases where id = source_case_id) as ref""")
+                .param("s", sample).param("c", caseId).query(Cleared.class).list()) {
+            String vendor = v.vendorCode() + " (" + v.legalName() + ")";
+            audit(caseId, "System", "EARLIER_RECORD_CLEARED", "The same sample ran before as " + v.ref() + " and added vendor " + vendor + " to our records. That record was cleared, so this run starts from the same state");
+            audit(v.caseId(), "System", "VENDOR_RECORD_CLEARED", "Vendor " + vendor + " was taken out of our records, because the same sample was started again as " + ref + ". The rest of this case stays as it is");
+        }
+    }
+
+    /** What the other vendors of the same upload are compared with. Known as soon as the papers are sorted, and once more after they were read. */
+    void compareBy(UUID caseId, Packet p) {
+        String gstin = p.code(DocType.REGISTRATION_FORM, "gstin"), pan = p.code(DocType.REGISTRATION_FORM, "pan");
+        String business = p.foreign() ? p.code(DocType.REGISTRATION_FORM, "taxNumber") : pan != null ? pan : TaxIds.gstinChecksumOk(gstin) ? TaxIds.panInside(gstin) : null;
+        db.sql("update cases set vendor_name = coalesce(:n, vendor_name), pay_account = :a, pay_bank = :b, business = :i where id = :c")
+                .param("n", p.about("legalName"), Types.VARCHAR).param("a", p.code(DocType.REGISTRATION_FORM, "accountNumber"), Types.VARCHAR)
+                .param("b", p.foreign() ? null : p.code(DocType.REGISTRATION_FORM, "ifsc"), Types.VARCHAR).param("i", business, Types.VARCHAR).param("c", caseId).update();
     }
 
     /**
@@ -149,9 +184,10 @@ public class Pipeline {
      * Call this inside a transaction, and submit the runs afterwards.
      *
      * @param others the files of each other vendor
+     * @param read   what is known about all these files
      * @return the runs of the new cases
      */
-    List<UUID> split(UUID caseId, List<List<UUID>> others, String actor) {
+    List<UUID> split(UUID caseId, List<List<UUID>> others, List<DocRead> read, String actor) {
         var c = db.sql("""
                 update cases set batch_id = coalesce(batch_id, gen_random_uuid()) where id = :c
                 returning ref, batch_id, deep_read, (select count(*) from case_files where case_id = :c) as files""").param("c", caseId).query().singleRow();
@@ -162,6 +198,7 @@ public class Pipeline {
             db.sql("update case_files set case_id = :n, round = 1 where id in (:files)").param("n", n.id()).param("files", files).update();
             List<String> names = db.sql("select file_name from case_files where case_id = :n order by file_name").param("n", n.id()).query(String.class).list();
             audit(n.id(), actor, "SUBMITTED", String.join(", ", names) + ". It was uploaded together with the files of " + c.get("ref"));
+            compareBy(n.id(), only(read, names::contains, Map.of()));
             runs.add(createRun(n.id(), 1, "UPLOAD", actor));
             refs.add(n.ref());
             moved.addAll(names);
@@ -172,9 +209,14 @@ public class Pipeline {
                        from jsonb_array_elements(read_result -> 'docs') with ordinality as d(doc, n) where d.doc ->> 'fileName' not in (:names)), '[]')),
                        '{looks}', coalesce((select jsonb_agg(l) from jsonb_array_elements(coalesce(nullif(read_result -> 'looks', 'null'), '[]')) as l where l ->> 'fileName' not in (:names)), '[]'))
                 where case_id = :c and read_result is not null""").param("names", moved).param("c", caseId).update();
+        compareBy(caseId, only(read, name -> !moved.contains(name), overrides(caseId)));
         audit(caseId, "System", "SORTED_BY_VENDOR", c.get("files") + " files belong to " + (others.size() + 1) + " vendors, so each vendor has a case of its own. The other"
                 + (refs.size() == 1 ? " one is " + refs.getFirst() : "s are " + refs.getFirst() + " to " + refs.getLast()));
         return runs;
+    }
+
+    private static Packet only(List<DocRead> read, Predicate<String> file, Map<String, String> typed) {
+        return new Packet(new ReadResult(read.stream().filter(d -> file.test(d.fileName())).toList(), List.of(), List.of(), List.of(), ""), typed);
     }
 
     /** Creates a run with all stages waiting. Call submit after the surrounding transaction has finished. */
@@ -296,7 +338,7 @@ public class Pipeline {
         return overrides.isEmpty() ? 0 : overrides.entrySet().stream().filter(e -> e.getKey().startsWith(Packet.ROUND)).mapToInt(e -> Integer.parseInt(e.getValue())).max().orElse(Integer.MAX_VALUE);
     }
 
-    private record CaseInfo(UUID id, String ref, String respondToken, int round, String trigger, String actor, boolean deepRead, boolean stepMode) {}
+    private record CaseInfo(UUID id, String ref, String respondToken, int round, String trigger, String actor, boolean deepRead, boolean stepMode, String sample) {}
 
     private record StoredFile(UUID id, String fileName, String sha256, String originalKind, int round) {}
 
@@ -312,7 +354,7 @@ public class Pipeline {
 
         void execute() throws Exception {
             c = db.sql("""
-                    select c.id, c.ref, c.respond_token, r.round, r.trigger, r.actor, c.deep_read, c.step_mode
+                    select c.id, c.ref, c.respond_token, r.round, r.trigger, r.actor, c.deep_read, c.step_mode, c.sample
                     from runs r join cases c on c.id = r.case_id where r.id = :r""").param("r", runId).query(CaseInfo.class).single();
             int open = db.sql("update runs set status = 'RUNNING', started_at = now() where id = :r and status in ('QUEUED','RUNNING')")
                     .param("r", runId).update();
@@ -353,8 +395,7 @@ public class Pipeline {
             List<Mark> onForm = marks;
             db.sql("update runs set read_result = cast(:j as jsonb), typed = cast(:t as jsonb) where id = :r")
                     .param("j", json.writeValueAsString(read)).param("t", json.writeValueAsString(overrides(c.id()))).param("r", runId).update();
-            String name = packet.about("legalName");
-            if (name != null) db.sql("update cases set vendor_name = :n where id = :c").param("n", name).param("c", c.id()).update();
+            compareBy(c.id(), packet);
             end(rules.reading(packet), RuleEngine.found(read) + ", read by " + read.method());
 
             if (RuleEngine.needsManualRead(packet)) {
@@ -375,8 +416,10 @@ public class Pipeline {
 
             begin(); // its pause is over before the lock is taken
             decide(() -> {
+                // Two runs of the same sample can be on their way at the same time.
+                if (c.trigger().equals("UPLOAD")) clearEarlierRun(c.id(), c.ref(), c.sample());
                 Vendor onFile = reference.known(packet).orElse(null);
-                end(rules.database(packet, reference, onForm), null);
+                end(rules.database(packet, reference, onForm, reference.sameAccountInUpload(c.id())), null);
                 finish(packet, onFile);
             });
         }
@@ -451,7 +494,7 @@ public class Pipeline {
                     read.docs().stream().filter(d -> d.fileName().equals(f.fileName())).toList())).toList(), true);
             if (vendors.size() < 2) return false;
             List<List<UUID>> others = vendors.stream().skip(1).map(v -> v.stream().map(i -> files.get(i).id()).toList()).toList();
-            List<UUID> runs = tx.execute(t -> split(c.id(), others, c.actor()));
+            List<UUID> runs = tx.execute(t -> split(c.id(), others, read.docs(), c.actor()));
             runs.forEach(Pipeline.this::submit);
             new Run(runId).execute();
             return true;
@@ -463,7 +506,10 @@ public class Pipeline {
                         select c.ref from case_files f join cases c on c.id = f.case_id
                         where f.sha256 = :sha and c.id <> :id and c.status <> 'REJECTED'
                           and (c.created_at, c.ref) < (select created_at, ref from cases where id = :id)
-                        order by c.created_at limit 1""").param("sha", f.sha256()).param("id", c.id()).query(String.class).optional();
+                          and (cast(:sample as text) is null or c.sample is distinct from :sample)
+                        order by c.created_at limit 1""").param("sha", f.sha256()).param("id", c.id())
+                        // A sample always sends the same file, and has to give the same result every time.
+                        .param("sample", TrySamples.is(c.sample()) ? c.sample() : null, Types.VARCHAR).query(String.class).optional();
                 if (earlier.isPresent()) {
                     return List.of(new Finding("DUPLICATE_FILE", Group.READING, Outcome.REJECT, "This exact file was already submitted",
                             "It is identical to the file in case " + earlier.get() + ", which is the one to work on.",
@@ -546,12 +592,17 @@ public class Pipeline {
         }
     }
 
+    /** From here to the end of this transaction nobody else decides. */
+    private void alone() {
+        db.sql("select 1 from pg_advisory_xact_lock(:n)").param("n", DECIDING).query(Integer.class).single();
+    }
+
     /** One decision at a time, automatic or by a person, also when two copies of the app use the same database. */
     <T> T whileDeciding(Supplier<T> action) {
         deciding.lock();
         try {
             return tx.execute(t -> {
-                db.sql("select 1 from pg_advisory_xact_lock(:n)").param("n", DECIDING).query(Integer.class).single();
+                alone();
                 return action.get();
             });
         } finally {

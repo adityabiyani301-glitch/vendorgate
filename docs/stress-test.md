@@ -210,7 +210,7 @@ The small server is what Render sells for $7: 512 MB of memory and half a proces
 ## 9. What comes next
 
 1. **Save the work on GitHub:** done.
-2. **Login and limits:** a login for reviewers, a limit for each visitor, and sample files that also work for the second visitor. At the moment that visitor gets "Rejected", because the file was already submitted. The private mail address is hidden already.
+2. **Login and limits:** a login for reviewers and a limit for each visitor. Samples that also work for the second visitor are there now, under "Try a sample", and the private mail address is hidden.
 3. **Go online:** Render with the $7 plan and a database at Neon. `render.yaml` still names the free plan. The Docker file gets its first real try there.
 4. **A short test on the real address:** upload, decision, mail, and a restart in the middle.
 5. **The demo video.**
