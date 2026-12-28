@@ -694,7 +694,7 @@ class CaseFlowTest {
     /** Opening or refreshing any page directly must show the website, not an error. */
     @Test
     void everyPageOpensDirectly() {
-        for (String page : List.of("/new", "/cases/1", "/vendors", "/mailboxes", "/rules", "/respond/1")) {
+        for (String page : List.of("/new", "/cases/1", "/vendors", "/fraud-list", "/mailboxes", "/rules", "/about", "/respond/1")) {
             assertThat(web.get().uri(page)).as(page).hasStatusOk().hasForwardedUrl("/index.html");
         }
     }

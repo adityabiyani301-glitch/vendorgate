@@ -8,7 +8,7 @@ const GROUPS: [string, string, string[], Status, Owner?][] = [
     'The PAN or bank account is on the blocklist, even under a new business name.',
     'The vendor is already onboarded and nothing has changed, or the exact same file was already sent.',
   ], 'REJECTED'],
-  ['Pending: needs a person', 'When it could be fraud or could be innocent, and only a person can tell.', [
+  ['Needs a person', 'When it could be fraud or could be innocent, and only a person can tell.', [
     'Something is the same or nearly the same as at a vendor on the fraud list: a name, the contact person, the address, phone, email, website, account holder or signature, or a PAN, tax or account number with one changed character. A new spelling, another order of the words or a 0 instead of an O does not help.',
     'Only one of the papers, or an older copy, belongs to a vendor on the fraud list.',
     'The business is in none of our records. This is so even when everything on its papers is right.',
@@ -35,7 +35,7 @@ const GROUPS: [string, string, string[], Status, Owner?][] = [
     'A name is in one alphabet on the form and in another on a document, so it cannot be compared letter by letter.',
     'One case holds the forms of several businesses, for example two vendors in one PDF.',
   ], 'PENDING', 'REVIEWER'],
-  ['Pending: waiting for the vendor', 'When the vendor can fix it. They get an email with an upload link, and the same case continues.', [
+  ['Waiting for vendor', 'When the vendor can fix it. They get an email with an upload link, and the same case continues.', [
     'A document is missing, is the wrong kind, or cannot be read.',
     'A needed detail is blank on the form and no other document shows it.',
     'The form is not signed or only a name is typed there, or the declaration is not ticked.',
@@ -59,12 +59,12 @@ const GROUPS: [string, string, string[], Status, Owner?][] = [
 export default function Rules() {
   return (
     <>
-      <header className="page"><div><h1>How it decides</h1>
-        <p>AI only reads documents. These fixed rules make every decision, so the same file always gets the same answer.</p></div></header>
-      <div className="rules">{GROUPS.map(([title, why, items, status, owner]) => (
-        <section key={title} className="card pad"><h2 className="state"><StatusIcon status={status} owner={owner} size={19} />{title}</h2><p>{why}</p><ul>{items.map((i) => <li key={i}>{i}</li>)}</ul></section>))}
-      </div>
-      <section className="card pad"><h2>What this demo assumes</h2><ul>
+      <header className="page"><h1>How it decides</h1></header>
+      <p className="intro">AI only reads documents. These fixed rules make every decision, so the same file always gets the same answer.</p>
+      <div className="facts">
+        {GROUPS.map(([title, why, items, status, owner]) => (
+          <section key={title}><div><h2 className="state"><StatusIcon status={status} owner={owner} size={19} />{title}</h2><p>{why}</p></div><ul>{items.map((i) => <li key={i}>{i}</li>)}</ul></section>))}
+        <section><h2>What this demo assumes</h2><ul>
         <li>The tax registry, bank confirmation, blocklist and fraud list are made-up tables. In real use they would be outside services.</li>
         <li>The fraud list holds vendors who cheated somebody or did not pay. Every submission is compared with all of them, also the details in the wrong box, on the other papers and on copies that were replaced. The case then shows both sides next to each other, with the letters marked that differ. It is only approved when a person confirms that it is somebody else.</li>
         <li>A city, a bank branch, a type of business or a common word such as "Trading" is the same for very many vendors. It is shown in that comparison and never flags anybody by itself.</li>
@@ -84,7 +84,8 @@ export default function Rules() {
         <li>A vendor who does not answer gets reminders. Opening the link restarts the clock, and after the last reminder a person takes over. If no email address is known, a person takes over without reminders.</li>
         <li>The button "Send reminder" sends the same email at once. It counts like the ones that go out by themselves, and the clock starts again.</li>
         <li>The samples under "Try a sample" go through every step like any other upload. Only the AI answers were saved beforehand, and the case says so. Before a sample runs again, the vendor record of its last run is cleared, so it gives the same result each time. The old cases and the audit trail stay.</li>
-      </ul></section>
+        </ul></section>
+      </div>
     </>
   )
 }

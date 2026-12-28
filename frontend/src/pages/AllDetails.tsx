@@ -9,7 +9,7 @@ export const STATES: Record<BoxState, { cls: string; icon: typeof Check; word: s
   MISSING: { cls: 'miss', icon: AlertTriangle, word: 'Missing', many: 'missing', why: 'It has to be there and is not' },
   CHECK: { cls: 'person', icon: UserRoundSearch, word: 'Look at it', many: 'to look at', why: 'It may be fine, but a person should look' },
   RIGHT: { cls: 'ok', icon: Check, word: 'Right', many: 'right', why: 'A check confirmed it' },
-  TAKEN: { cls: 'run', icon: Copy, word: 'On another document', many: 'on another document', why: 'Blank here, but another document shows it' },
+  TAKEN: { cls: 'taken', icon: Copy, word: 'On another document', many: 'on another document', why: 'Blank here, but another document shows it' },
   READ: { cls: 'note', icon: ScanText, word: 'Only read', many: 'only read', why: 'There is nothing to check it against' },
   BLANK: { cls: 'blank', icon: Minus, word: 'Empty, optional', many: 'empty, optional', why: 'Nothing is there, and that is allowed' },
 }

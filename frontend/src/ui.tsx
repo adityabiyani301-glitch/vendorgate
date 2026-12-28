@@ -21,8 +21,8 @@ export function ThemeButton() {
   }
   return (
     <button type="button" className="theme" onClick={other}>
-      <Moon size={18} className="for-light" aria-hidden /><span className="for-light">Dark mode</span>
-      <Sun size={18} className="for-dark" aria-hidden /><span className="for-dark">Light mode</span>
+      <Moon size={18} className="for-light" aria-hidden /><Sun size={18} className="for-dark" aria-hidden />
+      <span>Light or dark<span className="hidden for-light">, light is on</span><span className="hidden for-dark">, dark is on</span></span>
     </button>
   )
 }
@@ -32,8 +32,8 @@ const look = (status: Status, owner?: Owner) =>
   : status === 'REJECTED' ? (['bad', CircleX, 'Rejected'] as const)
   : status === 'FAILED' ? (['bad', AlertTriangle, 'Stopped with an error'] as const)
   : status === 'PROCESSING' ? (['run', Loader, 'Processing'] as const)
-  : owner === 'REVIEWER' ? (['person', UserRoundSearch, 'Pending: needs a person'] as const)
-  : (['wait', Clock3, 'Pending: waiting for vendor'] as const)
+  : owner === 'REVIEWER' ? (['person', UserRoundSearch, 'Needs a person'] as const)
+  : (['vendor', Clock3, 'Waiting for vendor'] as const)
 
 /** The sign of a status in its colour, for places that say the word themselves. */
 export function StatusIcon({ status, owner, size = 15 }: { status: Status; owner?: Owner; size?: number }) {
@@ -43,7 +43,7 @@ export function StatusIcon({ status, owner, size = 15 }: { status: Status; owner
 
 export function StatusBadge({ status, owner }: { status: Status; owner?: Owner }) {
   const [cls, Icon, label] = look(status, owner)
-  return <span className={`badge ${cls}`}><Icon size={14} className={status === 'PROCESSING' ? 'spin' : ''} aria-hidden />{label}</span>
+  return <span className={`badge ${cls}`}><Icon size={15} className={status === 'PROCESSING' ? 'spin' : ''} aria-hidden />{label}</span>
 }
 
 /** Beside the status of a case that is like a vendor on the fraud list. */
@@ -159,13 +159,13 @@ type Look = [cls: string, icon: typeof Check, word: string]
 
 /** Did the email reach the made-up vendor? */
 export function vendorMail(m: Email): Look {
-  return !m.to ? ['wait', MailX, 'No address'] : m.detail?.includes('synthetic mailbox') ? ['ok', Check, 'Delivered'] : ['note', Mail, 'Not a made-up address']
+  return !m.to ? ['person', MailX, 'No address'] : m.detail?.includes('synthetic mailbox') ? ['ok', Check, 'Delivered'] : ['note', Mail, 'Not a made-up address']
 }
 
 /** Did the copy reach your own inbox? */
 export function copyWord(m: Email): Look {
   return m.copyStatus === 'SENT' ? ['ok', MailCheck, 'Sent'] : m.copyStatus === 'FAILED' ? ['bad', MailX, 'Not sent']
-    : m.copyStatus === 'WAITING' ? (m.copyProblem ? ['wait', Clock3, 'Tried again later'] : ['run', Clock3, 'On its way']) : ['note', Mail, 'No copy']
+    : m.copyStatus === 'WAITING' ? (m.copyProblem ? ['person', Clock3, 'Tried again later'] : ['run', Clock3, 'On its way']) : ['note', Mail, 'No copy']
 }
 
 export function CopyNote({ m }: { m: Email }) {

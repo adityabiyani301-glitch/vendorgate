@@ -28,14 +28,22 @@ Every colour has a name at the top of `frontend/src/styles.css`, with one value 
 
 | Colour | For | Not for |
 |---|---|---|
-| Dark green `#123B3A` | Header text, links, main buttons, the title of the report | A status |
+| Dark green `#123B3A` | Main buttons, the title of the report | A status |
+| Lighter green `#12605A` | Links, the line under the chosen tab, the frame of what has the keyboard focus | A status |
 | Amber `#F5A524` | Only inside the logo files | Buttons, decoration, warnings |
-| White, and very light grey `#F4F6F5` | Background of the page | |
+| Very light grey `#F4F6F5`, and white | The page, and the menu, buttons and boxes on it | |
 
-- Approved, pending and rejected keep their own colours and always come with a word and an icon. `StatusBadge` and `StatusIcon` in `ui.tsx` do that.
-- The approved green `#006C10` must look clearly different from the brand green.
-- Nobody could read `#123B3A` on a dark page. So the dark mode uses lighter tones of the same green: `#8FD0CA` for links and `#2A7873` for main buttons.
+- Every status has its own colour and always comes with a word and an icon: approved is green `#1C7046`, rejected is red `#A93027`, "Needs a person" is brown `#96540A`, "Waiting for vendor" is blue `#2C5AA8`. `StatusBadge` and `StatusIcon` in `ui.tsx` do that.
+- The approved green must look clearly different from the brand green.
+- Nobody could read `#123B3A` on a dark page. So the dark mode uses lighter tones of the same green: `#6FCDBD` for links and `#1F7A6E` for main buttons.
 - Text needs a contrast of at least 4.5 to 1, in both modes.
+
+## Look
+
+- The site opens in the light mode, and the browser remembers the choice of the visitor. The switch is at the bottom of the menu.
+- Few boxes. Thin lines divide a page, corners are small: 5 pixels for a label, 6 for a button or field, 8 for a box.
+- The menu only has the pages, how much of the AI is used today, and the switch.
+- On a phone, a wide table becomes a list (`stack` in `styles.css`). Nothing has to be pushed sideways.
 
 ## Before a change to the website is done
 

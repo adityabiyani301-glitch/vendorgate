@@ -100,7 +100,7 @@ public final class WebSupport {
 
     @Controller
     static class Pages {
-        @GetMapping({"/new", "/cases/{id}", "/vendors", "/fraud-list", "/mailboxes", "/rules", "/respond/{token}"})
+        @GetMapping({"/new", "/cases/{id}", "/vendors", "/fraud-list", "/mailboxes", "/rules", "/about", "/respond/{token}"})
         String app() {
             return "forward:/index.html";
         }

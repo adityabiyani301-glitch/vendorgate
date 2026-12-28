@@ -8,7 +8,7 @@ Takes a vendor's documents and answers **approved**, **pending** or **rejected**
 
 Double-click `start.cmd`, wait for `Started LocalApplication`, then open <http://localhost:8080>. The database starts by itself.
 Only this computer can open the site, not others in the same network. Close the window to stop. `test.cmd` runs all tests.
-The site has a light and a dark mode. The button for it is in the header, and the browser remembers the choice.
+The site opens in the light mode. The button **Light or dark** at the bottom of the menu switches it, and the browser remembers the choice.
 
 To look inside the local database with DBeaver while the app is running: PostgreSQL, host `localhost`, port `5433`, database `postgres`, user `postgres`, no password. Ready-made queries are in `database/queries.sql`.
 

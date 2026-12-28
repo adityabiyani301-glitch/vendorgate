@@ -36,8 +36,8 @@ export default function Respond() {
   }
   return (
     <main className="respond">
-      <header><Logo /><ThemeButton /></header>
-      <section className="card pad">
+      <header><Logo /></header>
+      <section>
         {error && !data ? <><h1>{error.startsWith('This link') ? 'This link does not work' : 'This page cannot be opened at the moment'}</h1><p>{error}</p></> : !data ? <p>Opening</p>
           : data.status === 'PROCESSING' || busy ? <><h1 className="state"><Loader className="spin" aria-hidden />Checking your documents</h1><p>This usually takes less than a minute.</p></>
           : data.status === 'APPROVED' ? <><h1 className="state"><StatusIcon status="APPROVED" size={26} />You are approved</h1><p>Your registration {data.ref} is complete. Nothing more is needed.</p></>
@@ -51,6 +51,7 @@ export default function Respond() {
             </>}
         <ErrorNote>{problem}</ErrorNote>
       </section>
+      <footer className="end"><div><ThemeButton /></div></footer>
     </main>
   )
 }

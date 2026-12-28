@@ -12,12 +12,12 @@ export default function Vendors() {
   const { data, error } = useLoad<VendorRow[]>(`/api/vendors?${new URLSearchParams({ q })}`, () => 5000)
   return (
     <>
-      <header className="page"><div><h1>Vendors</h1><p>Businesses we already work with. New submissions are compared with these records. All of them are made up.</p></div></header>
+      <header className="page"><h1>Vendors</h1>{data && <span className="soft">{data.length} shown</span>}
+        <label className="search"><Search size={18} aria-hidden />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, PAN or vendor number" aria-label="Search vendors" /></label></header>
+      <p className="intro">Businesses we already work with. New submissions are compared with these records. All of them are made up.</p>
       <ErrorNote>{error}</ErrorNote>
-      <section className="card">
-        <div className="toolbar"><label className="search"><Search size={16} aria-hidden />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, PAN or vendor number" aria-label="Search vendors" /></label>
-          <span className="soft">{data?.length} shown</span></div>
+      <section>
         <div className="scroll"><table>
           <thead><tr><th>Number</th><th>Name</th><th>PAN</th><th>GSTIN</th><th>Bank account</th><th>Added</th><th>Changes</th></tr></thead>
           <tbody>{data?.map((v) => (

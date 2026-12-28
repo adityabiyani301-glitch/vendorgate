@@ -113,7 +113,7 @@ function StageItem({ s }: { s: Stage }) {
 
 const LOOK: Record<Outcome, [string, typeof Check, string]> = {
   REJECT: ['bad', CircleX, 'Reason to reject'], REVIEW: ['person', UserRoundSearch, 'A person must judge'],
-  VENDOR_ACTION: ['wait', AlertTriangle, 'The vendor must fix'], NOTE: ['note', Info, 'Note'], PASS: ['ok', Check, 'Passed'],
+  VENDOR_ACTION: ['vendor', AlertTriangle, 'The vendor must fix'], NOTE: ['note', Info, 'Note'], PASS: ['ok', Check, 'Passed'],
 }
 
 function Findings({ list }: { list: Finding[] }) {
@@ -340,7 +340,7 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
 /** Signature or stamp: the one on the form beside the one in the database. */
 function Pair({ m }: { m: MarkPair }) {
   const [cls, Icon, word] = {
-    SAME: ['ok', Check, 'Matches'], DIFFERENT: ['person', AlertTriangle, 'Does not match'], MISSING: ['wait', AlertTriangle, 'Missing on the form'],
+    SAME: ['ok', Check, 'Matches'], DIFFERENT: ['person', AlertTriangle, 'Does not match'], MISSING: ['bad', AlertTriangle, 'Missing on the form'],
     OPTIONAL: ['note', Info, 'Not on the form, optional'], NOT_RECORDED: ['note', Info, 'On the form, none in the database'], UNCLEAR: ['person', AlertTriangle, 'Too unclear to compare'],
   }[m.state] as [string, typeof Check, string]
   const compared = m.state === 'SAME' || m.state === 'DIFFERENT'

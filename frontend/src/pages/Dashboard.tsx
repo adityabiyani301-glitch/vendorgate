@@ -98,7 +98,7 @@ export default function Dashboard() {
           {s.processing} still being processed</p>
       )}
 
-      <section className="card">
+      <section>
         <div className="toolbar">
           <div className="segments" role="group" aria-label="Filter by status">
             {FILTERS.map(([st, ow, label]) => (
