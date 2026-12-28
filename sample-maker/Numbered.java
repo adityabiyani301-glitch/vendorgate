@@ -13,7 +13,7 @@ import org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName;
 /**
  * Makes the numbered samples of the upload page: Numbered folder-with-the-original-files target-folder
  *
- * The originals have a form, a tax certificate and a bank letter. VendorGate also asks for the PAN record, so each file gets
+ * The originals have a form, a tax certificate and a bank letter. Sentinel also asks for the PAN record, so each file gets
  * one as its last page, in the same style. The other pages stay as they are. The names say nothing about the result.
  * Afterwards AI has to read the new files once, see RecordSamples in backend/src/test.
  */

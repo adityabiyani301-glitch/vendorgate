@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Search } from 'lucide-react'
+import { AlertTriangle, Search, ShieldAlert } from 'lucide-react'
 import { day, useLoad, type FraudRow } from '../api'
 import { Dialog, ErrorNote } from '../ui'
 
-const kind = (v: FraudRow) => <span className={`badge ${v.kind === 'FRAUD' ? 'fraud' : 'person'}`}>{v.kind === 'FRAUD' ? 'Fraud' : 'Defaulter'}</span>
+const kind = (v: FraudRow) => v.kind === 'FRAUD' ? <span className="badge fraud"><ShieldAlert size={14} aria-hidden />Fraud</span>
+  : <span className="badge person"><AlertTriangle size={14} aria-hidden />Defaulter</span>
 const flagged = (v: FraudRow) => (v.cases > 0 ? <Link to={`/?fraud=${encodeURIComponent(v.code)}`}>{v.cases} case{v.cases === 1 ? '' : 's'}</Link> : 'None')
 
 export default function FraudList() {

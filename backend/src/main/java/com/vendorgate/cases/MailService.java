@@ -29,7 +29,7 @@ public class MailService {
     public record Message(String kind, String to, String subject, String body) {}
 
     /** The sender shown in the synthetic mailboxes. */
-    public static final String FROM = "Vendor Onboarding (no reply) <noreply@vendorgate.example>";
+    public static final String FROM = InboxCopies.SENDER + " <noreply@sentinel.example>";
 
     private final AppProperties props;
     private final JdbcClient db;
@@ -142,7 +142,7 @@ public class MailService {
     }
 
     private static String bullets(List<String> lines) {
-        return String.join("\n", lines.stream().map(a -> "  - " + a).toList());
+        return String.join("\n", lines.stream().map(a -> InboxCopies.POINT + a).toList());
     }
 
     /** A match on the name or bank account alone could be another business, so it is not enough to write to them. */

@@ -1,4 +1,4 @@
-# VendorGate: stress test report
+# Sentinel: stress test report
 
 27 December 2026
 

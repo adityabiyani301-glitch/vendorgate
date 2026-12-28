@@ -1,9 +1,10 @@
-import { Component, StrictMode, useEffect, useRef, type ReactNode } from 'react'
+import { Component, StrictMode, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Link, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom'
-import { BookOpenCheck, Building2, LayoutDashboard, Mail, ScanEye, ShieldAlert, Upload } from 'lucide-react'
+import { BrowserRouter, Link, NavLink, Outlet, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
+import { BookOpenCheck, Building2, Info, LayoutDashboard, Mail, Menu, ScanEye, ShieldAlert, Upload, X } from 'lucide-react'
 import { howLong, useLoad, type AppStatus } from './api'
 import { nothingChosen } from './chosen'
+import { Logo, ThemeButton } from './ui'
 import Dashboard from './pages/Dashboard'
 import NewSubmission from './pages/NewSubmission'
 import CasePage from './pages/CasePage'
@@ -40,9 +41,33 @@ class Safe extends Component<{ children: ReactNode }, { broken: boolean }> {
   }
 }
 
+const TAGLINE = 'Every vendor checked before approval.'
+
+/** The first letters give the name. */
+function About() {
+  return (
+    <footer id="about" className="card pad about">
+      <h2>About Sentinel</h2>
+      <p>Vendor Onboarding. {TAGLINE}</p>
+      <dl>
+        <div><dt>Full form</dt><dd><b>S</b>ubmission <b>E</b>valuation with <b>N</b>ame, <b>T</b>ax and <b>I</b>dentity checks, <b>N</b>otification, <b>E</b>scalation and <b>L</b>ogging.</dd></div>
+        <div><dt>Logo meaning</dt><dd>The letter i is a lighthouse. It keeps watch and warns of danger early.</dd></div>
+      </dl>
+    </footer>
+  )
+}
+
 function Shell() {
   useFreshSite()
   const { pathname } = useLocation()
+  const how = useNavigationType()
+  // Only on a phone, where the pages are behind a button.
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    setOpen(false)
+    // A page that was chosen begins at its top, also when the last one was read down to "About". Going back is up to the browser.
+    if (how !== 'POP') window.scrollTo(0, 0)
+  }, [pathname])
   const { data } = useLoad<AppStatus>('/api/status', () => 10000)
   const items = [
     ['/', 'Dashboard', LayoutDashboard], ['/new', 'New submission', Upload],
@@ -50,11 +75,17 @@ function Shell() {
   ] as const
   return (
     <div className="shell">
-      <nav aria-label="Main">
-        <Link to="/" className="brand"><span className="mark" aria-hidden />VendorGate</Link>
-        {items.map(([to, label, Icon]) => (
-          <NavLink key={to} to={to} end><Icon size={18} aria-hidden /><span>{label}</span></NavLink>
-        ))}
+      <header className="top">
+        <Link to="/" className="home"><Logo /></Link>
+        <p className="tagline">{TAGLINE}</p>
+        <button type="button" className="menu" aria-expanded={open} aria-controls="pages" onClick={() => setOpen(!open)}>{open ? <X size={18} aria-hidden /> : <Menu size={18} aria-hidden />}<span>Menu</span></button>
+        <nav id="pages" aria-label="Main" className={open ? 'open' : ''}>
+          {items.map(([to, label, Icon]) => (
+            <NavLink key={to} to={to} end onClick={() => setOpen(false)}><Icon size={18} aria-hidden /><span>{label}</span></NavLink>
+          ))}
+          <a href="#about" onClick={() => setOpen(false)}><Info size={18} aria-hidden /><span>About</span></a>
+        </nav>
+        <ThemeButton />
         {data && (
           <div className="services">
             <p><ScanEye size={15} aria-hidden />{data.aiReady ? `AI reading on: ${data.aiUsedToday} of ${data.aiDailyLimit} used today` : 'AI reading off: scans go to a person'}</p>
@@ -62,8 +93,8 @@ function Shell() {
               {data.reminderMinutes > 0 && `. Reminder after ${howLong(data.reminderMinutes)} without an answer`}</span></p>
           </div>
         )}
-      </nav>
-      <main><Safe key={pathname}><Outlet /></Safe></main>
+      </header>
+      <main><Safe key={pathname}><Outlet /></Safe><About /></main>
     </div>
   )
 }

@@ -4,7 +4,7 @@ import {
   AlertTriangle, ArrowLeft, Check, Circle, CircleX, Database, Download, Loader, Minus, Pencil, RotateCw, ScanSearch, Split, UserRoundSearch, Info,
 } from 'lucide-react'
 import { call, duration, post, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Outcome, type Sheet, type Stage } from '../api'
-import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sizeProblem, StatusBadge, useReviewer, vendorMail, WaitingFor } from '../ui'
+import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sizeProblem, StatusBadge, StatusIcon, useReviewer, vendorMail, WaitingFor } from '../ui'
 import { AllDetails, Counts } from './AllDetails'
 import { FraudMatch, listed } from './FraudMatch'
 
@@ -56,7 +56,7 @@ export default function CasePage() {
         <div className="grow">
           {c.status !== 'PROCESSING' && (
             <section className={`verdict ${c.status} ${c.owner ?? ''}`}>
-              <h2>{c.status === 'APPROVED' ? 'Approved' : c.status === 'REJECTED' ? 'Rejected' : c.status === 'FAILED' ? 'The process stopped' : c.owner === 'VENDOR' ? 'Waiting for the vendor' : 'A person needs to decide'}</h2>
+              <h2 className="state"><StatusIcon status={c.status} owner={c.owner} size={23} />{c.status === 'APPROVED' ? 'Approved' : c.status === 'REJECTED' ? 'Rejected' : c.status === 'FAILED' ? 'The process stopped' : c.owner === 'VENDOR' ? 'Waiting for the vendor' : 'A person needs to decide'}</h2>
               <p>{c.summary}</p>
               <p className="small">{c.status === 'PENDING' ? 'Held by' : 'Decided by'} {c.decidedBy === 'Rules' ? 'the fixed rules' : c.decidedBy ?? 'nobody yet'}</p>
               {c.waitingSince && <div className="held"><WaitingFor c={c} brief={c.reminders?.reached} /><RemindButton id={c.id} remindedAt={c.remindedAt} onSent={reload} /></div>}

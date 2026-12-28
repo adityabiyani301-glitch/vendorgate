@@ -158,7 +158,7 @@ export default function NewSubmission() {
       <header className="page sub">
         <div><h2>Samples with the expected result</h2><p>Made-up vendors, each showing one situation. They go through the same process as an upload.</p></div>
         <div className="row"><a className="button" href="/api/samples/pack.zip"><Download size={16} aria-hidden />Download these as 225 files</a>
-          <a className="button primary" href="/api/samples/test-cases.zip"><Download size={16} aria-hidden />Download 410 test cases with a checklist</a>
+          <a className="button primary" href="/api/samples/test-cases.zip"><Download size={16} aria-hidden />Download 413 test cases with a checklist</a>
           <a className="button primary" href="/api/samples/foreign-test-cases.zip"><Download size={16} aria-hidden />Download 58 foreign cases in 7 languages</a></div>
       </header>
       <ErrorNote>{samples.error}</ErrorNote>

@@ -28,7 +28,7 @@ import tools.jackson.databind.JsonNode;
 final class ReportPdf implements AutoCloseable {
     private static final float LEFT = 48, RIGHT = 547, BOTTOM = 56;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm:ss").withZone(ZoneId.of("Asia/Kolkata"));
-    private static final Color INK = new Color(25, 25, 25), SOFT = new Color(102, 102, 102);
+    private static final Color INK = new Color(25, 25, 25), SOFT = new Color(102, 102, 102), BRAND = new Color(0x12, 0x3B, 0x3A);
 
     private final PDDocument doc = new PDDocument();
     private final PDFont regular = new PDType1Font(FontName.HELVETICA), bold = new PDType1Font(FontName.HELVETICA_BOLD);
@@ -51,7 +51,7 @@ final class ReportPdf implements AutoCloseable {
 
     /** The same words and colours as on the website. */
     private static final Map<String, Look> STATES = Map.of("FRAUD", new Look("FRAUD LIST", new Color(124, 20, 28), true), "WRONG", new Look("WRONG", new Color(210, 31, 33), true), "MISSING", new Look("MISSING", new Color(176, 41, 109), true),
-            "CHECK", new Look("LOOK AT IT", new Color(212, 96, 12), true), "RIGHT", new Look("RIGHT", new Color(29, 125, 45), false), "TAKEN", new Look("ELSEWHERE", new Color(37, 110, 200), false),
+            "CHECK", new Look("LOOK AT IT", new Color(191, 82, 9), true), "RIGHT", new Look("RIGHT", new Color(29, 125, 45), false), "TAKEN", new Look("ELSEWHERE", new Color(37, 110, 200), false),
             "READ", new Look("ONLY READ", SOFT, false), "BLANK", new Look("EMPTY", SOFT, false));
     /** More would make the report too large to send. */
     private static final int MOST_PAGES = 30;
@@ -132,8 +132,11 @@ final class ReportPdf implements AutoCloseable {
     @SuppressWarnings("unchecked")
     private byte[] draw(Map<String, Object> d, Map<String, Object> sheet, Pages pages) throws IOException {
         newPage();
-        String status = str(d.get("status"));
-        write(bold, 18, INK, LEFT, "Vendor onboarding report");
+        String status = str(d.get("status")), tagline = "Every vendor checked before approval.";
+        float height = Logo.draw(c, LEFT, 812, 150);
+        write(regular, 9.5f, SOFT, RIGHT - width(regular, 9.5f, tagline), tagline);
+        y = 812 - height - 32;
+        write(bold, 18, BRAND, LEFT, "Vendor onboarding report");
         y -= 22;
         write(regular, 10, SOFT, LEFT, str(d.get("ref")) + "   |   " + or(d.get("vendorName"), "Name not read yet")
                 + "   |   Printed " + TIME.format(new Date().toInstant()) + " IST");
@@ -147,7 +150,8 @@ final class ReportPdf implements AutoCloseable {
         c.addRect(LEFT, y - 14, RIGHT - LEFT, 34);
         c.fill();
         String owner = str(d.get("owner"));
-        write(bold, 13, Color.WHITE, LEFT + 12, status.equals("PENDING")
+        sign(status, owner, LEFT + 20, y + 4.6f);
+        write(bold, 13, Color.WHITE, LEFT + 36, status.equals("PENDING")
                 ? "PENDING - " + ("VENDOR".equals(owner) ? "waiting for the vendor" : "needs a person to decide") : status);
         y -= 34;
         paragraph(regular, 10.5f, INK, LEFT, or(d.get("summary"), ""));
@@ -214,6 +218,45 @@ final class ReportPdf implements AutoCloseable {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         doc.save(out);
         return out.toByteArray();
+    }
+
+    /** The same signs as on the website, in white around the given middle. */
+    private void sign(String status, String owner, float x, float m) throws IOException {
+        c.saveGraphicsState();
+        c.setStrokingColor(Color.WHITE);
+        c.setLineWidth(1.6f);
+        c.setLineCapStyle(1);
+        c.setLineJoinStyle(1);
+        switch (status) {
+            case "APPROVED" -> line(x - 6.5f, m - 0.3f, x - 2, m - 4.8f, x + 6.5f, m + 4.6f);
+            case "REJECTED" -> {
+                Logo.circle(c, x, m, 7);
+                line(x - 2.6f, m - 2.6f, x + 2.6f, m + 2.6f);
+                line(x - 2.6f, m + 2.6f, x + 2.6f, m - 2.6f);
+            }
+            case "FAILED" -> {
+                line(x - 7, m - 5.6f, x + 7, m - 5.6f, x, m + 6.6f, x - 7, m - 5.6f);
+                line(x, m + 2, x, m - 1.2f);
+                line(x, m - 3.4f, x, m - 3.4f);
+            }
+            default -> {
+                if (status.equals("PENDING") && !"VENDOR".equals(owner)) {
+                    Logo.circle(c, x, m + 3.4f, 3);
+                    c.moveTo(x - 6, m - 6.4f);
+                    c.curveTo(x - 6, m + 0.6f, x + 6, m + 0.6f, x + 6, m - 6.4f);
+                } else {
+                    Logo.circle(c, x, m, 7);
+                    line(x, m + 3.8f, x, m, x + 2.8f, m - 1.6f);
+                }
+            }
+        }
+        c.stroke();
+        c.restoreGraphicsState();
+    }
+
+    private void line(float... points) throws IOException {
+        c.moveTo(points[0], points[1]);
+        for (int i = 2; i < points.length; i += 2) c.lineTo(points[i], points[i + 1]);
     }
 
     /** One line of a finding. With a vendor on the fraud list, both sides and what comparing them gave. */

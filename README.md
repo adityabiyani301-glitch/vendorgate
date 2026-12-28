@@ -1,4 +1,6 @@
-# VendorGate
+# Sentinel
+
+**Vendor Onboarding.** Every vendor checked before approval.
 
 Takes a vendor's documents and answers **approved**, **pending** or **rejected**, with the reasons, an email to the vendor, a PDF report and a full audit trail.
 
@@ -6,6 +8,7 @@ Takes a vendor's documents and answers **approved**, **pending** or **rejected**
 
 Double-click `start.cmd`, wait for `Started LocalApplication`, then open <http://localhost:8080>. The database starts by itself.
 Only this computer can open the site, not others in the same network. Close the window to stop. `test.cmd` runs all tests.
+The site has a light and a dark mode. The button for it is in the header, and the browser remembers the choice.
 
 To look inside the local database with DBeaver while the app is running: PostgreSQL, host `localhost`, port `5433`, database `postgres`, user `postgres`, no password. Ready-made queries are in `database/queries.sql`.
 
@@ -46,7 +49,7 @@ For bulk and folder uploads, all files are read first and then sorted by vendor.
 6. **Compare with the fraud list**: every detail on every paper with every vendor on that list, see below.
 7. **Check our records**: original details of the business, tax registry, bank confirmation, blocklist, existing vendors, and the other vendors in the same upload. A person can fetch the original details with one click and sees every box that is missing or different.
 8. **Decide** with fixed rules.
-9. **Tell the vendor** by email, with a link to send what is missing. The link only takes files while something is asked for. Every mail, for one vendor or a bulk upload, is saved in the database and listed on the **Mailboxes** page, also when no address is known. With an email service set up, a copy of each one goes to one real inbox of your own, one after the other. The website and the reports only show that address with stars, such as `ra**ku**rs**205@demo.test`. When the service refuses, for example because its daily limit is reached, the copies wait and follow by themselves. A vendor who does not react gets reminders (`REMINDER_AFTER`, `REMINDER_MAX`), then a person takes over. The list and the case show how long a vendor has been waiting, and the button **Send reminder** sends the next reminder at once. It counts as one of them, and the time to the next one starts again. When the same papers are only checked again, the vendor does not get the same email a second time. If no email can reach the vendor, a person takes over after the same waiting time. An approved vendor gets a success email.
+9. **Tell the vendor** by email, with a link to send what is missing. The link only takes files while something is asked for. Every mail, for one vendor or a bulk upload, is saved in the database and listed on the **Mailboxes** page, also when no address is known. With an email service set up, a copy of each one goes to one real inbox of your own, one after the other. The icon on top of it is loaded from the public address of the site (`PUBLIC_URL`), so in a real inbox it only appears once the site is online. The website and the reports only show that address with stars, such as `ra**ku**rs**205@demo.test`. When the service refuses, for example because its daily limit is reached, the copies wait and follow by themselves. A vendor who does not react gets reminders (`REMINDER_AFTER`, `REMINDER_MAX`), then a person takes over. The list and the case show how long a vendor has been waiting, and the button **Send reminder** sends the next reminder at once. It counts as one of them, and the time to the next one starts again. When the same papers are only checked again, the vendor does not get the same email a second time. If no email can reach the vendor, a person takes over after the same waiting time. An approved vendor gets a success email.
 
 A step that has nothing to compare is shown in grey and says why. It is never shown as passed.
 
@@ -123,9 +126,10 @@ When a Gemini model has no calls left or is overloaded, a backup model takes ove
 
 ## Folders
 
-- `backend` Java and Spring Boot. Rules are in `rules/RuleEngine.java`.
+- `backend` Java and Spring Boot. Rules are in `rules/RuleEngine.java`. The logo and the icon are in `src/main/resources/public/brand`.
 - `frontend` React website.
 - `database/queries.sql` ready-made queries for DBeaver. The tables themselves are created by the files in `backend/src/main/resources/db/migration`, and the made-up vendors are filled in at the first start.
 - `sample-maker` creates the foreign test documents with the records that belong to them, the strange layouts (`strange.mjs`) and the vendors on the fraud list (`fraud.mjs`). It needs Chrome and Microsoft Word. The app itself does not need it. `samples.mjs` and `Numbered.java` make the papers for **Try a sample**, together with `SampleMaker.java` in the tests. After a change to those papers or to the questions for the AI, `RecordSamples.java` in the tests has to read them once more. It says how.
 - `Dockerfile`, `render.yaml` for putting it online.
+- `CLAUDE.md` says how the name, the logo and the colours are used.
 - `.env.example` lists the settings. Copy it to `.env` and fill in your keys there. `.env` never goes to GitHub.

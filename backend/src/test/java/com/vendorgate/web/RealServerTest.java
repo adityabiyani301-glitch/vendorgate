@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.vendorgate.TestDb;
 import com.vendorgate.cases.CaseService;
 import com.vendorgate.cases.CaseService.Upload;
+import com.vendorgate.docs.Hashes;
 import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.Scenario;
 import java.io.ByteArrayInputStream;
@@ -22,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.zip.ZipInputStream;
 import org.apache.pdfbox.Loader;
@@ -83,6 +85,20 @@ class RealServerTest {
         }
         assertThat(entries).isEqualTo(Scenario.values().length + 1);
         assertThat(get("/api/files/" + UUID.randomUUID()).statusCode()).isEqualTo(404);
+    }
+
+    /** The website, the emails and the reports take them from here. They are used exactly as they were delivered. */
+    @Test
+    void theBrandFilesAreServedUnchanged() throws Exception {
+        for (var file : Map.of("sentinel-icon.png", "46894079314b077d57a5b1910c8ee1fd78b86fe484158f68b95b28f5ff0a30bd",
+                "sentinel-icon.svg", "4b70e768c10155c6580872aa560230608946119b92d4168a946fe1e8e4818fac",
+                "sentinel-logo.svg", "4224d2eed63b71d7cd625ba199e9f7a2bededf813b1b26ad7d1fa9caf803ef58",
+                "sentinel-logo-dark.svg", "c11464e05395b9a5ca9ec82863adc1dc376f8a591f4e2bbbb257b80c1028a933").entrySet()) {
+            HttpResponse<byte[]> r = get("/brand/" + file.getKey());
+            assertThat(r.statusCode()).as(file.getKey()).isEqualTo(200);
+            assertThat(r.headers().firstValue("Content-Type")).hasValue(file.getKey().endsWith(".png") ? "image/png" : "image/svg+xml");
+            assertThat(Hashes.sha256(r.body())).as(file.getKey()).isEqualTo(file.getValue());
+        }
     }
 
     @Test

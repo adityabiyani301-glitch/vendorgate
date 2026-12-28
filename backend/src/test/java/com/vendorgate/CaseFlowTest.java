@@ -21,6 +21,7 @@ import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.Scenario;
 import com.vendorgate.synth.TestPacket;
 import com.vendorgate.synth.World;
+import java.awt.Point;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -31,6 +32,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -567,7 +569,12 @@ class CaseFlowTest {
         var report = web.get().uri("/api/cases/" + id + "/report.pdf").exchange();
         assertThat(report).hasStatusOk();
         try (var pdf = Loader.loadPDF(report.getResponse().getContentAsByteArray())) {
-            assertThat(new PDFTextStripper().getText(pdf)).contains("waiting for the vendor", "Audit trail", "Cancelled cheque or bank letter is missing");
+            assertThat(new PDFTextStripper().getText(pdf)).contains("waiting for the vendor", "Audit trail", "Cancelled cheque or bank letter is missing", "Every vendor checked before approval.");
+            // The logo of the brand folder in its own colours. The places are counted as in the file: both beams, the lamp, the tower, a letter of each line, a hole and the paper.
+            var page = new PDFRenderer(pdf).renderImageWithDPI(0, 288);
+            Map.of(new Point(9, 17), "F5A524", new Point(55, 17), "F5A524", new Point(32, 17), "123B3A", new Point(32, 45), "123B3A", new Point(212, 20), "123B3A",
+                    new Point(134, 51), "5A6472", new Point(138, 51), "FFFFFF", new Point(120, 8), "FFFFFF").forEach((p, colour) -> assertThat(
+                    String.format("%06X", page.getRGB(Math.round((48 + p.x * 150 / 220f) * 4), Math.round((30 + p.y * 150 / 220f) * 4)) & 0xFFFFFF)).as(p.toString()).isEqualTo(colour));
         }
 
         String token = db.sql("select respond_token from cases where id = :c").param("c", id).query(String.class).single();
@@ -953,7 +960,9 @@ class CaseFlowTest {
             assertThat(mail.deliver(id, message)).isEqualTo("Email delivered to accounts@vendor.example: Hello. A copy goes to your inbox");
             TestDb.waitFor("the copy", 10, () -> copies("SENT") == 1);
             assertThat(sent.getFirst().path("to").toString()).contains("me@demo.test").doesNotContain("vendor.example");
-            assertThat(sent.getFirst().path("textContent").asString()).contains("written for accounts@vendor.example");
+            assertThat(sent.getFirst().path("htmlContent").asString()).contains("written for accounts@vendor.example", "src=\"http://localhost/brand/sentinel-icon.png\" alt=\"Sentinel\"");
+            assertThat(sent.getFirst().has("textContent")).as("the service takes only one of the two").isFalse();
+            assertThat(sent.getFirst().path("sender").path("name").asString()).isEqualTo("Sentinel Vendor Onboarding (no reply)");
             assertThat(db.sql("select detail from audit_log where action = 'EMAIL_COPY_SENT'").query(String.class).single()).contains("Hello", "me@demo.test");
 
             // The daily limit is reached. Nothing is lost: everything waits, and only one is tried instead of all three.
@@ -975,7 +984,7 @@ class CaseFlowTest {
             db.sql("update emails set copy_next = now() where copy_status = 'WAITING'").update();
             copies.wake();
             TestDb.waitFor("the waiting copies", 10, () -> copies("SENT") == 4);
-            assertThat(sent.getLast().path("textContent").asString()).contains("no email address is known for this vendor");
+            assertThat(sent.getLast().path("htmlContent").asString()).contains("no email address is known for this vendor");
             // The very first mail was written before an email service was set up. The button sends it as well.
             assertThat(copies(null)).isEqualTo(1);
             assertThat(copies.sendMissing()).isEqualTo(1);

@@ -4,3 +4,5 @@
 *.zip binary
 # The saved readings of the samples belong to these exact files
 *.pdf binary
+# The logo and the icon stay exactly as they were delivered
+backend/src/main/resources/public/brand/* binary

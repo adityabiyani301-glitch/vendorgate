@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -30,6 +32,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.util.HtmlUtils;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -39,6 +42,9 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class InboxCopies {
     private static final Logger log = LoggerFactory.getLogger(InboxCopies.class);
+    static final String SENDER = "Sentinel Vendor Onboarding (no reply)";
+    /** What each line of a list begins with. */
+    static final String POINT = "  - ";
     /** Waiting time after the first, second and third failure, and after every one that follows. */
     private static final List<Duration> PAUSES = List.of(Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(15), Duration.ofHours(1));
     /** About three days, so a daily limit is always over by then. */
@@ -52,6 +58,7 @@ public class InboxCopies {
     private record Problem(String why, boolean refused) {}
 
     private final AppProperties.Mail config;
+    private final String website;
     private final JdbcClient db;
     private final JsonMapper json;
     private final TransactionTemplate tx;
@@ -60,6 +67,7 @@ public class InboxCopies {
 
     public InboxCopies(AppProperties props, JdbcClient db, JsonMapper json, TransactionTemplate tx) {
         this.config = props.mail();
+        this.website = props.publicUrl();
         this.db = db;
         this.json = json;
         this.tx = tx;
@@ -216,14 +224,30 @@ public class InboxCopies {
         return out;
     }
 
+    /**
+     * The email as a page, because plain text cannot show the icon. The words stay the same. Some of them can come from a
+     * paper that somebody sent in, so nothing in them counts as part of the page, and the only link is the one to our own website.
+     */
+    static String page(String words, String website) {
+        String home = HtmlUtils.htmlEscape(website, "UTF-8");
+        String safe = HtmlUtils.htmlEscape(words.strip(), "UTF-8").replaceAll(Pattern.quote(home) + "/respond/[0-9a-f]+", "<a href=\"$0\" style=\"color:#123b3a\">$0</a>");
+        return "<!DOCTYPE html><html lang=\"en\"><body style=\"margin:0;padding:24px;background:#ffffff;color:#17211f;font:16px/1.5 Arial,Helvetica,sans-serif\"><div style=\"max-width:600px\">"
+                // Without a width, the name can be read in full where the picture is not loaded.
+                + "<img src=\"" + home + "/brand/sentinel-icon.png\" alt=\"Sentinel\" height=\"56\" style=\"display:block;height:56px;border:0;color:#123b3a;font:bold 24px/56px Arial,Helvetica,sans-serif\">"
+                + Arrays.stream(safe.split("\n{2,}")).map(part -> part.startsWith(POINT)
+                        ? "<ul style=\"margin:16px 0;padding-left:24px\"><li>" + part.substring(POINT.length()).replace("\n" + POINT, "</li><li>") + "</li></ul>"
+                        : "<p style=\"margin:16px 0\">" + part + "</p>").collect(Collectors.joining()).replace("\n", "<br>")
+                + "</div></body></html>";
+    }
+
     /** Through Brevo to your own inbox. @return what went wrong, or null */
     private Problem send(Copy c) {
         try {
             String text = "[Demo: " + (c.toAddress() == null ? "no email address is known for this vendor, so only you received this email"
                     : "this email was written for " + c.toAddress()) + "]\n\n" + c.body();
             String body = json.writeValueAsString(Map.of(
-                    "sender", Map.of("name", "Vendor Onboarding (no reply)", "email", config.from().strip()),
-                    "to", List.of(Map.of("email", c.copyTo())), "subject", c.subject(), "textContent", text));
+                    "sender", Map.of("name", SENDER, "email", config.from().strip()),
+                    "to", List.of(Map.of("email", c.copyTo())), "subject", c.subject(), "htmlContent", page(text, website)));
             Duration most = Duration.ofSeconds(20);
             HttpResponse<String> r = Calls.send(HttpRequest.newBuilder(URI.create(config.baseUrl() + "/v3/smtp/email"))
                     .timeout(most).header("api-key", config.apiKey().strip())

@@ -1,15 +1,48 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, BellRing, Check, CircleX, Clock3, FolderOpen, Loader, Mail, MailCheck, MailX, ShieldAlert, ShieldCheck, UploadCloud, UserRoundSearch, X } from 'lucide-react'
+import { AlertTriangle, BellRing, Check, CircleX, Clock3, FolderOpen, Loader, Mail, MailCheck, MailX, Moon, ShieldAlert, ShieldCheck, Sun, UploadCloud, UserRoundSearch, X } from 'lucide-react'
 import { post, since, when, type Email, type Flagged, type Owner, type Status, type Waiting } from './api'
 
+/** The logo from the brand folder. The version with the white letters is only for the dark mode, and the style sheet shows the one that fits. */
+export function Logo() {
+  return (
+    <>
+      <img className="logo for-light" src="/brand/sentinel-logo.svg" width={220} height={64} alt="Sentinel Vendor Onboarding" />
+      <img className="logo for-dark" src="/brand/sentinel-logo-dark.svg" width={220} height={64} alt="Sentinel Vendor Onboarding" />
+    </>
+  )
+}
+
+/** Switches between the light and the dark mode. The choice is kept in this browser, and public/theme.js reads it before the page is drawn. */
+export function ThemeButton() {
+  const other = () => {
+    const root = document.documentElement, next = root.dataset.theme === 'dark' ? 'light' : 'dark'
+    root.dataset.theme = next
+    remember('theme', next)
+  }
+  return (
+    <button type="button" className="theme" onClick={other}>
+      <Moon size={18} className="for-light" aria-hidden /><span className="for-light">Dark mode</span>
+      <Sun size={18} className="for-dark" aria-hidden /><span className="for-dark">Light mode</span>
+    </button>
+  )
+}
+
+const look = (status: Status, owner?: Owner) =>
+  status === 'APPROVED' ? (['ok', Check, 'Approved'] as const)
+  : status === 'REJECTED' ? (['bad', CircleX, 'Rejected'] as const)
+  : status === 'FAILED' ? (['bad', AlertTriangle, 'Stopped with an error'] as const)
+  : status === 'PROCESSING' ? (['run', Loader, 'Processing'] as const)
+  : owner === 'REVIEWER' ? (['person', UserRoundSearch, 'Pending: needs a person'] as const)
+  : (['wait', Clock3, 'Pending: waiting for vendor'] as const)
+
+/** The sign of a status in its colour, for places that say the word themselves. */
+export function StatusIcon({ status, owner, size = 15 }: { status: Status; owner?: Owner; size?: number }) {
+  const [cls, Icon] = look(status, owner)
+  return <Icon size={size} className={cls} aria-hidden />
+}
+
 export function StatusBadge({ status, owner }: { status: Status; owner?: Owner }) {
-  const [cls, Icon, label] =
-    status === 'APPROVED' ? (['ok', Check, 'Approved'] as const)
-    : status === 'REJECTED' ? (['bad', CircleX, 'Rejected'] as const)
-    : status === 'FAILED' ? (['bad', AlertTriangle, 'Stopped with an error'] as const)
-    : status === 'PROCESSING' ? (['run', Loader, 'Processing'] as const)
-    : owner === 'REVIEWER' ? (['person', UserRoundSearch, 'Pending: needs a person'] as const)
-    : (['wait', Clock3, 'Pending: waiting for vendor'] as const)
+  const [cls, Icon, label] = look(status, owner)
   return <span className={`badge ${cls}`}><Icon size={14} className={status === 'PROCESSING' ? 'spin' : ''} aria-hidden />{label}</span>
 }
 
@@ -109,14 +142,17 @@ export function DropZone({ onFiles, hint, folder = false }: { onFiles: (f: File[
 }
 
 /**
- * The link to a vendor's own page opens on this website, whatever address the email was written with. Any other address
- * stays plain text, because it can come from a paper that somebody sent in.
+ * An email as the vendor sees it, with the icon on top. The link to a vendor's own page opens on this website, whatever
+ * address the email was written with. Any other address stays plain text, because it can come from a paper that somebody sent in.
  */
 export function EmailBody({ text }: { text: string }) {
-  return <pre>{text.split(/(https?:\/\/\S+)/).map((part, i) => {
-    const own = i % 2 ? part.match(/^https?:\/\/[^/]+(\/respond\/[0-9a-f]+)/)?.[1] : null
-    return own ? <a key={i} href={own}>{part}</a> : part
-  })}</pre>
+  return (
+    <div className="letter"><img src="/brand/sentinel-icon.png" width={44} height={44} alt="Sentinel" />
+      <pre>{text.split(/(https?:\/\/\S+)/).map((part, i) => {
+        const own = i % 2 ? part.match(/^https?:\/\/[^/]+(\/respond\/[0-9a-f]+)/)?.[1] : null
+        return own ? <a key={i} href={own}>{part}</a> : part
+      })}</pre></div>
+  )
 }
 
 type Look = [cls: string, icon: typeof Check, word: string]

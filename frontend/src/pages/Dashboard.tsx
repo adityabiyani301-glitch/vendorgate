@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Mail, RotateCcw, Search, ShieldAlert, Upload, X } from 'lucide-react'
 import { post, seconds, useLoad, when, type AppStatus, type CaseRow, type Stats, type UploadState } from '../api'
-import { Dialog, ErrorNote, FraudBadge, RemindButton, StatusBadge, WaitingFor } from '../ui'
+import { Dialog, ErrorNote, FraudBadge, RemindButton, StatusBadge, StatusIcon, WaitingFor } from '../ui'
 
 const FILTERS = [
   ['', '', 'All'], ['PENDING', 'REVIEWER', 'Needs a person'], ['PENDING', 'VENDOR', 'Waiting for vendor'],
@@ -66,10 +66,10 @@ export default function Dashboard() {
               {s.medianSeconds !== null && `. Typical time: ${seconds(s.medianSeconds)}`}</span>
           </div>
           <dl className="tiles">
-            <div><dt>Needs a person</dt><dd>{s.waitingReviewer}</dd></div>
-            <div><dt>Waiting for vendor</dt><dd>{s.waitingVendor}</dd></div>
-            <div><dt>Approved</dt><dd>{s.approved}</dd></div>
-            <div><dt>Rejected</dt><dd>{s.rejected}</dd></div>
+            <div><dt><StatusIcon status="PENDING" owner="REVIEWER" />Needs a person</dt><dd>{s.waitingReviewer}</dd></div>
+            <div><dt><StatusIcon status="PENDING" owner="VENDOR" />Waiting for vendor</dt><dd>{s.waitingVendor}</dd></div>
+            <div><dt><StatusIcon status="APPROVED" />Approved</dt><dd>{s.approved}</dd></div>
+            <div><dt><StatusIcon status="REJECTED" />Rejected</dt><dd>{s.rejected}</dd></div>
           </dl>
           <div className="reasons">
             <h2>Why cases were held up</h2>

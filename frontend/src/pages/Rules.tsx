@@ -1,10 +1,13 @@
-const GROUPS: [string, string, string[]][] = [
+import type { Owner, Status } from '../api'
+import { StatusIcon } from '../ui'
+
+const GROUPS: [string, string, string[], Status, Owner?][] = [
   ['Rejected', 'Only when a fact is confirmed. A rejected case cannot be reopened.', [
     'The tax registry says the GST registration is cancelled.',
     'The PAN, tax number or bank account is the one of a vendor on the fraud list, whatever the business calls itself now.',
     'The PAN or bank account is on the blocklist, even under a new business name.',
     'The vendor is already onboarded and nothing has changed, or the exact same file was already sent.',
-  ]],
+  ], 'REJECTED'],
   ['Pending: needs a person', 'When it could be fraud or could be innocent, and only a person can tell.', [
     'Something is the same or nearly the same as at a vendor on the fraud list: a name, the contact person, the address, phone, email, website, account holder or signature, or a PAN, tax or account number with one changed character. A new spelling, another order of the words or a 0 instead of an O does not help.',
     'Only one of the papers, or an older copy, belongs to a vendor on the fraud list.',
@@ -31,7 +34,7 @@ const GROUPS: [string, string, string[]][] = [
     'The business is outside India, and the tax and bank registers do not know it.',
     'A name is in one alphabet on the form and in another on a document, so it cannot be compared letter by letter.',
     'One case holds the forms of several businesses, for example two vendors in one PDF.',
-  ]],
+  ], 'PENDING', 'REVIEWER'],
   ['Pending: waiting for the vendor', 'When the vendor can fix it. They get an email with an upload link, and the same case continues.', [
     'A document is missing, is the wrong kind, or cannot be read.',
     'A needed detail is blank on the form and no other document shows it.',
@@ -43,14 +46,14 @@ const GROUPS: [string, string, string[]][] = [
     'The IFSC belongs to another bank than the one on the form, or the PIN code is in another state.',
     'Two business types are ticked, the type does not fit the name, or the country does not fit the tax number.',
     'The account number is the phone number or a row of digits such as 1234567890. Words such as "N/A" or "xxx" count as blank.',
-  ]],
+  ], 'PENDING', 'VENDOR'],
   ['Approved', 'When every check passes. Small things are noted but do not hold up a good vendor.', [
     'A detail is blank on the form, but the PAN record, GST certificate, tax document, cheque or bank letter shows it. It is then taken from there.',
     'The bank account is in the trading name registered for tax.',
     'A name has a small spelling difference, or a legal form is written out: GmbH, SARL, S.L., प्रा. लि.',
     'There is no company stamp.',
     'A word is misspelt, the city is not in the state, or the PAN does not fit the name. This is marked in orange on the page, so you can look at it.',
-  ]],
+  ], 'APPROVED'],
 ]
 
 export default function Rules() {
@@ -58,8 +61,8 @@ export default function Rules() {
     <>
       <header className="page"><div><h1>How it decides</h1>
         <p>AI only reads documents. These fixed rules make every decision, so the same file always gets the same answer.</p></div></header>
-      <div className="rules">{GROUPS.map(([title, why, items]) => (
-        <section key={title} className="card pad"><h2>{title}</h2><p>{why}</p><ul>{items.map((i) => <li key={i}>{i}</li>)}</ul></section>))}
+      <div className="rules">{GROUPS.map(([title, why, items, status, owner]) => (
+        <section key={title} className="card pad"><h2 className="state"><StatusIcon status={status} owner={owner} size={19} />{title}</h2><p>{why}</p><ul>{items.map((i) => <li key={i}>{i}</li>)}</ul></section>))}
       </div>
       <section className="card pad"><h2>What this demo assumes</h2><ul>
         <li>The tax registry, bank confirmation, blocklist and fraud list are made-up tables. In real use they would be outside services.</li>
