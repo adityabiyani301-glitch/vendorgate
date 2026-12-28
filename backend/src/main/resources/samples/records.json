@@ -17,6 +17,7 @@
 {"code":"R-E08","legalName":"Senvorik Security Services Private Limited","entityType":"Private Limited","pan":"ZZOCS2508U","gstin":"07ZZOCS2508U1ZE","state":"Delhi","address":"28, Sample Market Road, New Delhi","contactName":"Jatin Exampuri","email":"accounts@senvorik.example","phone":"+91 00000 54056","bankName":"Navdeep Demo Bank","accountHolder":"Senvorik Security Services Private Limited","accountNumber":"997707036607","ifsc":"ZNDB0000244"},
 {"code":"R-E11","legalName":"Monsira Flowers Private Limited","entityType":"Private Limited","pan":"ZZRCM2511P","gstin":"19ZZRCM2511P1ZR","state":"West Bengal","address":"31, Sample Market Road, Kolkata - 700001","contactName":"Tanvi Mockery","email":"accounts@monsira.example","phone":"+91 00000 54077","bankName":"Navdeep Demo Bank","accountHolder":"Monsira Flowers Private Limited","accountNumber":"997714673266","ifsc":"ZNDB0000228"},
 {"code":"R-E12","legalName":"Fendrique Tools Private Limited","entityType":"Private Limited","pan":"ZZSCF2512W","gstin":"29ZZSCF2512W1ZH","state":"Karnataka","address":"32, Sample Market Road, Bengaluru","contactName":"Sameer Testwala","email":"accounts@fendrique.example","phone":"+91 00000 54084","bankName":"Navdeep Demo Bank","accountHolder":"Fendrique Tools Private Limited","accountNumber":"997780674757","ifsc":"ZNDB0000226"},
+{"code":"R-E13","legalName":"Ondrivelle Handicrafts Private Limited","entityType":"Private Limited","pan":"ZZTCO2513D","gstin":"29ZZTCO2513D1Z9","state":"Karnataka","address":"No. 218 Hollow Chambers, Pretend Cross Rd, Bangalore","contactName":"Gireesh Bahanewala","email":"accounts@ondrivelle.example","phone":"+91 00000 54091","bankName":"Navdeep Demo Bank","accountHolder":"Ondrivelle Handicrafts Private Limited","accountNumber":"997761285873","ifsc":"ZNDB0000207"},
 {"code":"R-E09","legalName":"雾桥样品陶瓷有限公司","entityType":"有限责任公司","address":"示例省样本市演示路58号","contactName":"范例文","email":"accounts@wuqiao-taoci.example","phone":"+86 00000 54063","bankName":"样例银行样本市分行","accountHolder":"雾桥样品陶瓷有限公司","accountNumber":"9957422710399343205","country":"China","taxNumber":"91000000MA3090235W","bankCode":"999762861395"}
 ],
 "taxRegistry": [
@@ -34,6 +35,7 @@
 {"number":"07ZZOCS2508U1ZE","pan":"ZZOCS2508U","state":"Delhi","legalName":"Senvorik Security Services Private Limited","status":"ACTIVE"},
 {"number":"19ZZRCM2511P1ZR","pan":"ZZRCM2511P","state":"West Bengal","legalName":"Monsira Flowers Private Limited","status":"ACTIVE"},
 {"number":"29ZZSCF2512W1ZH","pan":"ZZSCF2512W","state":"Karnataka","legalName":"Fendrique Tools Private Limited","status":"ACTIVE"},
+{"number":"29ZZTCO2513D1Z9","pan":"ZZTCO2513D","state":"Karnataka","legalName":"Ondrivelle Handicrafts Private Limited","status":"ACTIVE"},
 {"country":"China","number":"91000000MA3090235W","legalName":"雾桥样品陶瓷有限公司","status":"ACTIVE"}
 ],
 "bankRegistry": [
@@ -50,6 +52,7 @@
 {"india":true,"account":"997707036607","code":"ZNDB0000244","holderName":"Senvorik Security Services Private Limited","bankName":"Navdeep Demo Bank"},
 {"india":true,"account":"997714673266","code":"ZNDB0000228","holderName":"Monsira Flowers Private Limited","bankName":"Navdeep Demo Bank"},
 {"india":true,"account":"997780674757","code":"ZNDB0000226","holderName":"Fendrique Tools Private Limited","bankName":"Navdeep Demo Bank"},
+{"india":true,"account":"997761285873","code":"ZNDB0000207","holderName":"Ondrivelle Handicrafts Private Limited","bankName":"Navdeep Demo Bank"},
 {"account":"9957422710399343205","code":"999762861395","holderName":"雾桥样品陶瓷有限公司","bankName":"样例银行样本市分行"}
 ],
 "blocklist": [

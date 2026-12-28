@@ -2,6 +2,7 @@ package com.vendorgate.rules;
 
 import com.vendorgate.model.Model.BankRecord;
 import com.vendorgate.model.Model.DocType;
+import com.vendorgate.model.Model.Listed;
 import com.vendorgate.model.Model.TaxRecord;
 import com.vendorgate.model.Model.Vendor;
 import java.util.List;
@@ -67,4 +68,9 @@ public interface ReferenceData {
 
     /** Returns the reason when the value is blocked. Kind is PAN or ACCOUNT. */
     Optional<String> blockedReason(String kind, String value);
+
+    /** Everybody on the fraud list. */
+    default List<Listed> fraudList() {
+        return List.of();
+    }
 }

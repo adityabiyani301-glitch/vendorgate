@@ -1,5 +1,6 @@
 // Makes what the buttons under "Try a sample" need: node samples.mjs <empty work folder>
 // Needs Google Chrome. Writes the records of the sample vendors, and the two edge cases that are not on our own form.
+// A file that is there already stays, because the saved answers of the AI belong to exactly that file. Delete it to draw it again.
 // Our own form is drawn by the app itself, see SampleMaker in backend/src/test. The numbered samples are made by Numbered.java.
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -32,8 +33,11 @@ const EDGE = [
   edge(8, 'Senvorik Security Services Private Limited', 'Private Limited', '07', 'Delhi', 'New Delhi', 'Jatin Exampuri'),
   edge(10, 'Grevaldi Kitchens Private Limited', 'Private Limited', '27', 'Maharashtra', 'Pune', 'Gauri Fictori'),
   edge(11, 'Monsira Flowers Private Limited', 'Private Limited', '19', 'West Bengal', 'Kolkata', 'Tanvi Mockery'),
-  edge(12, 'Fendrique Tools Private Limited', 'Private Limited', '29', 'Karnataka', 'Bengaluru', 'Sameer Testwala')]
+  edge(12, 'Fendrique Tools Private Limited', 'Private Limited', '29', 'Karnataka', 'Bengaluru', 'Sameer Testwala'),
+  edge(13, 'Ondrivelle Handicrafts Private Limited', 'Private Limited', '29', 'Karnataka', 'Bengaluru', 'Gireesh Bahanewala')]
 EDGE.find((v) => v.code === 'R-E11').address += ' - 700001'
+// Nearly the address of F-0003 on the fraud list, and nearly its contact person as well.
+EDGE.find((v) => v.code === 'R-E13').address = 'No. 218 Hollow Chambers, Pretend Cross Rd, Bangalore'
 const by = (no) => EDGE.find((v) => v.code.endsWith(String(no).padStart(2, '0')))
 
 const seed = 'wuqiao-taoci', [chineseAccount, chineseCode] = bank.CN(seed)
@@ -104,7 +108,7 @@ const mail = `<style>@page{size:A4;margin:0}*{box-sizing:border-box}body{margin:
 
 // ------------------------------------------------------------------- drawing
 const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
-console.log((await Promise.all([['09-wuqiao-taoci.pdf', chinese], ['11-monsira-flowers.pdf', mail]].map(async ([file, body]) => {
+console.log((await Promise.all([['09-wuqiao-taoci.pdf', chinese], ['11-monsira-flowers.pdf', mail]].filter(([file]) => !fs.existsSync(path.join(out, 'edge', file))).map(async ([file, body]) => {
   const html = path.join(work, file + '.html'), target = path.join(out, 'edge', file)
   fs.writeFileSync(html, `<!doctype html><meta charset="utf-8">${body}`)
   await run(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${path.join(work, 'chrome-' + file.slice(0, 2))}`, '--virtual-time-budget=2500', '--no-pdf-header-footer', `--print-to-pdf=${target}`, 'file:///' + html.replace(/\\/g, '/')])

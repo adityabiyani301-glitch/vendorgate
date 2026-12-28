@@ -6,6 +6,7 @@ import static com.vendorgate.model.Model.DocType.PAN_CARD;
 import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
 
 import com.vendorgate.model.Model.BankRecord;
+import com.vendorgate.model.Model.Listed;
 import com.vendorgate.model.Model.Original;
 import com.vendorgate.model.Model.TaxRecord;
 import com.vendorgate.model.Model.Vendor;
@@ -15,6 +16,7 @@ import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.ReferenceData;
 import com.vendorgate.rules.TaxIds;
 import java.sql.Types;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -216,6 +218,12 @@ public class DbReference implements ReferenceData {
         return db.sql("select reason || case when value <> :v then ' It is on the list as ' || value || '.' else '' end from blocklist where kind = :k and "
                         + (kind.equals("ACCOUNT") ? sameAccount("value") : "value = :v") + " order by value = :v desc limit 1")
                 .param("k", kind).param("v", value).query(String.class).optional();
+    }
+
+    @Override
+    public List<Listed> fraudList() {
+        return db.sql("select " + VENDOR_COLUMNS.replace("vendor_code", "fraud_code as vendor_code") + ", kind, reason, listed_on from fraud_vendors order by id")
+                .query((rs, i) -> new Listed(ROW.mapRow(rs, i), rs.getString("kind"), rs.getString("reason"), rs.getObject("listed_on", LocalDate.class))).list();
     }
 
     /**

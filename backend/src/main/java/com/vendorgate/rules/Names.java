@@ -84,7 +84,7 @@ public final class Names {
         return normalise(s, false);
     }
 
-    private static String normalise(String s, boolean umlautAsTwo) {
+    static String normalise(String s, boolean umlautAsTwo) {
         if (s == null) return "";
         String t = Normalizer.normalize(s, Normalizer.Form.NFKC).toUpperCase(Locale.ROOT);
         if (umlautAsTwo) t = t.replace("Ä", "AE").replace("Ö", "OE").replace("Ü", "UE");
@@ -109,13 +109,19 @@ public final class Names {
     public static String looks(String name) {
         StringBuilder out = new StringBuilder();
         for (String word : normalise(name).split(" ")) {
-            if (FORMS.contains(word)) continue;
-            for (int i = 0; i < word.length(); i++) {
-                int at = SHAPES.indexOf(word.charAt(i));
-                out.append(at < 0 ? word.charAt(i) : LIKE.charAt(at));
-            }
+            if (!FORMS.contains(word)) out.append(shape(word));
         }
         return out.length() < 4 ? "" : out.toString();
+    }
+
+    /** A word in capital letters as it looks at a quick glance, so "GR1BZ0LAN" is the same as "GRIBZOLAN". */
+    static String shape(String word) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < word.length(); i++) {
+            int at = SHAPES.indexOf(word.charAt(i));
+            out.append(at < 0 ? word.charAt(i) : LIKE.charAt(at));
+        }
+        return out.toString();
     }
 
     static double similarity(String a, String b) {

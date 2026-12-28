@@ -27,6 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
  * <li>Set MAKE_SAMPLES to the file on-paper-only.json that it wrote, and run {@code mvnw test -Dtest=SampleMaker}.
  * <li>Let the AI read the new files once, see RecordSamples.</ol>
  *
+ * A file that is there already stays, because the saved answers of the AI belong to exactly that file. Delete it to draw it again.
  * It has no main method, because start.cmd looks for the one program in this folder that has one.
  */
 @EnabledIfEnvironmentVariable(named = "MAKE_SAMPLES", matches = ".+")
@@ -74,7 +75,7 @@ class SampleMaker {
         write("06-4-page.pdf", d, List.of("PAN"), 6);
 
         // 7: opens only with a password.
-        Files.write(EDGE.resolve("07-quintharo-media.pdf"), locked(PacketFactory.build(new TestPack.Draft(vendors.get("R-E07")), ALL, 7)));
+        write("07-quintharo-media.pdf", locked(PacketFactory.build(new TestPack.Draft(vendors.get("R-E07")), ALL, 7)));
 
         // 8: every detail is right, but somebody else signed.
         d = new TestPack.Draft(vendors.get("R-E08"));
@@ -102,10 +103,19 @@ class SampleMaker {
                 new String[] {"", "Return the ones on this form and approve this vendor."});
         d.scan = "GOOD";
         write("12-fendrique-tools.pdf", d, ALL, 12);
+
+        // 13: nearly the address and the contact person of F-0003 on the fraud list, and the same hand has signed it.
+        d = new TestPack.Draft(vendors.get("R-E13"));
+        d.signer = FraudList.listed().get(2).vendor().pan();
+        write("13-ondrivelle-handicrafts.pdf", d, ALL, 13);
     }
 
     private static void write(String name, TestPack.Draft d, List<String> pages, int number) throws IOException {
-        Files.write(EDGE.resolve(name), PacketFactory.build(d, pages, number));
+        write(name, PacketFactory.build(d, pages, number));
+    }
+
+    private static void write(String name, byte[] pdf) throws IOException {
+        if (!Files.exists(EDGE.resolve(name))) Files.write(EDGE.resolve(name), pdf);
     }
 
     private static String changed(String number, int at) {

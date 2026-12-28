@@ -13,6 +13,7 @@ import com.vendorgate.model.Model.Group;
 import com.vendorgate.model.Model.Look;
 import com.vendorgate.model.Model.ReadResult;
 import com.vendorgate.model.Model.Vendor;
+import com.vendorgate.rules.FraudCheck;
 import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.Readings;
 import com.vendorgate.rules.RuleEngine;
@@ -32,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -126,10 +128,10 @@ public class Sheets {
         for (Finding f : now(p, last.at())) {
             // The decision was made before this check existed. The person sees it, and can run the case again.
             boolean known = stored.stream().anyMatch(s -> s.code().equals(f.code()));
-            all.add(known || f.outcome() == com.vendorgate.model.Model.Outcome.PASS ? f
-                    : new Finding(f.code(), f.group(), f.outcome(), f.title(), f.explanation() + " (This check is newer than the decision on this case.)", f.evidence(), f.vendorMessage(), f.fields()));
+            all.add(known || f.outcome() == com.vendorgate.model.Model.Outcome.PASS ? f : newer(f, "This check is newer than the decision on this case."));
         }
-        stored.stream().filter(f -> f.group() == Group.DATABASE).forEach(all::add);
+        stored.stream().filter(f -> f.group() == Group.DATABASE || f.group() == Group.FRAUD).forEach(all::add);
+        FraudCheck.added(rules.fraud(p, reference.fraudList(), Map.of()), stored).forEach(f -> all.add(newer(f, "This was found after the decision on this case.")));
         Vendor original = reference.original(p, id).map(o -> o.vendor()).orElse(null);
 
         Map<Sheet.State, Integer> counts = new EnumMap<>(Sheet.State.class);
@@ -152,7 +154,8 @@ public class Sheets {
             List<Map<String, Object>> boxes = new ArrayList<>();
             if (d.read() == null && d.boxes().isEmpty()) counts.merge(Sheet.State.MISSING, 1, Integer::sum);
             for (Sheet.Box b : d.boxes()) {
-                if (d.used()) counts.merge(b.state(), 1, Integer::sum);
+                // On a copy that was replaced, only the fraud list still matters.
+                if (d.used() || b.state() == Sheet.State.FRAUD) counts.merge(b.state(), 1, Integer::sum);
                 Map<String, Object> box = new LinkedHashMap<>();
                 box.put("key", b.key());
                 box.put("field", b.field());
@@ -177,6 +180,10 @@ public class Sheets {
         // Files whose list has only what we asked for, because AI did not go through them detail by detail.
         out.put("short", cases.packet(id).read.docs().stream().map(DocRead::fileName).distinct().filter(n -> shortList(p, n)).toList());
         return out;
+    }
+
+    private static Finding newer(Finding f, String remark) {
+        return new Finding(f.code(), f.group(), f.outcome(), f.title(), f.explanation() + " (" + remark + ")", f.evidence(), f.vendorMessage(), f.fields());
     }
 
     /** How much of the width of a page a number beside a box takes. */
@@ -256,7 +263,8 @@ public class Sheets {
 
     /**
      * Google is sometimes too busy for the list of details. Then it is asked for again, up to three times. When that
-     * list shows something the decision did not know about, a case that is still open is checked once more.
+     * list shows something the decision did not know about, a case that is still open is checked once more. A closed one
+     * stays closed, but nobody on the fraud list goes unnoticed.
      */
     @Scheduled(initialDelay = 60, fixedDelay = 60, timeUnit = TimeUnit.SECONDS)
     public void catchUp() {
@@ -279,15 +287,17 @@ public class Sheets {
         });
     }
 
-    private void checkAgain(UUID id) {
-        List<Finding> before = cases.findings(id), after = RuleEngine.stops(now(cases.packet(id), reading(id).at()));
+    void checkAgain(UUID id) {
+        Packet p = cases.packet(id);
+        List<Finding> before = cases.findings(id), after = RuleEngine.stops(now(p, reading(id).at())), fraud = FraudCheck.added(rules.fraud(p, reference.fraudList(), Map.of()), before);
         List<String> known = before.stream().map(f -> f.code() + f.title()).toList();
-        List<String> news = after.stream().filter(f -> !known.contains(f.code() + f.title())).map(Finding::title).toList();
+        List<String> news = Stream.concat(fraud.stream(), after.stream().filter(f -> !known.contains(f.code() + f.title()))).map(Finding::title).toList();
         // The case may only be waiting for the second look at its numbers.
         boolean confirmed = onlyOnce(before) && !onlyOnce(after);
         if (news.isEmpty() && !confirmed) return;
         UUID run = pipeline.whileDeciding(() -> {
             var c = db.sql("select status, (select round from runs where case_id = c.id order by queued_at desc limit 1) as round from cases c where id = :c for update").param("c", id).query().singleRow();
+            if (!fraud.isEmpty() && List.of("APPROVED", "REJECTED").contains(c.get("status"))) pipeline.flag(id, fraud);
             if (!"PENDING".equals(c.get("status"))) return null;
             pipeline.audit(id, "System", "RUN_AGAIN", news.isEmpty() ? "A second look has now confirmed the numbers" : "The list of every detail shows something new: " + String.join(", ", news));
             return pipeline.createRun(id, (Integer) c.get("round"), "RERUN", "System");

@@ -23,6 +23,13 @@ public final class TestPacket {
         return PacketFactory.build(draft(v, v, v, ""), List.of(pages), 1);
     }
 
+    /** An older form comes first, and then everything that counts. */
+    public static byte[] afterAnOlderForm(Vendor v, Vendor before) {
+        TestPack.Draft d = draft(v, v, v, "");
+        d.oldForm = before;
+        return PacketFactory.build(d, List.of("OLD_FORM", "FORM", "GST", "PAN", "BANK"), 1);
+    }
+
     /** A form with empty boxes, and papers that may belong to someone else. */
     public static byte[] blank(Vendor form, Vendor certificate, Vendor panCard, Vendor bankProof, List<String> pages, String... fields) {
         TestPack.Draft d = draft(form, form, form, "");

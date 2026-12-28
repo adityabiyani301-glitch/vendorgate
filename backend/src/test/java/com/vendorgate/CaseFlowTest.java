@@ -146,7 +146,7 @@ class CaseFlowTest {
         cases.correct(id, Map.of("BANK_PROOF.bankName", "Toledo Sample Bank"), "Reviewer", null);
         settle(id);
         assertThat(status(id)).isEqualTo("PENDING:VENDOR");
-        assertThat(stages(id)).contains("COMPLETENESS=ATTENTION", "FORMAT=SKIPPED", "CROSS_CHECK=SKIPPED", "DATABASE=SKIPPED");
+        assertThat(stages(id)).contains("COMPLETENESS=ATTENTION", "FORMAT=SKIPPED", "CROSS_CHECK=SKIPPED", "FRAUD=SKIPPED", "DATABASE=SKIPPED");
         assertThat(codes(id)).doesNotContain("FORMATS_OK", "DOCUMENTS_AGREE", "DATABASE_OK");
         // A complete file still shows what was really compared.
         UUID good = submit(Scenario.CLEAN, 1);
@@ -554,7 +554,7 @@ class CaseFlowTest {
         UUID id = upload(1, List.of("notes.pdf", "broken.pdf"), null, good, bad, broken).getFirst();
 
         JsonNode d = get("/api/cases/" + id);
-        assertThat(d.path("runs").get(0).path("stages").size()).isEqualTo(8);
+        assertThat(d.path("runs").get(0).path("stages").size()).isEqualTo(9);
         assertThat(d.path("missingDocuments").get(0).asString()).isEqualTo("BANK_PROOF");
         assertThat(d.path("files").get(0).path("fileName").asString()).isEqualTo("good.pdf");
         assertThat(get("/api/cases?status=PENDING&owner=VENDOR&q=vo-").path("total").asInt()).isEqualTo(1);

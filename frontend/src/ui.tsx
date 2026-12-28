@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, BellRing, Check, CircleX, Clock3, FolderOpen, Loader, Mail, MailCheck, MailX, UploadCloud, UserRoundSearch, X } from 'lucide-react'
-import { post, since, when, type Email, type Owner, type Status, type Waiting } from './api'
+import { AlertTriangle, BellRing, Check, CircleX, Clock3, FolderOpen, Loader, Mail, MailCheck, MailX, ShieldAlert, ShieldCheck, UploadCloud, UserRoundSearch, X } from 'lucide-react'
+import { post, since, when, type Email, type Flagged, type Owner, type Status, type Waiting } from './api'
 
 export function StatusBadge({ status, owner }: { status: Status; owner?: Owner }) {
   const [cls, Icon, label] =
@@ -11,6 +11,13 @@ export function StatusBadge({ status, owner }: { status: Status; owner?: Owner }
     : owner === 'REVIEWER' ? (['person', UserRoundSearch, 'Pending: needs a person'] as const)
     : (['wait', Clock3, 'Pending: waiting for vendor'] as const)
   return <span className={`badge ${cls}`}><Icon size={14} className={status === 'PROCESSING' ? 'spin' : ''} aria-hidden />{label}</span>
+}
+
+/** Beside the status of a case that is like a vendor on the fraud list. */
+export function FraudBadge({ c }: { c: Flagged }) {
+  if (!c.fraud) return null
+  const cleared = c.fraud === 'CLEARED', Icon = cleared ? ShieldCheck : ShieldAlert
+  return <span className={`badge ${cleared ? 'note' : 'fraud'}`}><Icon size={14} aria-hidden />{c.fraud === 'LISTED' ? `On the fraud list: ${c.fraudCode}` : cleared ? `Compared with ${c.fraudCode}: somebody else` : `Like ${c.fraudCode} on the fraud list`}</span>
 }
 
 export function ErrorNote({ children }: { children: ReactNode }) {

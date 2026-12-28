@@ -10,6 +10,7 @@ select (select count(*) from vendors)           as vendors_we_work_with,
        (select count(*) from tax_registry_abroad)  as tax_registers_of_other_countries,
        (select count(*) from bank_registry_abroad) as banks_of_other_countries,
        (select count(*) from blocklist)         as blocklist,
+       (select count(*) from fraud_vendors)     as fraud_list,
        (select count(*) from cases)             as submissions,
        (select count(*) from emails)            as emails;
 
@@ -76,3 +77,36 @@ select count(*) as emails, count(*) filter (where copy_status = 'SENT') as in_yo
 -- 10. The signature and stamp we hold for one business. Double-click a value in the image column to see the picture.
 select distinct d.legal_name, s.kind, s.image from specimens s join original_details d on d.pan = s.pan
 where d.legal_name ilike '%aarkova consulting%' order by s.kind;
+
+-- 11. THE FRAUD LIST: vendors who cheated somebody or did not pay. The page "Fraud list" of the website shows the same.
+select fraud_code, kind, legal_name, trade_name, reason, listed_on, pan, gstin, contact_name, address, phone, email, bank_name, account_holder, account_number, ifsc,
+       coalesce(country, 'India') as country, tax_number, bank_code, signature
+from fraud_vendors order by fraud_code;
+
+-- 12. The submissions that are like somebody on the fraud list, newest first.
+--     LISTED = the same PAN, tax number or bank account. SIMILAR = something else is the same or nearly the same.
+--     CLEARED = a person has compared the two and approved the vendor, because it is somebody else.
+select c.ref, c.vendor_name, c.fraud, c.fraud_code, f.legal_name as on_the_fraud_list, f.kind, c.status, c.owner as waiting_for, c.decided_by, c.created_at
+from cases c left join fraud_vendors f on f.fraud_code = c.fraud_code where c.fraud is not null order by c.created_at desc;
+
+-- 13. PUT SOMEBODY ON THE FRAUD LIST. Only the name is needed, but every other detail helps to find them again.
+--     It counts from the next submission on. For a case that is still open, press "Run again" on its page.
+-- insert into fraud_vendors (kind, reason, legal_name, pan, contact_name, address, phone, email, account_number, ifsc)
+-- values ('FRAUD', 'Took the money and never delivered', 'My Demo Fraud Traders', 'XXXCF0001A', 'Demo Person', '1 Demo Street, Chennai',
+--         '+91 00000 22222', 'accounts@mydemofraud.example', '900099990002', 'SDBK0001234');
+
+-- 14. PUT A BUSINESS FROM OUR RECORDS ON THE FRAUD LIST, with all its details and its signature. FRAUD or DEFAULTER.
+-- insert into fraud_vendors (kind, reason, legal_name, trade_name, entity_type, pan, gstin, state, address, contact_name, email, phone,
+--                            bank_name, account_holder, account_number, ifsc, country, tax_number, bank_code, signature)
+-- select 'DEFAULTER', 'Did not pay the bill', legal_name, trade_name, entity_type, pan, gstin, state, address, contact_name, email, phone,
+--        bank_name, account_holder, account_number, ifsc, country, tax_number, bank_code,
+--        (select image from specimens s where s.pan = o.pan and s.kind = 'SIGNATURE')
+-- from original_details o where legal_name ilike '%nilgiri%' limit 1;
+
+-- 15. TAKE SOMEBODY OFF THE FRAUD LIST. Use the number from query 11.
+-- delete from fraud_vendors where fraud_code = 'F-0025';
+
+-- 16. Is one of the vendors we already work with on the fraud list? The same PAN, tax number or bank account.
+select v.vendor_code, v.legal_name, f.fraud_code, f.kind, f.legal_name as on_the_fraud_list, f.reason
+from vendors v join fraud_vendors f on f.pan = v.pan or f.account_number = v.account_number
+     or (f.tax_number = v.tax_number and f.country = v.country) order by v.vendor_code;

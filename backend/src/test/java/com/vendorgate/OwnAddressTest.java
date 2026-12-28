@@ -115,7 +115,7 @@ class OwnAddressTest {
                 if (!path.startsWith("/api/") || path.endsWith(".zip")) continue;
                 for (UUID id : List.of(sent, waiting)) {
                     String url = path.replace("{id}", path.startsWith("/api/files/") ? one("select id::text from case_files where case_id = :c", id) : path.startsWith("/api/vendors/") ? "1" : id.toString())
-                            .replace("{page}", "1").replace("{scenario}", "CLEAN").replace("{token}", one("select respond_token from cases where id = :c", id));
+                            .replace("{page}", "1").replace("{scenario}", "CLEAN").replace("{code}", "F-0003").replace("{token}", one("select respond_token from cases where id = :c", id));
                     assertThat(url).as("a new kind of address, so this test has to know what to fill in").doesNotContain("{");
                     var answer = web.get().uri(url).exchange().getResponse();
                     String text = answer.getContentAsString(StandardCharsets.UTF_8);

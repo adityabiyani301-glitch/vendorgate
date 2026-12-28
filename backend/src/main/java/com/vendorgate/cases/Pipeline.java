@@ -17,6 +17,7 @@ import com.vendorgate.model.Model.Outcome;
 import com.vendorgate.model.Model.ReadResult;
 import com.vendorgate.model.Model.Status;
 import com.vendorgate.model.Model.Vendor;
+import com.vendorgate.rules.FraudCheck;
 import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.ReferenceData.Earlier;
 import com.vendorgate.rules.RuleEngine;
@@ -73,8 +74,8 @@ public class Pipeline {
 
     static final String[][] STAGES = {
         {"RECEIVE", "Receive the files"}, {"READ", "Read the documents"}, {"COMPLETENESS", "Check nothing is missing"},
-        {"FORMAT", "Check ID formats"}, {"CROSS_CHECK", "Compare the documents"}, {"DATABASE", "Check our records"},
-        {"DECIDE", "Decide"}, {"COMMUNICATE", "Tell the vendor"}};
+        {"FORMAT", "Check ID formats"}, {"CROSS_CHECK", "Compare the documents"}, {"FRAUD", "Compare with the fraud list"},
+        {"DATABASE", "Check our records"}, {"DECIDE", "Decide"}, {"COMMUNICATE", "Tell the vendor"}};
 
     private final JdbcClient db;
     private final TransactionTemplate tx;
@@ -308,6 +309,21 @@ public class Pipeline {
                 .param("c", caseId).param("a", actor).param("x", action).param("d", detail).update();
     }
 
+    /** What the list of all cases shows. The findings come with the strongest match first. */
+    private void onFraudList(UUID caseId, List<Finding> findings) {
+        Finding match = findings.stream().filter(FraudCheck::isMatch).findFirst().orElse(null);
+        db.sql("update cases set fraud = :f, fraud_code = :e where id = :c").param("f", match == null ? null : match.code().equals(FraudCheck.LISTED) ? "LISTED" : "SIMILAR", Types.VARCHAR)
+                .param("e", match == null ? null : FraudCheck.entry(match), Types.VARCHAR).param("c", caseId).update();
+    }
+
+    /** Something came to light after the decision. That stays as it is, but the case is flagged. Call this inside a transaction. */
+    void flag(UUID caseId, List<Finding> matches) {
+        db.sql("update runs set findings = findings || cast(:f as jsonb) where id = (select id from runs where case_id = :c order by queued_at desc limit 1)")
+                .param("f", json.writeValueAsString(matches)).param("c", caseId).update();
+        onFraudList(caseId, matches);
+        audit(caseId, "System", "FOUND_AFTER_THE_DECISION", String.join(", ", matches.stream().map(f -> f.title() + " (" + FraudCheck.entry(f) + ")").toList()));
+    }
+
     /**
      * Sends an email and notes it in the audit trail. The address on file may have been changed lately by the one who now
      * wants the money, so with a new bank account the older address is told as well.
@@ -381,25 +397,24 @@ public class Pipeline {
             dropOldCorrections(files, read);
             Packet first = new Packet(read, overrides(c.id()));
             String pan = reference.original(first, c.id()).map(o -> o.vendor().pan()).orElse(null);
-            List<Mark> marks = List.of();
+            List<MarkCheck.Compared> marks = List.of();
             try {
-                List<MarkCheck.Compared> compared = markCheck.compare(c.id(), c.round(), first, pan);
-                read = MarkCheck.confirm(read, first, compared);
-                marks = compared.stream().map(MarkCheck.Compared::mark).toList();
+                marks = markCheck.compare(c.id(), c.round(), first, pan);
+                read = MarkCheck.confirm(read, first, marks);
             } catch (Limits.Unreadable e) {
                 // Nobody has compared the signature then, so a person has to look at the form.
                 String form = first.doc(DocType.REGISTRATION_FORM).fileName();
                 if (files.stream().noneMatch(f -> f.fileName().equals(form) && f.round() <= typed)) read = read.withUnread("the signature and stamp in " + form + ", which " + e.is);
             }
             Packet packet = new Packet(read, overrides(c.id()));
-            List<Mark> onForm = marks;
+            List<Mark> onForm = marks.stream().map(MarkCheck.Compared::mark).toList();
             db.sql("update runs set read_result = cast(:j as jsonb), typed = cast(:t as jsonb) where id = :r")
                     .param("j", json.writeValueAsString(read)).param("t", json.writeValueAsString(overrides(c.id()))).param("r", runId).update();
             compareBy(c.id(), packet);
             end(rules.reading(packet), RuleEngine.found(read) + ", read by " + read.method());
 
             if (RuleEngine.needsManualRead(packet)) {
-                for (int i = 0; i < 4; i++) skip("Waiting for a person to read the pages");
+                for (int i = 0; i < 5; i++) skip("Waiting for a person to read the pages");
                 decide(() -> finish(packet, null));
                 return;
             }
@@ -413,6 +428,8 @@ public class Pipeline {
             List<Finding> compared = new ArrayList<>(rules.crossCheck(packet));
             rules.changedMeanwhile(packet, leftToAPerson(files, read)).ifPresent(compared::add);
             end(compared, null);
+            begin();
+            end(rules.fraud(packet, reference.fraudList(), markCheck.hands(marks)), null);
 
             begin(); // its pause is over before the lock is taken
             decide(() -> {
@@ -529,6 +546,7 @@ public class Pipeline {
                     update cases set status = :s, owner = :o, summary = :m, decided_by = 'Rules', updated_at = now()
                     where id = :c""").param("s", d.status().name()).param("o", d.owner()).param("m", d.summary())
                     .param("c", c.id()).update();
+            onFraudList(c.id(), findings);
             audit(c.id(), "System", "DECISION_" + d.status(), d.summary());
             close(d.status() == Status.APPROVED ? "PASSED" : "ATTENTION", switch (d.status()) {
                 case APPROVED -> "Approved. " + d.summary();

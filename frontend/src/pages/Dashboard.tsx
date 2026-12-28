@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Mail, RotateCcw, Search, Upload, X } from 'lucide-react'
+import { Mail, RotateCcw, Search, ShieldAlert, Upload, X } from 'lucide-react'
 import { post, seconds, useLoad, when, type AppStatus, type CaseRow, type Stats, type UploadState } from '../api'
-import { Dialog, ErrorNote, RemindButton, StatusBadge, WaitingFor } from '../ui'
+import { Dialog, ErrorNote, FraudBadge, RemindButton, StatusBadge, WaitingFor } from '../ui'
 
 const FILTERS = [
   ['', '', 'All'], ['PENDING', 'REVIEWER', 'Needs a person'], ['PENDING', 'VENDOR', 'Waiting for vendor'],
@@ -13,7 +13,7 @@ const PAGE = 25
 export default function Dashboard() {
   const [params, setParams] = useSearchParams()
   const go = useNavigate()
-  const status = params.get('status') ?? '', owner = params.get('owner') ?? '', batch = params.get('batch') ?? ''
+  const status = params.get('status') ?? '', owner = params.get('owner') ?? '', fraud = params.get('fraud') ?? '', batch = params.get('batch') ?? ''
   const page = Math.min(1e6, Math.max(0, Math.floor(Number(params.get('page')) || 0)))
   const [typed, setTyped] = useState(params.get('q') ?? '')
   const [resetting, setResetting] = useState(false)
@@ -35,6 +35,7 @@ export default function Dashboard() {
   const u = batch ? upload.data : null
   const query = new URLSearchParams({ status, owner, q: params.get('q') ?? '', page: String(page), size: String(PAGE) })
   if (batch) query.set('batch', batch)
+  if (fraud) query.set('fraud', fraud)
   const list = useLoad<{ total: number; rows: CaseRow[] }>(`/api/cases?${query}`,
     (d) => (d.rows.some((r) => r.status === 'PROCESSING') || (stats.data?.processing ?? 0) > 0 || (stats.data?.sorting.files ?? 0) > 0 ? 1500 : 5000))
   // A link to a page that no longer exists, for example after the demo data was reset.
@@ -101,9 +102,11 @@ export default function Dashboard() {
         <div className="toolbar">
           <div className="segments" role="group" aria-label="Filter by status">
             {FILTERS.map(([st, ow, label]) => (
-              <button key={label} aria-pressed={st === status && ow === owner} onClick={() => change({ status: st, owner: ow })}>{label}</button>
+              <button key={label} aria-pressed={!fraud && st === status && ow === owner} onClick={() => change({ status: st, owner: ow, fraud: '' })}>{label}</button>
             ))}
+            <button className="listed" aria-pressed={!!fraud} onClick={() => change({ status: '', owner: '', fraud: 'any' })}><ShieldAlert size={15} aria-hidden />Fraud list{s && s.fraud > 0 && ` (${s.fraud})`}</button>
           </div>
+          {fraud && fraud !== 'any' && <button className="chip" onClick={() => change({ fraud: 'any' })}>Only {fraud}<X size={14} aria-label="Remove filter" /></button>}
           {batch && <><button className="chip" onClick={() => change({ batch: '' })}>One upload<X size={14} aria-label="Remove filter" /></button>
             <Link className="button" to={`/mailboxes?batch=${batch}`}><Mail size={16} aria-hidden />Emails to these vendors</Link></>}
           <label className="search"><Search size={16} aria-hidden />
@@ -114,16 +117,18 @@ export default function Dashboard() {
             {u && u.status !== 'DONE' ? <><h2>The files are being read</h2><p>The cases appear here as soon as it is clear which files belong to which vendor.</p></>
               : s?.total === 0 ? <><h2>No submissions yet</h2><p>Upload a vendor's documents, or run one of the ready-made samples.</p>
               <Link className="button primary" to="/new">Start with a sample</Link></>
+              : fraud && !batch && !params.get('q') ? <><h2>No submission is like {fraud === 'any' ? 'a vendor' : fraud} on the fraud list</h2><p>Every submission is compared with the <Link to="/fraud-list">fraud list</Link>, detail by detail.</p></>
               : <><h2>Nothing matches</h2><p>Try another filter or search word.</p></>}
           </div>
         ) : (
           <div className="scroll"><table>
             <thead><tr><th>Case</th><th>Vendor</th><th>Status</th><th>Main reason</th><th>Decided by</th><th>Received</th></tr></thead>
             <tbody>{list.data?.rows.map((r) => (
-              <tr key={r.id} className="link" onClick={() => go(`/cases/${r.id}`)}>
+              <tr key={r.id} className={`link ${r.fraud && r.fraud !== 'CLEARED' ? 'flagged' : ''}`} onClick={() => go(`/cases/${r.id}`)}>
                 <td className="nowrap"><Link to={`/cases/${r.id}`} onClick={(e) => e.stopPropagation()}>{r.ref}</Link></td>
                 <td>{r.vendorName ?? <span className="soft">{r.fileName}</span>}</td>
                 <td><StatusBadge status={r.status} owner={r.owner} />
+                  {r.fraud && <div className="under"><FraudBadge c={r} /></div>}
                   {r.waitingSince && <div className="held"><WaitingFor c={r} /><RemindButton id={r.id} remindedAt={r.remindedAt} onSent={list.reload} /></div>}</td>
                 <td className="reason">{r.summary}</td>
                 <td>{r.decidedBy}</td>
@@ -152,7 +157,7 @@ function ResetDialog({ onClose, onDone }: { onClose: () => void; onDone: () => v
   const [busy, setBusy] = useState(false)
   return (
     <Dialog title="Reset demo data?" onClose={onClose}>
-      <p>This deletes every case, email and audit entry, and puts all made-up vendors and original details back as they were. Records you added or changed in the database yourself are lost. It cannot be undone.</p>
+      <p>This deletes every case, email and audit entry, and puts all made-up vendors, original details and the fraud list back as they were. Records you added or changed in the database yourself are lost. It cannot be undone.</p>
       {data?.resetNeedsPin && <label>PIN<input type="password" value={pin} onChange={(e) => setPin(e.target.value)} autoComplete="off" /></label>}
       <ErrorNote>{error}</ErrorNote>
       <button className="danger" disabled={busy} onClick={async () => {

@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.junit.jupiter.api.Test;
@@ -67,7 +69,8 @@ class TestPackTest {
         }
         List<List<String>> rows = new String(files.get("test-cases.csv"), StandardCharsets.UTF_8).lines().skip(1)
                 .map(l -> Pattern.compile("\"((?:[^\"]|\"\")*)\"").matcher(l).results().map(m -> m.group(1)).toList()).toList();
-        assertThat(rows).hasSize(391);
+        assertThat(rows).hasSize(413);
+        assertThat(rows.stream().map(r -> Integer.parseInt(r.get(0))).toList()).as("every file has its own number").isEqualTo(IntStream.rangeClosed(1, 413).boxed().toList());
         // The way a person uploads the whole folder. The app has to find out which files belong to one vendor.
         UUID batch = UUID.randomUUID();
         List<Upload> uploads = new ArrayList<>();
@@ -110,20 +113,25 @@ class TestPackTest {
         JsonMapper json = new JsonMapper();
         for (var e : sent.entrySet()) {
             String file = e.getValue().get(2), expect = e.getValue().get(5);
-            boolean ours = e.getValue().get(1).startsWith("1-"), unknown = e.getValue().get(1).startsWith("10-");
-            if (!ours && !unknown) continue;
+            boolean ours = e.getValue().get(1).startsWith("1-"), unknown = e.getValue().get(1).startsWith("10-"), list = e.getValue().get(1).startsWith("13-");
+            if (!ours && !unknown && !list) continue;
             List<String> titles = cases.findings(e.getKey()).stream().map(Finding::title).toList();
             String mail = e.getValue().get(6), subject = db.sql("select subject from emails where case_id = :c order by created_at limit 1").param("c", e.getKey()).query(String.class).single();
-            if (unknown && !subject.startsWith(mail.split(" ")[0] + " " + mail.split(" ")[1] + " " + mail.split(" ")[2])) wrong.add(file + " got the mail \"" + subject + "\", expected \"" + mail + "\"");
-            if (unknown && titles.stream().noneMatch(t -> expect.equals(t) || expect.startsWith(t + ". "))) wrong.add(file + " misses \"" + expect + "\": " + titles);
+            if ((unknown || list) && !subject.startsWith(String.join(" ", Stream.of(mail.split(" ")).limit(3).toList()))) wrong.add(file + " got the mail \"" + subject + "\", expected \"" + mail + "\"");
+            if ((unknown || list) && titles.stream().noneMatch(t -> expect.equals(t) || expect.startsWith(t + ". "))) wrong.add(file + " misses \"" + expect + "\": " + titles);
             JsonNode sheet = json.readTree(mvc.perform(get("/api/cases/" + e.getKey() + "/sheet")).andReturn().getResponse().getContentAsString());
             List<String> marked = new ArrayList<>();
             for (JsonNode d : sheet.path("docs")) for (JsonNode b : d.path("boxes")) {
                 String state = b.path("state").asString();
-                if (!List.of("WRONG", "MISSING", "CHECK").contains(state)) continue;
+                if (!(list ? state.equals("FRAUD") : List.of("WRONG", "MISSING", "CHECK").contains(state))) continue;
                 marked.add(state + " " + b.path("label").asString() + (b.path("box").isNull() ? " without a place" : ""));
             }
-            boolean clean = ours || file.contains("all-correct");
+            // Without the fraud list, every one of them would have been approved.
+            if (list && !file.contains("own-papers")) {
+                List<String> others = RuleEngine.stops(cases.findings(e.getKey())).stream().map(Finding::code).filter(c -> !c.startsWith("FRAUD_")).toList();
+                if (!others.equals(file.contains("signature") ? List.of("SIGNATURE_DIFFERS") : List.of())) wrong.add(file + " is also stopped by " + others);
+            }
+            boolean clean = ours || file.contains("all-correct") || file.contains("honest");
             if (clean ? marked.stream().anyMatch(m -> !m.startsWith("CHECK")) || file.contains("all-correct") && !marked.isEmpty() : marked.isEmpty()) wrong.add(file + " marks " + marked + " " + titles);
             if (marked.stream().anyMatch(m -> m.endsWith("without a place"))) wrong.add(file + " has no place for " + marked);
             if (file.contains("ten-mistakes") && marked.size() < 10) wrong.add(file + " marks only " + marked);

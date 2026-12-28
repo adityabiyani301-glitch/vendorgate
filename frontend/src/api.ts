@@ -5,16 +5,20 @@ export type Owner = 'VENDOR' | 'REVIEWER' | null
 export type Outcome = 'PASS' | 'NOTE' | 'VENDOR_ACTION' | 'REVIEW' | 'REJECT'
 export type StageStatus = 'WAITING' | 'RUNNING' | 'PASSED' | 'ATTENTION' | 'FAILED' | 'SKIPPED'
 
-export interface CaseRow extends Waiting {
+export interface CaseRow extends Waiting, Flagged {
   id: string; ref: string; vendorName: string | null; status: Status; owner: Owner; summary: string | null
   batchId: string | null; round: number; decidedBy: string | null; createdAt: string; seconds: number | null; fileName: string | null
   sample: string | null
 }
 /** Only while a case waits for the vendor. Otherwise all three are null. */
 export interface Waiting { waitingSince: string | null; remindersSent: number | null; remindedAt: string | null }
+/** LISTED: it is a vendor on the fraud list. SIMILAR: it is like one. CLEARED: a person compared the two, and it is somebody else. */
+export interface Flagged { fraud: 'LISTED' | 'SIMILAR' | 'CLEARED' | null; fraudCode: string | null }
+/** One line of a finding. The last three are only there when it compares a detail with a vendor on the fraud list. */
+export interface Evidence { source: string; value?: string; listed?: string; match?: 'SAME' | 'ALMOST' | 'COMMON' | 'DIFFERENT'; note?: string }
 export interface Finding {
   code: string; group: string; outcome: Outcome; title: string; explanation: string
-  evidence: { source: string; value: string }[]; vendorMessage: string | null
+  evidence: Evidence[]; vendorMessage: string | null
 }
 export interface Stage { code: string; title: string; status: StageStatus; summary: string | null; startedAt: string | null; finishedAt: string | null }
 export interface DocRead { type: string; fileName: string; page: number; legibility: string; note: string | null; readBy: string }
@@ -43,7 +47,7 @@ export interface Email {
   /** The copy to your own inbox. Null when none was asked for. */
   copyStatus: 'WAITING' | 'SENT' | 'FAILED' | null; copyTo: string | null; copySentAt: string | null; copyNext: string | null; copyProblem: string | null
 }
-export interface CaseDetail extends Waiting {
+export interface CaseDetail extends Waiting, Flagged {
   id: string; ref: string; vendorName: string | null; status: Status; owner: Owner; summary: string | null; decidedBy: string | null
   round: number; batchId: string | null; sample: string | null; createdAt: string
   runs: Run[]; comparison: CompareRow[]; missingDocuments: string[]; foreign: boolean
@@ -54,12 +58,12 @@ export interface CaseDetail extends Waiting {
   audit: { id: number; at: string; actor: string; action: string; detail: string | null }[]
 }
 export interface Stats {
-  total: number; approved: number; rejected: number; waitingVendor: number; waitingReviewer: number; processing: number
+  total: number; approved: number; rejected: number; waitingVendor: number; waitingReviewer: number; processing: number; fraud: number
   sorting: { files: number; read: number }
   handledAutomatically: number; medianSeconds: number | null; reasons: { title: string; count: number }[]
 }
 /** What is known about one detail on a page. */
-export type BoxState = 'WRONG' | 'MISSING' | 'CHECK' | 'RIGHT' | 'READ' | 'TAKEN' | 'BLANK'
+export type BoxState = 'FRAUD' | 'WRONG' | 'MISSING' | 'CHECK' | 'RIGHT' | 'READ' | 'TAKEN' | 'BLANK'
 export interface SheetBox {
   key: string; field: string | null; label: string
   /** The label as it is on the page, and in English if that is another language. */
@@ -100,6 +104,16 @@ export interface VendorRow {
   id: number; vendorCode: string; legalName: string; tradeName: string | null; entityType: string | null; pan: string | null; gstin: string | null; state: string | null
   country: string | null; taxNumber: string | null; bankCode: string | null
   email: string; phone: string; bankName: string | null; accountNumber: string; ifsc: string | null; onboardedAt: string; caseId: string | null; changes: number
+}
+
+/** A vendor who cheated somebody or did not pay. Everything but the name can be missing. */
+export interface FraudRow {
+  code: string; kind: 'FRAUD' | 'DEFAULTER'; reason: string | null; since: string; legalName: string; tradeName: string | null; entityType: string | null
+  pan: string | null; gstin: string | null; state: string | null; address: string | null; contactName: string | null; email: string | null; phone: string | null
+  bankName: string | null; accountHolder: string | null; accountNumber: string | null; ifsc: string | null
+  country: string | null; taxNumber: string | null; bankCode: string | null; signed: boolean
+  /** How many submissions were flagged because of it. */
+  cases: number
 }
 
 /** What went wrong, in words for the screen. */
@@ -200,6 +214,9 @@ export function useLoad<T>(url: string | null, every?: (data: T) => number | nul
 
 export const when = (iso: string) =>
   new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+/** "28 April 2025", for a day without a time. */
+export const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
 
 export function duration(from: string | null, to: string | null) {
   if (!from || !to) return ''

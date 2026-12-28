@@ -32,11 +32,11 @@ public final class Sheet {
     private Sheet() {}
 
     /**
-     * WRONG: the vendor has to correct it. MISSING: it has to be there and is not. CHECK: a person should look at it.
+     * FRAUD: a vendor on the fraud list has the same or nearly the same. WRONG: the vendor has to correct it. MISSING: it has to be there and is not. CHECK: a person should look at it.
      * RIGHT: a check confirmed it. READ: nothing to check it with. TAKEN: blank here, but another document shows it.
      * BLANK: empty, and that is allowed.
      */
-    public enum State { WRONG, MISSING, CHECK, RIGHT, READ, TAKEN, BLANK }
+    public enum State { FRAUD, WRONG, MISSING, CHECK, RIGHT, READ, TAKEN, BLANK }
 
     /**
      * @param field   null for a detail that nobody asked for
@@ -88,7 +88,7 @@ public final class Sheet {
         // An older copy was replaced by a newer one. It is shown, so nothing that was sent disappears.
         for (DocRead d : p.read.docs()) {
             if (d.type() == OTHER || out.stream().anyMatch(o -> o.read() != null && samePlace(o.read(), d))) continue;
-            out.add(old(p, d));
+            out.add(old(p, d, about));
         }
         return out;
     }
@@ -147,12 +147,20 @@ public final class Sheet {
         return new Doc(key, d.type(), title, d, true, last, boxes);
     }
 
-    private static Doc old(Packet p, DocRead d) {
+    /** Names a copy that was replaced, inside {@link Finding#fields()}. */
+    static String oldKey(DocRead d) {
+        return "OLD " + d.page() + " " + d.fileName();
+    }
+
+    private static Doc old(Packet p, DocRead d, Map<String, List<Finding>> about) {
         List<Box> boxes = new ArrayList<>();
         d.fields().forEach((f, v) -> {
-            if (d.get(f) != null && !NOT_SHOWN.contains(f)) boxes.add(new Box("OLD " + d.page() + " " + d.fileName() + "." + f, f, RuleEngine.label(f), null, null, shown(f, v), State.READ, List.of(), null));
+            if (d.get(f) == null || NOT_SHOWN.contains(f)) return;
+            // Nothing is checked on an old copy, but a vendor on the fraud list does not disappear with a newer one.
+            List<String> notes = about.getOrDefault(oldKey(d) + "." + f, List.of()).stream().map(x -> said(x, RuleEngine.label(f), v, null)).toList();
+            boxes.add(new Box(oldKey(d) + "." + f, f, RuleEngine.label(f), null, null, shown(f, v), notes.isEmpty() ? State.READ : State.FRAUD, notes, null));
         });
-        return new Doc("OLD " + d.page() + " " + d.fileName(), d.type(), d.type().label + ", replaced by a newer copy", d, false, p.lastPage(d), boxes);
+        return new Doc(oldKey(d), d.type(), d.type().label + ", replaced by a newer copy", d, false, p.lastPage(d), boxes);
     }
 
     /** What a registration needs, when nobody sent a form, and what the other documents already show of it. */
@@ -178,17 +186,17 @@ public final class Sheet {
                 state = state == null ? State.RIGHT : state;
                 continue;
             }
-            State s = switch (x.outcome()) {
+            State s = FraudCheck.isMatch(x) ? State.FRAUD : switch (x.outcome()) {
                 case REJECT, VENDOR_ACTION -> State.WRONG;
                 case REVIEW, NOTE -> State.CHECK;
                 case PASS -> State.RIGHT;
             };
-            if (state == null || s.ordinal() < state.ordinal()) state = s;
-            notes.add(said(x, value, seen == null ? null : seen.value()));
+            state = worse(state, s);
+            notes.add(said(x, RuleEngine.label(f), value, seen == null ? null : seen.value()));
         }
         for (Conflict c : p.read.conflicts()) {
             if (c.type() != d.type() || !c.field().equals(f) || p.corrected(c.type(), f)) continue;
-            state = state == State.WRONG ? state : State.CHECK;
+            state = worse(state, State.CHECK);
             notes.add("The text inside the PDF says " + c.hiddenText() + ", but AI sees " + c.visible() + " on the page.");
         }
         boolean no = TICKS.contains(f) && !"yes".equalsIgnoreCase(raw);
@@ -211,15 +219,19 @@ public final class Sheet {
         if (List.of("state", "entityType").contains(f) && seen != null && f.equals(seen.field()) && seen.value() != null && !plain(seen.value()).equals(plain(value))) notes.add("On the page: \"" + seen.value() + "\".");
         String held = form && original != null && List.of("legalName", "tradeName", "contactName", "accountHolder").contains(f) ? RuleEngine.onFile(original, f) : null;
         if (held != null && Names.compare(value, held) == Names.Match.CLOSE) {
-            state = state == State.WRONG ? state : State.CHECK;
+            state = worse(state, State.CHECK);
             notes.remove("The same is in our database.");
             notes.add("Our database spells it \"" + held + "\".");
         }
-        if (seen != null && List.of("cut off", "unreadable").contains(seen.writing()) && state != State.WRONG) {
-            state = State.CHECK;
+        if (seen != null && List.of("cut off", "unreadable").contains(seen.writing())) {
+            state = worse(state, State.CHECK);
             notes.add("It is " + seen.writing() + " on the page, so please compare.");
         }
         return new Box(key + "." + f, f, RuleEngine.label(f), printed(seen), english(seen), shown(f, value), state, notes, seen);
+    }
+
+    private static State worse(State now, State s) {
+        return now == null || s.ordinal() < now.ordinal() ? s : now;
     }
 
     /** Whether a number can exist at all. Always true for a detail that is not a number. */
@@ -300,11 +312,11 @@ public final class Sheet {
         List<String> notes = new ArrayList<>();
         State state = x.value() == null ? State.BLANK : State.READ;
         for (Finding f : about.getOrDefault(key, List.of())) {
-            state = f.outcome() == Outcome.VENDOR_ACTION ? State.WRONG : State.CHECK;
-            notes.add(said(f, x.value(), null));
+            state = worse(state, FraudCheck.isMatch(f) ? State.FRAUD : f.outcome() == Outcome.VENDOR_ACTION ? State.WRONG : State.CHECK);
+            notes.add(said(f, x.english() != null ? x.english() : x.label(), x.value(), null));
         }
         if (List.of("crossed out", "overwritten", "covered", "cut off", "unreadable").contains(x.writing())) {
-            state = state == State.WRONG ? state : State.CHECK;
+            state = worse(state, State.CHECK);
             notes.add("It is " + x.writing() + " on the page.");
         }
         switch (x.whose()) {
@@ -345,7 +357,9 @@ public final class Sheet {
     }
 
     /** What a check says about this one box. Of several misspelt words, only its own are named. */
-    private static String said(Finding x, String value, String onPage) {
+    private static String said(Finding x, String label, String value, String onPage) {
+        String listed = FraudCheck.isMatch(x) ? FraudCheck.about(x, label) : null;
+        if (listed != null) return listed;
         if (x.code().equals(FieldChecks.SPELLING)) {
             List<String> words = x.evidence().stream().map(e -> e.value().split(" {2}-> {2}")).filter(w -> w.length == 2 && (contains(value, w[0]) || contains(onPage, w[0])))
                     .map(w -> "\"" + w[0] + "\" should probably be \"" + w[1] + "\".").distinct().toList();

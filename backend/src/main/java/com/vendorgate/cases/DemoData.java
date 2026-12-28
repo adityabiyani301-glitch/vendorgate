@@ -6,10 +6,12 @@ import com.vendorgate.model.Model.Blocked;
 import com.vendorgate.model.Model.TaxRecord;
 import com.vendorgate.model.Model.Vendor;
 import com.vendorgate.synth.Abroad;
+import com.vendorgate.synth.FraudList;
 import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.World;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Stream;
 import org.springframework.dao.DataAccessException;
@@ -36,6 +38,7 @@ public class DemoData {
         Long newest = db.queryForObject("select count(*) from applicant_records where pan = ?", Long.class, World.applicants().getLast().pan());
         if (newest == null || newest == 0 || count("specimens") == 0) records();
         if (count("tax_registry_abroad") == 0) add(Abroad.load());
+        if (count("fraud_vendors") == 0) fraudList();
         Abroad samples = Abroad.ofSamples();
         if (!db.queryForList("select record_code from applicant_records", String.class).containsAll(samples.applicants().stream().map(Abroad.Business::code).toList())) add(samples);
     }
@@ -47,7 +50,7 @@ public class DemoData {
 
     /** Everything but the saved AI readings, so a rehearsed demo does not use the daily AI allowance again. */
     private static final String TABLES = "upload_files, uploads, audit_log, emails, run_stages, runs, case_files, vendor_history, cases, vendors, applicant_records, specimens, "
-            + "tax_registry, bank_registry, tax_registry_abroad, bank_registry_abroad, blocklist";
+            + "tax_registry, bank_registry, tax_registry_abroad, bank_registry_abroad, blocklist, fraud_vendors";
     private static final int TRIES = 20;
 
     /** Puts everything back to the start, whatever is going on. */
@@ -96,6 +99,7 @@ public class DemoData {
         records();
         add(Abroad.load());
         add(Abroad.ofSamples());
+        fraudList();
         db.update("insert into audit_log (actor, action, detail) values ('System', 'DEMO_RESET', 'All demo data was put back to the start')");
     }
 
@@ -141,6 +145,18 @@ public class DemoData {
                     + "account_number, ifsc, country, tax_number, bank_code" + moreColumns + ") values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?" + moreValues + ") on conflict do nothing",
                     b.code(), b.legalName(), b.tradeName(), b.entityType(), b.pan(), b.gstin(), b.state(), b.address(), b.contactName(), b.email(), b.phone(), b.bankName(), b.accountHolder(),
                     b.accountNumber(), b.ifsc(), b.country(), b.taxNumber(), b.bankCode());
+        }
+    }
+
+    /** The made-up fraud and defaulter vendors. The database numbers them itself, like the ones that somebody adds later. */
+    private void fraudList() {
+        for (FraudList.Row x : FraudList.load()) {
+            byte[] signature = x.isSigned() ? Marks.png(PacketFactory.specimen(Marks.Kind.SIGNATURE, x.pan())) : null;
+            db.update("""
+                    insert into fraud_vendors (kind, reason, legal_name, trade_name, entity_type, pan, gstin, state, address, contact_name, email, phone, bank_name,
+                                               account_holder, account_number, ifsc, country, tax_number, bank_code, signature, listed_on)
+                    values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", x.kind(), x.reason(), x.legalName(), x.tradeName(), x.entityType(), x.pan(), x.gstin(), x.state(), x.address(), x.contactName(),
+                    x.email(), x.phone(), x.bankName(), x.accountHolder(), x.accountNumber(), x.ifsc(), x.country(), x.taxNumber(), x.bankCode(), signature, LocalDate.parse(x.since()));
         }
     }
 

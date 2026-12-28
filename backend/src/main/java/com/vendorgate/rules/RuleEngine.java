@@ -20,6 +20,7 @@ import com.vendorgate.model.Model.Doubt;
 import com.vendorgate.model.Model.Evidence;
 import com.vendorgate.model.Model.Finding;
 import com.vendorgate.model.Model.Group;
+import com.vendorgate.model.Model.Listed;
 import com.vendorgate.model.Model.Look;
 import com.vendorgate.model.Model.Mark;
 import com.vendorgate.model.Model.Outcome;
@@ -33,6 +34,7 @@ import com.vendorgate.rules.ReferenceData.InUpload;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,7 +51,7 @@ import org.springframework.stereotype.Component;
  * carries its reason.
  *
  * REJECT only on confirmed facts. REVIEW when a person must judge. VENDOR_ACTION when the vendor
- * can fix it. The vendor is told what to send, but never about the blocklist, other vendors or edited files, so a
+ * can fix it. The vendor is told what to send, but never about the blocklist, the fraud list, other vendors or edited files, so a
  * fraudster does not learn which check caught them.
  */
 @Component
@@ -660,6 +662,13 @@ public class RuleEngine {
         return Names.compare(a, b) != Match.DIFFERENT || India.stateOr(a).equalsIgnoreCase(India.stateOr(b));
     }
 
+    // ------------------------------------------------------------- fraud list
+
+    /** @param hands how much the signature looks like the one of an entry, in percent, by the number of that entry */
+    public List<Finding> fraud(Packet p, List<Listed> list, Map<String, Integer> hands) {
+        return FraudCheck.check(p, list, hands);
+    }
+
     // --------------------------------------------------------------- database
 
     public List<Finding> database(Packet p, ReferenceData ref, List<Mark> marks) {
@@ -1171,7 +1180,9 @@ public class RuleEngine {
 
     // --------------------------------------------------------------- decision
 
-    public Decision decide(List<Finding> all) {
+    public Decision decide(List<Finding> found) {
+        // Nothing matters more than the fraud list, so that is what the list of all cases says first.
+        List<Finding> all = found.stream().sorted(Comparator.comparing(f -> !FraudCheck.isMatch(f))).toList();
         List<Finding> reject = with(all, Outcome.REJECT);
         List<Finding> review = with(all, Outcome.REVIEW);
         List<Finding> vendor = with(all, Outcome.VENDOR_ACTION);

@@ -152,13 +152,13 @@ export default function NewSubmission() {
         <div><h2>Try a sample</h2><p>One click sends the papers of a made-up vendor through the same process as an upload. What the AI read comes from a saved result, so it is the same every time. Every check after that runs live.</p></div></header>
       <ErrorNote>{tries.error}</ErrorNote>
       <div className="samples">{tries.data?.filter((t) => t.group !== 'EDGE').map((t) => <TryCard key={t.code} t={t} slow={slow} />)}</div>
-      <header className="page sub"><div><h3>Edge cases</h3><p>Twelve awkward ones, each of a different kind and each with a vendor of its own.</p></div></header>
+      <header className="page sub"><div><h3>Edge cases</h3><p>Thirteen awkward ones, each of a different kind and each with a vendor of its own.</p></div></header>
       <div className="samples">{tries.data?.filter((t) => t.group === 'EDGE').map((t) => <TryCard key={t.code} t={t} slow={slow} />)}</div>
 
       <header className="page sub">
         <div><h2>Samples with the expected result</h2><p>Made-up vendors, each showing one situation. They go through the same process as an upload.</p></div>
         <div className="row"><a className="button" href="/api/samples/pack.zip"><Download size={16} aria-hidden />Download these as 225 files</a>
-          <a className="button primary" href="/api/samples/test-cases.zip"><Download size={16} aria-hidden />Download 390 test cases with a checklist</a>
+          <a className="button primary" href="/api/samples/test-cases.zip"><Download size={16} aria-hidden />Download 410 test cases with a checklist</a>
           <a className="button primary" href="/api/samples/foreign-test-cases.zip"><Download size={16} aria-hidden />Download 58 foreign cases in 7 languages</a></div>
       </header>
       <ErrorNote>{samples.error}</ErrorNote>

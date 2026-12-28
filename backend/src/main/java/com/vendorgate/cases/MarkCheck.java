@@ -3,6 +3,7 @@ package com.vendorgate.cases;
 import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
 
 import com.vendorgate.docs.AiReader;
+import com.vendorgate.docs.Hashes;
 import com.vendorgate.docs.Marks;
 import com.vendorgate.docs.Marks.Kind;
 import com.vendorgate.model.Model.Detail;
@@ -16,11 +17,15 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -110,6 +115,29 @@ public class MarkCheck {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        return out;
+    }
+
+    /** The signatures on the fraud list, ready to be compared, by the fingerprint of the picture. So a new one in the table counts at once. */
+    private final Map<String, Optional<Marks.Strokes>> listed = new ConcurrentHashMap<>();
+
+    /** How much the signature on a form looks like each one on the fraud list, in percent, by the number on that list. Empty when the form has none. */
+    Map<String, Integer> hands(List<Compared> marks) {
+        BufferedImage signed = marks.stream().filter(m -> m.kind() == Kind.SIGNATURE && m.form() != null && m.doubt() == null).map(m -> m.seen() ? Marks.grey(m.form()) : m.form()).findFirst().orElse(null);
+        Marks.Strokes strokes = signed == null ? null : Marks.strokes(signed);
+        if (strokes == null) return Map.of();
+        Map<String, Integer> out = new LinkedHashMap<>();
+        db.sql("select fraud_code, signature from fraud_vendors where length(signature) < 1000000 order by id").query((RowCallbackHandler) rs -> {
+            String code = rs.getString(1);
+            byte[] picture = rs.getBytes(2);
+            if (listed.size() > 1000) listed.clear();
+            Optional<Marks.Strokes> held = listed.computeIfAbsent(Hashes.sha256(picture), k -> {
+                BufferedImage image = Marks.picture(picture);
+                if (image == null) log.warn("The signature of {} on the fraud list is not a picture that can be used", code);
+                return Optional.ofNullable(image == null ? null : Marks.strokes(Marks.grey(image)));
+            });
+            held.ifPresent(h -> out.put(code, Compared.percent(Marks.similarity(strokes, h))));
+        });
         return out;
     }
 

@@ -27,8 +27,8 @@ public final class World {
     private static final String[] LAST = {"Fabrications", "Logistics", "Office Supplies", "Packaging", "Textiles",
         "Software", "Facility Services", "Catering", "Print Works", "Electricals", "Chemicals", "Interiors", "Tools",
         "Agro Foods", "Consulting", "Security Services", "Furniture", "Laboratories", "Travels", "Media"};
-    /** For the businesses that are in none of our records: 630 to 689. */
-    private static final String[] NEW_LAST = {"Ceramics", "Instruments"};
+    /** For the businesses that are in none of our records, 630 to 689, and for those that are compared with the fraud list, 690 to 749. */
+    private static final String[] NEW_LAST = {"Ceramics", "Instruments", "Hardware", "Stationery"};
     private static final String[] GIVEN = {"Asha", "Bhavin", "Chitra", "Devraj", "Esha", "Farhan", "Gauri", "Harish",
         "Ishita", "Jatin", "Kavita", "Lokesh", "Meera", "Naveen", "Ojas", "Pallavi", "Qasim", "Rekha", "Sameer",
         "Tanvi", "Uday", "Varsha", "Waman", "Yamini", "Zubin", "Anil", "Bela", "Chetan", "Divya", "Ekta"};

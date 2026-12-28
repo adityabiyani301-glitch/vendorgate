@@ -61,7 +61,8 @@ class TrySamplesTest {
             entry("EDGE-09", "APPROVED []"),
             entry("EDGE-10", "PENDING:VENDOR [DATE_IMPOSSIBLE, DECLARATION_NOT_TICKED, DOCUMENT_MISMATCH, ENTITY_TYPE_MISMATCH, GSTIN_PAN_MISMATCH, IFSC_FORMAT, PHONE_FORMAT, PIN_CODE_LENGTH, TWO_BOXES_TICKED]"),
             entry("EDGE-11", "APPROVED []"),
-            entry("EDGE-12", "PENDING:REVIEWER [ACCOUNT_NOT_CONFIRMED, DOCUMENT_MISMATCH, ORDERS_TO_COMPUTER, ORIGINAL_DIFFERS]"));
+            entry("EDGE-12", "PENDING:REVIEWER [ACCOUNT_NOT_CONFIRMED, DOCUMENT_MISMATCH, ORDERS_TO_COMPUTER, ORIGINAL_DIFFERS]"),
+            entry("EDGE-13", "PENDING:REVIEWER [FRAUD_SIMILAR]"));
 
     /** The five vendors of the batch. The last two are only held up because they are in the same upload. */
     static final Map<String, String> IN_BATCH = Map.of("TRY-01", EXPECTED.get("TRY-01"), "TRY-02", EXPECTED.get("TRY-02"), "TRY-05", EXPECTED.get("TRY-05"),
@@ -253,7 +254,7 @@ class TrySamplesTest {
         assertThat(r).hasStatus(400);
         assertThat(json.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("message").asString()).contains("07-quintharo-media.pdf", "password");
         assertThat(count("cases")).isZero();
-        for (String unknown : List.of("TRY-04", "TRY-06", "EDGE-13", "CLEAN", "x")) assertThat(web.post().uri("/api/try-samples/" + unknown)).as(unknown).hasStatus(404);
+        for (String unknown : List.of("TRY-04", "TRY-06", "EDGE-14", "CLEAN", "x")) assertThat(web.post().uri("/api/try-samples/" + unknown)).as(unknown).hasStatus(404);
     }
 
     /** The descriptions must not give the answer away. */
@@ -261,7 +262,7 @@ class TrySamplesTest {
     void noTileRevealsTheResult() {
         List<TrySamples.Tile> tiles = TrySamples.tiles();
         assertThat(tiles.stream().map(TrySamples.Tile::code)).containsExactly("TRY-01", "TRY-02", "TRY-03", "TRY-05", "BATCH", "EDGE-01", "EDGE-02", "EDGE-03", "EDGE-04", "EDGE-05",
-                "EDGE-06", "EDGE-07", "EDGE-08", "EDGE-09", "EDGE-10", "EDGE-11", "EDGE-12");
+                "EDGE-06", "EDGE-07", "EDGE-08", "EDGE-09", "EDGE-10", "EDGE-11", "EDGE-12", "EDGE-13");
         assertThat(tiles).allSatisfy(t -> assertThat(t.title() + " " + t.description()).doesNotContainPattern(
                 "(?i)approv|reject|pending|review|refus|block|cancel|fraud|fake|forged|mismatch|duplicate|invoice|wrong|incorrect|expected|same account|needs a person"));
         assertThat(tiles).allSatisfy(t -> assertThat(t.description()).endsWith("?"));

@@ -13,6 +13,7 @@ import com.vendorgate.model.Model.Outcome;
 import com.vendorgate.model.Model.ReadResult;
 import com.vendorgate.model.Model.Status;
 import com.vendorgate.model.Model.Vendor;
+import com.vendorgate.rules.FraudCheck;
 import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.rules.Sorter;
@@ -26,6 +27,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -268,17 +270,21 @@ public class CaseService {
     }
 
     public void decide(UUID caseId, boolean approve, String reviewer, String note, boolean calledVendor, boolean tellVendor) {
-        decide(caseId, null, approve, reviewer, note, calledVendor, tellVendor);
+        decide(caseId, null, approve, reviewer, note, calledVendor, false, tellVendor);
     }
 
-    /** @param seen the run that was on the screen, or null when nobody says which one it was */
-    public void decide(UUID caseId, UUID seen, boolean approve, String reviewer, String note, boolean calledVendor, boolean tellVendor) {
+    /**
+     * @param seen         the run that was on the screen, or null when nobody says which one it was
+     * @param somebodyElse the person has compared the vendor with the fraud list and says that it is not the one on it
+     */
+    public void decide(UUID caseId, UUID seen, boolean approve, String reviewer, String note, boolean calledVendor, boolean somebodyElse, boolean tellVendor) {
         String who = person(reviewer), why = typed(note, NOTE, "The reason");
         if (why.isEmpty()) throw new Problem(400, "Write a short reason. It goes into the audit trail");
         pipeline.whileDeciding(() -> {
             requirePending(caseId);
             requireNewest(caseId, seen);
             List<Finding> findings = findings(caseId);
+            String listed = String.join(" and ", findings.stream().map(FraudCheck::entry).filter(Objects::nonNull).distinct().toList());
             Packet p = packet(caseId);
             Vendor onFile = null;
             if (approve) {
@@ -296,6 +302,9 @@ public class CaseService {
                 if (findings.stream().anyMatch(f -> RuleEngine.NEEDS_A_CALL.contains(f.code())) && !calledVendor) {
                     throw new Problem(409, "Confirm that you called the vendor on the phone number we already had");
                 }
+                if (!listed.isEmpty() && !somebodyElse) {
+                    throw new Problem(409, "Compare the vendor with " + listed + " on the fraud list and confirm that it is somebody else");
+                }
                 onFile = reference.known(p).orElse(null);
                 if (findings.stream().noneMatch(f -> f.code().endsWith("_CHANGED")) && onFile != null) {
                     throw new Problem(409, "Another case has added this vendor since. Run this case again");
@@ -303,9 +312,10 @@ public class CaseService {
                 vendors.save(caseId, p, onFile, who);
             }
             Decision d = new Decision(approve ? Status.APPROVED : Status.REJECTED, null, why);
-            db.sql("update cases set status = :s, owner = null, summary = :m, decided_by = :w, updated_at = now() where id = :c")
+            db.sql("update cases set status = :s, owner = null, summary = :m, decided_by = :w, updated_at = now(), fraud = case when :s = 'APPROVED' and fraud is not null then 'CLEARED' else fraud end where id = :c")
                     .param("s", d.status().name()).param("m", d.summary()).param("w", who).param("c", caseId).update();
-            pipeline.audit(caseId, who, "DECISION_" + d.status(), why + (calledVendor ? " (called the phone number on file)" : ""));
+            pipeline.audit(caseId, who, "DECISION_" + d.status(), why + (calledVendor ? " (called the phone number on file)" : "")
+                    + (approve && !listed.isEmpty() ? " (compared with " + listed + " on the fraud list, and it is somebody else)" : ""));
             var info = db.sql("select ref, respond_token from cases where id = :c").param("c", caseId).query().singleRow();
             if (onFile == null && !approve) onFile = reference.known(p).orElse(null);
             MailService.Message m = mail.compose((String) info.get("ref"), (String) info.get("respond_token"),
@@ -326,7 +336,8 @@ public class CaseService {
      */
     private Optional<Finding> newInRecords(Packet p, List<Finding> seen) {
         List<String> known = seen.stream().map(CaseService::what).toList();
-        return RuleEngine.stops(rules.database(p, reference, List.of())).stream().filter(f -> !known.contains(what(f))).findFirst();
+        return Stream.concat(FraudCheck.added(rules.fraud(p, reference.fraudList(), Map.of()), seen).stream(),
+                RuleEngine.stops(rules.database(p, reference, List.of())).stream().filter(f -> !known.contains(what(f)))).findFirst();
     }
 
     private static String what(Finding f) {

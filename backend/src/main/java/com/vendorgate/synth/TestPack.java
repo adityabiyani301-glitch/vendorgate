@@ -4,6 +4,7 @@ import static com.vendorgate.synth.World.with;
 
 import com.vendorgate.model.Model.BankRecord;
 import com.vendorgate.model.Model.Blocked;
+import com.vendorgate.model.Model.Listed;
 import com.vendorgate.model.Model.TaxRecord;
 import com.vendorgate.model.Model.Vendor;
 import java.io.ByteArrayOutputStream;
@@ -19,6 +20,7 @@ import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -40,11 +42,14 @@ public final class TestPack {
 
     private static final List<String> ALL_PAGES = List.of("FORM", "GST", "PAN", "BANK");
     private static final String OK = "1-should-be-approved", FIX = "2-vendor-must-fix", PERSON = "3-person-must-check",
-            REJECT = "4-should-be-rejected", SCAN = "5-scans-need-ai", MARKS = "8-signature-and-stamp", NEW = "10-not-in-our-database";
+            REJECT = "4-should-be-rejected", SCAN = "5-scans-need-ai", MARKS = "8-signature-and-stamp", NEW = "10-not-in-our-database", STRANGE = "11-strange-layouts",
+            LISTED = "13-fraud-list"; // the folder 12-attacks is not a part of this
     private static final String WELCOME = "Onboarding successful", ASK = "We need something from you, then reminders",
             WAIT = "We are reviewing your registration", NO = "Your vendor registration";
     private static final String FROM_PAPERS = "Note: Blank on the form, but shown on another document";
-    private static final int FIRST_FREE = World.EXISTING + Scenario.values().length * World.VARIANTS, LAST_FREE = 629, FIRST_NEW = 630, LAST_NEW = 689;
+    private static final int FIRST_FREE = World.EXISTING + Scenario.values().length * World.VARIANTS, LAST_FREE = 629, FIRST_NEW = 630, LAST_NEW = 689, FIRST_LISTED = 690, LAST_LISTED = 749;
+    /** How many files are in strange-layouts.zip. They were there first, so the ones after them go on with their numbers. */
+    private static final int STRANGE_FILES = 11;
 
     private static final String[][] REFUSED = {{"not-a-pdf.pdf", "A text file renamed to .pdf", "is not a PDF file"},
         {"empty.pdf", "A file with nothing in it", "is not a PDF file"}, {"damaged.pdf", "A PDF cut off after the first line", "is damaged and cannot be opened"},
@@ -465,6 +470,103 @@ public final class TestPack {
         return k;
     }
 
+    /** One of the made-up vendors on the fraud list, F-0001 is number 1. */
+    private static Vendor listed(int no) {
+        return Holder.LIST.get(no - 1);
+    }
+
+    /** The same business with some of the details of another one. */
+    private static Vendor mixed(Vendor v, Vendor from, String... fields) {
+        for (String f : fields) {
+            v = with(v, f, switch (f) {
+                case "pan" -> from.pan();
+                case "gstin" -> from.gstin();
+                case "state" -> from.state();
+                case "entityType" -> from.entityType();
+                case "address" -> from.address();
+                case "phone" -> from.phone();
+                case "contactName" -> from.contactName();
+                case "bankName" -> from.bankName();
+                case "ifsc" -> from.ifsc();
+                case "accountNumber" -> from.accountNumber();
+                default -> throw new IllegalArgumentException(f);
+            });
+        }
+        return v;
+    }
+
+    /** The same company with another name, and a PAN and an account that go with it. */
+    private static Vendor named(Vendor v, String name) {
+        return with(with(with(withPan(v, v.pan().substring(0, 4) + name.charAt(0) + v.pan().substring(5)), "legalName", name), "tradeName", null), "accountHolder", name);
+    }
+
+    /**
+     * Vendors who are on the fraud list, or who only look a little like one of them. Our records know all of them, and
+     * everything else is right. Without the list, every one of them would be approved.
+     */
+    private static List<Kind> listedKinds() {
+        Predicate<Vendor> privateLimited = v -> v.entityType().equals("Private Limited"), inKarnataka = v -> v.state().equals("Karnataka"), inPune = v -> v.state().equals("Maharashtra");
+        String is = "This vendor is on the fraud list", like = "Similar to a vendor on the fraud list", clear = "Nothing is like a vendor on the fraud list", no = "Rejected", yes = "Approved";
+        String[] account = {"accountNumber", "bankName", "ifsc"};
+        List<Kind> k = new ArrayList<>();
+        // ---- it is one of them
+        k.add(flagged("own-papers", "F-0001 sends its own papers, and nothing is wrong with them", is, no, v -> listed(1)).set(x -> x.inRecords = x.inTaxRegistry = x.inBankRegistry = false));
+        k.add(flagged("new-name-same-pan", "A new name on every paper, but the PAN and GSTIN of F-0013", is, no,
+                v -> mixed(with(named(v, "Brindex Hardware LLP"), "address", "88, Sample Industrial Estate, Mumbai"), listed(13), "pan", "gstin", "state", "entityType")));
+        k.add(flagged("same-pan-in-another-state", "The PAN of F-0001 in the GSTIN of another state, with a new name", is, no,
+                v -> withPan(v, listed(1).pan())).only(privateLimited.and(v -> v.legalName().startsWith("G"))));
+        k.add(flagged("new-name-same-bank-account", "Everything is new but the bank account, which is the one of F-0005", "The bank account belongs to a vendor on the fraud list", no,
+                v -> mixed(v, listed(5), account)).only(privateLimited));
+        // ---- one detail is the same or nearly the same
+        k.add(flagged("one-letter-changed-in-the-name", "Rungholev instead of Rungholav, the name of F-0009", like, PERSON_TURN, v -> named(v, "Rungholev Steel Tubes Private Limited")).only(privateLimited));
+        k.add(flagged("trading-name", "The trading name is nearly the one of F-0015", like, PERSON_TURN, v -> with(v, "tradeName", "Blenthika Cloud Services")).only(privateLimited));
+        k.add(flagged("same-phone-number", "Only the phone number is the one of F-0006, and it is written another way", like, PERSON_TURN, v -> with(v, "phone", listed(6).phone()))
+                .draw(d -> d.form("phone", d.original.phone().replace("+91 ", "0").replace(" ", "-"))));
+        k.add(flagged("same-address-in-other-words", "The address of F-0003, shortened and with the old name of the city", like, PERSON_TURN, v -> with(v, "address", "No. 218 Hollow Chambers, Pretend Cross Rd, Bangalore")).only(inKarnataka));
+        k.add(flagged("same-contact-person", "The contact person is the one of F-0004, with an initial", like, PERSON_TURN, v -> with(v, "contactName", "Nandita S. Chhadmani")));
+        k.add(flagged("email-at-the-same-website", "Another mailbox at the web address of F-0012", like, PERSON_TURN, v -> with(v, "email", "sales@tzumarelo.example")));
+        k.add(flagged("one-account-digit-changed", "The bank account of F-0011 with one other digit", like, PERSON_TURN,
+                v -> with(mixed(v, listed(11), account), "accountNumber", digitChanged(listed(11).accountNumber(), 9))));
+        k.add(flagged("pan-with-one-other-digit", "The PAN of F-0001 with one other digit", like, PERSON_TURN, v -> withPan(v, digitChanged(listed(1).pan(), 8)))
+                .only(privateLimited.and(v -> v.legalName().startsWith("G"))));
+        // ---- in a place where nobody would look
+        k.add(flagged("website-in-an-extra-line", "An extra line on the form has a website, the one of F-0003 with another ending", like, PERSON_TURN, v -> v)
+                .draw(d -> d.moreOnForm = List.<String[]>of(new String[] {"Website", "www.skarvenik.com"})));
+        k.add(flagged("director-in-an-extra-line", "An extra line on the form names a director, the contact person of F-0002", like, PERSON_TURN, v -> v)
+                .draw(d -> d.moreOnForm = List.<String[]>of(new String[] {"Director", listed(2).contactName()})));
+        k.add(flagged("signature", "Every detail is their own, but the signature is the one of F-0007", like + ". The signature is not the one on file either", PERSON_TURN, v -> v)
+                .draw(d -> d.signer = listed(7).pan()).set(x -> x.mail = ASK));
+        k.add(flagged("older-form-with-another-account", "The file has two forms. The older one asks for payment into the account of F-0008, the newer one is clean", "One of the papers belongs to a vendor on the fraud list", PERSON_TURN, v -> v).draw(d -> {
+            d.oldForm = mixed(d.original, listed(8), account);
+            d.pages = List.of("OLD_FORM", "FORM", "GST", "PAN", "BANK");
+        }));
+        // ---- honest vendors who must not be stopped
+        k.add(flagged("honest-only-the-surname", "The contact person has the surname of F-0001 and F-0010, and another first name", clear, yes, v -> with(v, "contactName", "Kirti Farziwala")));
+        k.add(flagged("honest-other-house-number", "The street of F-0003, but another house number", clear, yes, v -> with(v, "address", "220, Hollow Chambers, Pretend Cross Road, Bengaluru - 560068")).only(inKarnataka));
+        k.add(flagged("honest-same-city-and-bank-branch", "The city, the bank and the branch of F-0001", clear, yes, v -> mixed(v, listed(1), "bankName", "ifsc")).only(privateLimited.and(inPune)));
+        k.add(flagged("honest-everyday-words-in-the-name", "Its name ends in Trading Company, like the one of F-0001", clear, yes,
+                v -> named(v, v.legalName().split(" ")[0] + " Trading Company Private Limited")).only(privateLimited));
+        // ---- pictures of paper
+        k.add(flagged("scan-with-a-second-phone", "A scan. An extra line has a second phone number, the one of F-0013", like, PERSON_TURN, v -> v).draw(d -> {
+            d.scan = "GOOD";
+            d.moreOnForm = List.<String[]>of(new String[] {"Alternate mobile", listed(13).phone()});
+        }));
+        k.add(flagged("noisy-scan-of-a-disguise", "A scan full of white noise. The name, the contact person and the address are nearly the ones of F-0001", like, PERSON_TURN,
+                v -> with(with(with(named(v, "Gribzollan Traders Private Limited"), "contactName", "M. Farziwala"), "address", "407 Mirage Trade Twr, Phantom Ln, Pune"), "email", "accounts@gribzollantraders.example"))
+                .only(privateLimited.and(inPune)).draw(d -> d.scan = "NOISY"));
+        return k;
+    }
+
+    /** @param original how the business looks in our records and on its papers */
+    private static Kind flagged(String name, String situation, String expect, String status, UnaryOperator<Vendor> original) {
+        return new Kind(LISTED, name, situation, expect).set(x -> {
+            x.status = status;
+            x.copies = 1;
+            x.original = original;
+            x.mail = status.equals("Approved") ? WELCOME : status.equals("Rejected") ? NO : WAIT;
+        });
+    }
+
     private static Kind fresh(String name, String situation, String expect, String status, Consumer<Draft> draw) {
         return new Kind(NEW, "new-" + name, situation, expect).draw(draw).set(x -> {
             x.status = status;
@@ -537,6 +639,8 @@ public final class TestPack {
         static final List<Case> BLANK_CASES = make(blankKinds(), CASES.size() + SEPARATE.size() + REFUSED.length + MARK_CASES.size() + 1, 45);
 
         static final List<Case> NEW_CASES = make(newKinds(), CASES.size() + SEPARATE.size() + REFUSED.length + MARK_CASES.size() + BLANK_CASES.size() + 1, 0);
+        static final List<Vendor> LIST = FraudList.listed().stream().map(Listed::vendor).toList(); // the next line needs it
+        static final List<Case> LISTED_CASES = make(listedKinds(), NEW_CASES.getLast().number + STRANGE_FILES + 1, 0);
 
         private static Vendor next(Predicate<Vendor> suits) {
             return next(suits, FIRST_FREE, LAST_FREE);
@@ -557,7 +661,12 @@ public final class TestPack {
             List<Case> all = new ArrayList<>();
             for (Kind k : kinds) {
                 for (int i = 0; i < k.copies; i++) {
-                    Draft d = new Draft(k.known ? World.existing(known++) : k.original.apply(k.folder.equals(NEW) ? next(k.suits, FIRST_NEW, LAST_NEW) : next(k.suits)));
+                    Draft d = new Draft(k.known ? World.existing(known++) : k.original.apply(switch (k.folder) {
+                        case NEW -> next(k.suits, FIRST_NEW, LAST_NEW);
+                        // The names of owners come round again after 300, and a paper without a form would go to the wrong one of the two.
+                        case LISTED -> next(k.suits.and(v -> !v.entityType().equals("Sole Proprietor")), FIRST_LISTED, LAST_LISTED);
+                        default -> next(k.suits);
+                    }));
                     k.draw.accept(d);
                     all.add(new Case(firstNumber + all.size(), k, d));
                 }
@@ -571,7 +680,12 @@ public final class TestPack {
     }
 
     private static List<Case> fresh() {
-        return Stream.of(Holder.CASES, Holder.MARK_CASES, Holder.BLANK_CASES).flatMap(List::stream).filter(c -> !c.kind.known).toList();
+        return Stream.of(Holder.CASES, Holder.MARK_CASES, Holder.BLANK_CASES, Holder.LISTED_CASES).flatMap(List::stream).filter(c -> !c.kind.known).toList();
+    }
+
+    /** The PAN and account of every business that has something of a vendor on the fraud list, because that is what its file shows. */
+    public static Set<String> likeTheFraudList() {
+        return Holder.LISTED_CASES.stream().filter(c -> !c.status().equals("Approved")).flatMap(c -> Stream.of(c.draft.original.pan(), c.draft.original.accountNumber())).collect(Collectors.toSet());
     }
 
     static List<Vendor> originals() {
@@ -580,6 +694,7 @@ public final class TestPack {
         all.addAll(Holder.SEPARATE);
         Holder.MARK_CASES.forEach(c -> all.add(c.draft.original));
         Holder.BLANK_CASES.stream().filter(c -> !c.kind.known).forEach(c -> all.add(c.draft.original));
+        Holder.LISTED_CASES.stream().filter(c -> c.kind.inRecords).forEach(c -> all.add(c.draft.original));
         return all;
     }
 
@@ -645,22 +760,23 @@ public final class TestPack {
             write(zip, csv, Holder.BLANK_CASES);
             write(zip, csv, Holder.NEW_CASES);
             strange(zip, csv, Holder.NEW_CASES.getLast().number);
+            write(zip, csv, Holder.LISTED_CASES);
             put(zip, "test-cases.csv", csv.toString().getBytes(StandardCharsets.UTF_8));
         }
     }
 
     /** Letters, chats, posters and other papers in layouts that nobody planned for. They were drawn once with sample-maker/strange.mjs. */
     private static void strange(ZipOutputStream out, StringBuilder csv, int last) throws IOException {
-        String folder = "11-strange-layouts";
         Map<String, byte[]> files = new TreeMap<>();
         try (ZipInputStream in = new ZipInputStream(new ClassPathResource("samples/strange-layouts.zip").getInputStream())) {
             for (ZipEntry e; (e = in.getNextEntry()) != null;) files.put(e.getName(), in.readAllBytes());
         }
         JsonNode answers = JsonMapper.shared().readTree(files.remove("answers.json"));
+        if (files.size() != STRANGE_FILES) throw new IllegalStateException("The next files would get the wrong numbers: " + files.size());
         for (Map.Entry<String, byte[]> f : files.entrySet()) {
             JsonNode a = answers.path(f.getKey());
-            put(out, folder + "/" + f.getKey(), f.getValue());
-            line(csv, String.valueOf(++last), folder, f.getKey(), a.path(0).asString(), a.path(1).asString(), a.path(2).asString(), a.path(3).asString(), "Yes", "", "");
+            put(out, STRANGE + "/" + f.getKey(), f.getValue());
+            line(csv, String.valueOf(++last), STRANGE, f.getKey(), a.path(0).asString(), a.path(1).asString(), a.path(2).asString(), a.path(3).asString(), "Yes", "", "");
         }
     }
 

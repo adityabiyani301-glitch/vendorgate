@@ -1,13 +1,14 @@
 import { Component, StrictMode, useEffect, useRef, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom'
-import { BookOpenCheck, Building2, LayoutDashboard, Mail, ScanEye, Upload } from 'lucide-react'
+import { BookOpenCheck, Building2, LayoutDashboard, Mail, ScanEye, ShieldAlert, Upload } from 'lucide-react'
 import { howLong, useLoad, type AppStatus } from './api'
 import { nothingChosen } from './chosen'
 import Dashboard from './pages/Dashboard'
 import NewSubmission from './pages/NewSubmission'
 import CasePage from './pages/CasePage'
 import Vendors from './pages/Vendors'
+import FraudList from './pages/FraudList'
 import Mailboxes from './pages/Mailboxes'
 import Rules from './pages/Rules'
 import Respond from './pages/Respond'
@@ -45,7 +46,7 @@ function Shell() {
   const { data } = useLoad<AppStatus>('/api/status', () => 10000)
   const items = [
     ['/', 'Dashboard', LayoutDashboard], ['/new', 'New submission', Upload],
-    ['/vendors', 'Vendors', Building2], ['/mailboxes', 'Mailboxes', Mail], ['/rules', 'How it decides', BookOpenCheck],
+    ['/vendors', 'Vendors', Building2], ['/fraud-list', 'Fraud list', ShieldAlert], ['/mailboxes', 'Mailboxes', Mail], ['/rules', 'How it decides', BookOpenCheck],
   ] as const
   return (
     <div className="shell">
@@ -77,6 +78,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/new" element={<NewSubmission />} />
           <Route path="/cases/:id" element={<CasePage />} />
           <Route path="/vendors" element={<Vendors />} />
+          <Route path="/fraud-list" element={<FraudList />} />
           <Route path="/mailboxes" element={<Mailboxes />} />
           <Route path="/rules" element={<Rules />} />
           <Route path="*" element={<div className="empty"><h1>Page not found</h1><Link to="/">Go to the dashboard</Link></div>} />

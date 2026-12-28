@@ -7,10 +7,13 @@ import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import org.apache.pdfbox.rendering.ImageType;
 
 /**
@@ -271,10 +274,22 @@ public final class Marks {
 
     /** From 0 (nothing in common) to 1 (the same shape). Small shifts, tilts and size differences do not matter. */
     public static double similarity(BufferedImage a, BufferedImage b) {
-        boolean[][] inkA = ink(a), inkB = ink(b);
-        if (inkA == null || inkB == null) return 0;
-        int[][] first = resize(inkA), second = resize(inkB);
-        int[][] nearFirst = distance(first);
+        Strokes x = strokes(a), y = strokes(b);
+        return x == null || y == null ? 0 : similarity(x, y);
+    }
+
+    /** The middle lines of a mark. Finding them takes most of the time, so they are kept when one mark is compared with many. */
+    public record Strokes(int[][] points) {}
+
+    /** @return null when there is hardly any ink */
+    public static Strokes strokes(BufferedImage image) {
+        boolean[][] ink = ink(image);
+        return ink == null ? null : new Strokes(resize(ink));
+    }
+
+    public static double similarity(Strokes a, Strokes b) {
+        int[][] first = a.points, second = b.points;
+        boolean[][] nearFirst = near(first);
         double best = 0, tilt = 0;
         for (double t = -3; t <= 3; t++) {
             double score = bestShift(first, nearFirst, turn(second, t, 1));
@@ -285,8 +300,8 @@ public final class Marks {
         return best;
     }
 
-    private static double bestShift(int[][] first, int[][] nearFirst, int[][] second) {
-        int[][] nearSecond = distance(second);
+    private static double bestShift(int[][] first, boolean[][] nearFirst, int[][] second) {
+        boolean[][] nearSecond = near(second);
         // Rough steps first, then every place around the best one.
         double top = -1;
         int x = 0, y = 0;
@@ -303,7 +318,7 @@ public final class Marks {
     }
 
     /** Both ways, so a mark with extra strokes scores as badly as one with strokes left out. */
-    private static double score(int[][] first, int[][] nearFirst, int[][] second, int[][] nearSecond, int dx, int dy) {
+    private static double score(int[][] first, boolean[][] nearFirst, int[][] second, boolean[][] nearSecond, int dx, int dy) {
         return Math.min(covered(second, nearFirst, dx, dy), covered(first, nearSecond, -dx, -dy));
     }
 
@@ -318,6 +333,31 @@ public final class Marks {
 
     public static BufferedImage image(byte[] png) throws IOException {
         return ImageIO.read(new ByteArrayInputStream(png));
+    }
+
+    private static final long MOST_DOTS = 2_000_000;
+
+    /** A picture that somebody put into the database by hand. Null when it is none, or far too large for a signature. */
+    public static BufferedImage picture(byte[] file) {
+        try (ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(file))) {
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
+            if (!readers.hasNext()) return null;
+            ImageReader r = readers.next();
+            try {
+                r.setInput(in);
+                return (long) r.getWidth(0) * r.getHeight(0) > MOST_DOTS ? null : r.read(0);
+            } finally {
+                r.dispose();
+            }
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Only the ink, without the empty paper around it. That is how a mark looks that was cut out of a form. */
+    public static BufferedImage bare(BufferedImage image) {
+        boolean[][] ink = ink(grey(image));
+        return ink == null ? image : picture(ink);
     }
 
     // ------------------------------------------------------------------ cleaning
@@ -500,28 +540,24 @@ public final class Marks {
 
     private static final int EDGE = 20, SIZE = WIDTH + 2 * EDGE + 1;
 
-    /** For every place on the grid, the number of steps to the nearest ink. */
-    private static int[][] distance(int[][] points) {
-        int[][] d = new int[SIZE][SIZE];
-        for (int[] row : d) java.util.Arrays.fill(row, 999);
-        for (int[] p : points) if (inside(p[0], p[1])) d[p[1] + EDGE][p[0] + EDGE] = 0;
-        for (int y = 0; y < SIZE; y++) for (int x = 0; x < SIZE; x++) spread(d, x, y, -1);
-        for (int y = SIZE - 1; y >= 0; y--) for (int x = SIZE - 1; x >= 0; x--) spread(d, x, y, 1);
-        return d;
-    }
-
-    private static void spread(int[][] d, int x, int y, int side) {
-        for (int[] n : new int[][] {{side, 0}, {0, side}, {side, side}, {-side, side}}) {
-            int i = x + n[0], j = y + n[1];
-            if (i >= 0 && j >= 0 && i < SIZE && j < SIZE) d[y][x] = Math.min(d[y][x], d[j][i] + 1);
+    /** Every place on the grid that is no more than REACH steps away from ink. */
+    private static boolean[][] near(int[][] points) {
+        boolean[][] near = new boolean[SIZE][SIZE];
+        for (int[] p : points) {
+            if (!inside(p[0], p[1])) continue;
+            int x = p[0] + EDGE, y = p[1] + EDGE;
+            for (int j = Math.max(0, y - REACH); j <= Math.min(SIZE - 1, y + REACH); j++) {
+                for (int i = Math.max(0, x - REACH); i <= Math.min(SIZE - 1, x + REACH); i++) near[j][i] = true;
+            }
         }
+        return near;
     }
 
-    private static double covered(int[][] points, int[][] near, int dx, int dy) {
+    private static double covered(int[][] points, boolean[][] near, int dx, int dy) {
         int hit = 0;
         for (int[] p : points) {
             int x = p[0] + dx, y = p[1] + dy;
-            if (inside(x, y) && near[y + EDGE][x + EDGE] <= REACH) hit++;
+            if (inside(x, y) && near[y + EDGE][x + EDGE]) hit++;
         }
         return (double) hit / points.length;
     }

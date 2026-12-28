@@ -71,24 +71,26 @@ public class CaseQueries {
         return s.isEmpty() ? null : "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 
-    public Map<String, Object> list(String status, String owner, UUID batch, String q, int page, int size) {
+    /** @param fraud "any" for every case that is flagged, or the number of one vendor on the fraud list, then also with the cases that a person has cleared */
+    public Map<String, Object> list(String status, String owner, String fraud, UUID batch, String q, int page, int size) {
         String where = " " + """
                 where (cast(:status as text) is null or c.status = :status)
                    and (cast(:owner as text) is null or c.owner = :owner)
+                   and (cast(:fraud as text) is null or c.fraud_code = :fraud or :fraud = 'any' and c.fraud <> 'CLEARED')
                    and (cast(:batch as uuid) is null or c.batch_id = :batch)
                    and (cast(:q as text) is null or c.vendor_name ilike :q or c.ref ilike :q)""";
         String like = like(q);
-        long total = db.sql("select count(*) from cases c" + where).param("status", status).param("owner", owner)
+        long total = db.sql("select count(*) from cases c" + where).param("status", status).param("owner", owner).param("fraud", fraud)
                 .param("batch", batch).param("q", like).query(Long.class).single();
         List<Map<String, Object>> rows = db.sql("""
                 select c.id, c.ref, c.vendor_name as "vendorName", c.status, c.owner, c.summary, c.batch_id as "batchId", c.sample,
-                       c.round, c.decided_by as "decidedBy", c.created_at as "createdAt", c.updated_at as "updatedAt",
+                       c.round, c.decided_by as "decidedBy", c.created_at as "createdAt", c.updated_at as "updatedAt", c.fraud, c.fraud_code as "fraudCode",
                        w.since as "waitingSince", w.sent as "remindersSent", w.reminded_at as "remindedAt",
                        (select extract(epoch from (r.finished_at - r.started_at)) from runs r where r.case_id = c.id
                         order by r.queued_at desc limit 1) as "seconds",
                        (select f.file_name from case_files f where f.case_id = c.id order by f.uploaded_at limit 1) as "fileName"
                 from (select c.* from cases c""" + where + " order by c.created_at desc, c.ref desc limit :size offset :skip) c " + Reminders.SINCE + " order by c.created_at desc, c.ref desc")
-                .param("status", status).param("owner", owner).param("batch", batch).param("q", like)
+                .param("status", status).param("owner", owner).param("fraud", fraud).param("batch", batch).param("q", like)
                 .param("size", size).param("skip", (long) page * size).query().listOfRows();
         return Map.of("total", total, "rows", rows);
     }
@@ -123,6 +125,7 @@ public class CaseQueries {
                        count(*) filter (where status = 'PENDING' and owner = 'VENDOR') as "waitingVendor",
                        count(*) filter (where status = 'FAILED' or (status = 'PENDING' and owner = 'REVIEWER')) as "waitingReviewer",
                        count(*) filter (where status = 'PROCESSING') as "processing",
+                       count(*) filter (where fraud <> 'CLEARED') as "fraud",
                        count(*) filter (where decided_by = 'Rules' and (status in ('APPROVED','REJECTED')
                                         or (status = 'PENDING' and owner = 'VENDOR'))) as "handledAutomatically"
                 from cases""").query().singleRow());
@@ -145,7 +148,7 @@ public class CaseQueries {
     public Map<String, Object> detail(UUID id) {
         var found = db.sql("""
                 select c.id, c.ref, c.vendor_name as "vendorName", c.status, c.owner, c.summary, c.decided_by as "decidedBy", c.round,
-                       c.batch_id as "batchId", c.deep_read as "deepRead", c.sample, c.created_at as "createdAt", c.updated_at as "updatedAt",
+                       c.batch_id as "batchId", c.deep_read as "deepRead", c.sample, c.created_at as "createdAt", c.updated_at as "updatedAt", c.fraud, c.fraud_code as "fraudCode",
                        w.since as "waitingSince", w.sent as "remindersSent", w.reminded_at as "remindedAt"
                 from cases c""" + " " + Reminders.SINCE + " where c.id = :id").param("id", id).query().listOfRows();
         if (found.isEmpty()) throw new Problem(404, "This case does not exist");

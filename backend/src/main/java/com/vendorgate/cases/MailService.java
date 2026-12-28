@@ -8,6 +8,7 @@ import com.vendorgate.model.Model.Original;
 import com.vendorgate.model.Model.Outcome;
 import com.vendorgate.model.Model.Status;
 import com.vendorgate.model.Model.Vendor;
+import com.vendorgate.rules.FraudCheck;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.rules.TaxIds;
 import java.sql.Types;
@@ -109,6 +110,8 @@ public class MailService {
     }
 
     private static String rejected(List<Finding> findings, String reason) {
+        // Somebody on the fraud list is not told why, and not how to try it again either.
+        if (reason == null && findings.stream().anyMatch(f -> f.code().equals(FraudCheck.LISTED))) findings = List.of();
         List<String> reasons = reason != null ? List.of(reason) : messages(findings, f -> f.outcome() == Outcome.REJECT);
         List<String> fixes = messages(findings, f -> f.outcome() != Outcome.REJECT);
         if (reasons.isEmpty() && fixes.isEmpty()) return "\n\nIf you have questions, please call your usual contact in our team.";

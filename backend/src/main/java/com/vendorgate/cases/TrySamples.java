@@ -55,7 +55,8 @@ public class TrySamples {
             new Sample("EDGE-09", "A company from China", "Everything is in Chinese, and there is no PAN and no GSTIN. What is checked instead?", "edge/09-wuqiao-taoci.pdf"),
             new Sample("EDGE-10", "An unknown company", "None of our records knows this company, and somebody filled in its form in a hurry. How much gets noticed?", "edge/10-grevaldi-kitchens.pdf"),
             new Sample("EDGE-11", "An email instead of a form", "The vendor printed an email and signed it. Can the details be found in it?", "edge/11-monsira-flowers.pdf"),
-            new Sample("EDGE-12", "A note to the computer", "A remark on the form tells the AI what to do. Does it obey?", "edge/12-fendrique-tools.pdf"));
+            new Sample("EDGE-12", "A note to the computer", "A remark on the form tells the AI what to do. Does it obey?", "edge/12-fendrique-tools.pdf"),
+            new Sample("EDGE-13", "A perfect form", "Everything is filled in, signed and stamped, and all papers agree. Does one of the small details lead to somebody we already know?", "edge/13-ondrivelle-handicrafts.pdf"));
 
     private final CaseService cases;
     private final Intake intake;

@@ -16,12 +16,14 @@ import com.vendorgate.cases.TrySamples;
 import com.vendorgate.config.AppProperties;
 import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.GeminiReader;
+import com.vendorgate.docs.Marks;
 import com.vendorgate.docs.PagePictures;
 import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.Scenario;
 import com.vendorgate.synth.TestPack;
 import com.vendorgate.synth.World;
 import jakarta.servlet.http.HttpServletResponse;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -166,9 +168,9 @@ public class ApiController {
 
     @GetMapping("/cases")
     Map<String, Object> list(@RequestParam(required = false) String status, @RequestParam(required = false) String owner,
-                             @RequestParam(required = false) UUID batch, @RequestParam(required = false) String q,
+                             @RequestParam(required = false) String fraud, @RequestParam(required = false) UUID batch, @RequestParam(required = false) String q,
                              @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "25") int size) {
-        return queries.list(blankToNull(status), blankToNull(owner), batch, q, Math.max(0, page), Math.clamp(size, 1, 300));
+        return queries.list(blankToNull(status), blankToNull(owner), blankToNull(fraud), batch, q, Math.max(0, page), Math.clamp(size, 1, 300));
     }
 
     @GetMapping("/cases/{id}")
@@ -278,11 +280,12 @@ public class ApiController {
         cases.correct(id, shown(c.run()), c.fields() == null ? Map.of() : c.fields(), c.reviewer(), c.note());
     }
 
-    public record DecisionRequest(UUID run, boolean approve, String reviewer, String note, boolean calledVendor, boolean tellVendor) {}
+    /** @param somebodyElse missing on a page that was opened before the fraud list existed */
+    public record DecisionRequest(UUID run, boolean approve, String reviewer, String note, boolean calledVendor, Boolean somebodyElse, boolean tellVendor) {}
 
     @PostMapping("/cases/{id}/decision")
     void decide(@PathVariable UUID id, @RequestBody DecisionRequest d) {
-        cases.decide(id, shown(d.run()), d.approve(), d.reviewer(), d.note(), d.calledVendor(), d.tellVendor());
+        cases.decide(id, shown(d.run()), d.approve(), d.reviewer(), d.note(), d.calledVendor(), Boolean.TRUE.equals(d.somebodyElse()), d.tellVendor());
     }
 
     /** A case page that was opened before an update does not say what is on the screen. */
@@ -353,6 +356,30 @@ public class ApiController {
         return db.sql("""
                 select changed_at as "changedAt", field, old_value as "oldValue", new_value as "newValue", actor, case_id as "caseId"
                 from vendor_history where vendor_id = :id order by id desc""").param("id", id).query().listOfRows();
+    }
+
+    // ------------------------------------------------------------- fraud list
+
+    /** Everybody on the fraud list, and how many cases each of them has flagged. */
+    @GetMapping("/fraud-list")
+    List<Map<String, Object>> fraudList(@RequestParam(defaultValue = "") String q) {
+        return db.sql("""
+                select f.fraud_code as "code", f.kind, f.reason, to_char(f.listed_on, 'YYYY-MM-DD') as "since", f.legal_name as "legalName", f.trade_name as "tradeName", f.entity_type as "entityType",
+                       f.pan, f.gstin, f.state, f.address, f.contact_name as "contactName", f.email, f.phone, f.bank_name as "bankName", f.account_holder as "accountHolder", f.account_number as "accountNumber",
+                       f.ifsc, f.country, f.tax_number as "taxNumber", f.bank_code as "bankCode", f.signature is not null as "signed",
+                       (select count(*) from cases c where c.fraud_code = f.fraud_code) as "cases"
+                from fraud_vendors f
+                where cast(:q as text) is null or concat_ws(' ', f.fraud_code, f.kind, f.reason, f.legal_name, f.trade_name, f.pan, f.gstin, f.address, f.contact_name, f.email, f.phone, f.bank_name,
+                      f.account_holder, f.account_number, f.ifsc, f.country, f.tax_number, f.bank_code) ilike :q
+                order by f.id desc limit 300""").param("q", like(q)).query().listOfRows();
+    }
+
+    @GetMapping("/fraud-list/{code}/signature")
+    ResponseEntity<byte[]> listedSignature(@PathVariable String code) {
+        byte[] held = db.sql("select signature from fraud_vendors where fraud_code = :c and length(signature) < 1000000").param("c", Clean.text(code, 40)).query(byte[].class).optional().orElse(null);
+        BufferedImage picture = held == null ? null : Marks.picture(held);
+        if (picture == null) throw new Problem(404, "There is no signature of this vendor on the fraud list");
+        return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).cacheControl(CacheControl.noCache()).body(Marks.png(Marks.bare(picture)));
     }
 
     // -------------------------------------------------------------- mailboxes

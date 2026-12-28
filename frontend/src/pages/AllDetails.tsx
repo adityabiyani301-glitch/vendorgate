@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Check, CircleHelp, CircleX, Copy, Loader, Minus, ScanEye, ScanText, UserRoundSearch, ZoomIn, ZoomOut } from 'lucide-react'
+import { AlertTriangle, Check, CircleHelp, CircleX, Copy, Loader, Minus, ScanEye, ScanText, ShieldAlert, UserRoundSearch, ZoomIn, ZoomOut } from 'lucide-react'
 import { post, type BoxState, type Sheet, type SheetBox, type SheetDoc } from '../api'
 import { ErrorNote } from '../ui'
 
 export const STATES: Record<BoxState, { cls: string; icon: typeof Check; word: string; many: string; why: string }> = {
+  FRAUD: { cls: 'fraud', icon: ShieldAlert, word: 'Fraud list', many: 'as on the fraud list', why: 'A vendor on the fraud list has the same or nearly the same' },
   WRONG: { cls: 'bad', icon: CircleX, word: 'Wrong', many: 'wrong', why: 'The vendor has to correct it' },
   MISSING: { cls: 'miss', icon: AlertTriangle, word: 'Missing', many: 'missing', why: 'It has to be there and is not' },
   CHECK: { cls: 'person', icon: UserRoundSearch, word: 'Look at it', many: 'to look at', why: 'It may be fine, but a person should look' },
@@ -13,7 +14,7 @@ export const STATES: Record<BoxState, { cls: string; icon: typeof Check; word: s
   BLANK: { cls: 'blank', icon: Minus, word: 'Empty, optional', many: 'empty, optional', why: 'Nothing is there, and that is allowed' },
 }
 const ORDER = Object.keys(STATES) as BoxState[]
-const PROBLEMS: BoxState[] = ['WRONG', 'MISSING', 'CHECK']
+const PROBLEMS: BoxState[] = ['FRAUD', 'WRONG', 'MISSING', 'CHECK']
 const isProblem = (b: SheetBox) => PROBLEMS.includes(b.state)
 const problems = (d: SheetDoc) => (d.missing ? Math.max(1, d.boxes.filter(isProblem).length) : d.boxes.filter(isProblem).length)
 
@@ -72,7 +73,7 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect }: { caseId
       <div className="docs" role="group" aria-label="Documents">{docs.map((d) => (
         <button key={d.key} aria-pressed={d === doc} onClick={() => { setDocKey(d.key); setFilter(null) }}>
           <span>{d.title}<small>{d.missing ? 'Not in this upload' : `${d.fileName}${d.firstPage > 1 || d.lastPage > d.firstPage ? `, page ${d.firstPage}${d.lastPage > d.firstPage ? ` to ${d.lastPage}` : ''}` : ''}`}</small></span>
-          {!d.used ? null : problems(d) > 0 ? <b className={d.missing || d.boxes.some((b) => b.state === 'WRONG') ? 'bad' : d.boxes.some((b) => b.state === 'MISSING') ? 'miss' : 'person'}>{d.missing ? 'Missing' : problems(d)}</b> : <Check size={16} className="fine" aria-label="Nothing wrong" />}
+          {!d.used && problems(d) === 0 ? null : problems(d) > 0 ? <b className={d.boxes.some((b) => b.state === 'FRAUD') ? 'fraud' : d.missing || d.boxes.some((b) => b.state === 'WRONG') ? 'bad' : d.boxes.some((b) => b.state === 'MISSING') ? 'miss' : 'person'}>{d.missing ? 'Missing' : problems(d)}</b> : <Check size={16} className="fine" aria-label="Nothing wrong" />}
         </button>))}</div>
 
       <div className={`details ${count.length === 0 ? 'alone' : ''}`}>
@@ -99,7 +100,7 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect }: { caseId
               <button key={s} className={cls} title={why} aria-pressed={filter === s} onClick={() => setFilter(filter === s ? null : s)}><Icon size={14} aria-hidden />{doc.boxes.filter((b) => b.state === s).length} {many}</button>) })}
           </div>
           {doc.missing && <p className="notice">{doc.boxes.length > 0 ? 'There is no registration form in this upload. This is what it has to show, and what the other documents already say.' : 'This document is not in the upload, and it is needed.'}</p>}
-          {!doc.used && <p className="notice">A newer copy of this document was sent, so this one no longer counts.</p>}
+          {!doc.used && <p className="notice">A newer copy of this document was sent, so this one no longer counts.{numbers.size > 0 && ' What it has in common with a vendor on the fraud list is still marked.'}</p>}
           {onCorrect && numbers.size > 0 && doc.used && <p className="small soft">Read wrongly? <button className="text" onClick={onCorrect}>Correct a detail</button> and all checks run again.</p>}
           <ol ref={list}>{shown.map((b) => <Row key={b.key} b={b} n={numbers.get(b.key)} active={active === b.key} onChoose={() => choose(b.key, 'list')} />)}</ol>
           {shown.length === 0 && !doc.missing && <p className="soft">Nothing here.</p>}

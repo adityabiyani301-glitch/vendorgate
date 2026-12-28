@@ -1,10 +1,13 @@
 const GROUPS: [string, string, string[]][] = [
   ['Rejected', 'Only when a fact is confirmed. A rejected case cannot be reopened.', [
     'The tax registry says the GST registration is cancelled.',
+    'The PAN, tax number or bank account is the one of a vendor on the fraud list, whatever the business calls itself now.',
     'The PAN or bank account is on the blocklist, even under a new business name.',
     'The vendor is already onboarded and nothing has changed, or the exact same file was already sent.',
   ]],
   ['Pending: needs a person', 'When it could be fraud or could be innocent, and only a person can tell.', [
+    'Something is the same or nearly the same as at a vendor on the fraud list: a name, the contact person, the address, phone, email, website, account holder or signature, or a PAN, tax or account number with one changed character. A new spelling, another order of the words or a 0 instead of an O does not help.',
+    'Only one of the papers, or an older copy, belongs to a vendor on the fraud list.',
     'The business is in none of our records. This is so even when everything on its papers is right.',
     'The bank account of such a new business is in another name than its own.',
     'A detail that decides who is paid was crossed out or written over, or AI read an account number, bank code, PAN or tax number in two ways and a third look did not settle it.',
@@ -59,17 +62,20 @@ export default function Rules() {
         <section key={title} className="card pad"><h2>{title}</h2><p>{why}</p><ul>{items.map((i) => <li key={i}>{i}</li>)}</ul></section>))}
       </div>
       <section className="card pad"><h2>What this demo assumes</h2><ul>
-        <li>The tax registry, bank confirmation and blocklist are made-up tables. In real use they would be outside services.</li>
+        <li>The tax registry, bank confirmation, blocklist and fraud list are made-up tables. In real use they would be outside services.</li>
+        <li>The fraud list holds vendors who cheated somebody or did not pay. Every submission is compared with all of them, also the details in the wrong box, on the other papers and on copies that were replaced. The case then shows both sides next to each other, with the letters marked that differ. It is only approved when a person confirms that it is somebody else.</li>
+        <li>A city, a bank branch, a type of business or a common word such as "Trading" is the same for very many vendors. It is shown in that comparison and never flags anybody by itself.</li>
+        <li>A new row on the fraud list counts at once. Cases that were decided before are not opened again.</li>
         <li>Every registration form is a vendor. Papers without a form go to the form with the same PAN, tax number, account or name, or to the only form in their folder that still misses a paper. So a folder with many vendors gives one case for each, with its own decision and email.</li>
         <li>A step with nothing to compare is shown in grey, never as passed. For example, an invoice has no PAN to check.</li>
-        <li>Every case has a tab "All details". It lists every detail on every page, also the ones that nobody asked for, and draws a box around each: red is wrong, dashed pink is missing, orange needs a look, green was checked, and grey was only read.</li>
+        <li>Every case has a tab "All details". It lists every detail on every page, also the ones that nobody asked for, and draws a box around each: filled dark red is like the fraud list, red is wrong, dashed pink is missing, orange needs a look, green was checked, and grey was only read.</li>
         <li>The layout does not matter. When there is no form, a letter, an email or a chat message with the vendor's details is checked like one. An invoice or a quotation is not a registration, so the form is still asked for.</li>
         <li>AI goes through every page twice, once for the usual details and once for everything on it. Where both differ in a number that decides, check digits or a third look at that page alone settle it, or a person does. AI can still misread bad handwriting.</li>
         <li>A business outside India is asked for a tax document of its own country instead of PAN and GST papers. When the registers confirm its tax number and bank account, it can be approved like an Indian one.</li>
         <li>Documents can be in any language. Names and addresses stay in their own alphabet and are never translated.</li>
         <li>AI gets pictures of the pages, so it reads what a person can see. Words that nobody can see are listed on the case and decide nothing.</li>
         <li>Signatures and stamps are compared by shape with the ones in our database. A good copy would still pass, and so would a name in a handwriting font when we hold nothing to compare with. So this does not prove who signed.</li>
-        <li>Emails say why something is held up and what to send. They never mention the blocklist, other vendors or signs of an edited file, so a dishonest sender does not learn what gave them away.</li>
+        <li>Emails say why something is held up and what to send. They never mention the fraud list, the blocklist, other vendors or signs of an edited file, so a dishonest sender does not learn what gave them away.</li>
         <li>Every email, for one vendor or a bulk upload, is listed under Mailboxes and saved in the database. Checking the same papers again does not send the same email again. With an email service set up, a copy of each goes to your own inbox and never to a vendor.</li>
         <li>If we hold original details for a business, emails go to that address and never to the one on the new form.</li>
         <li>A vendor who does not answer gets reminders. Opening the link restarts the clock, and after the last reminder a person takes over. If no email address is known, a person takes over without reminders.</li>

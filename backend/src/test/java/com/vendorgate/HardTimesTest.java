@@ -278,14 +278,14 @@ class HardTimesTest {
                     .satisfies(f -> assertThat(f.evidence()).containsExactly(new Evidence("Account number", v.accountNumber() + "  ->  " + other.accountNumber())));
         }
         // Somebody who still has the first papers on the screen cannot decide about the new ones.
-        assertThatThrownBy(() -> cases.decide(id, first, true, "Rita", "The bank confirmed it", false, true)).isInstanceOf(Problem.class).hasMessageContaining("changed since you opened it");
+        assertThatThrownBy(() -> cases.decide(id, first, true, "Rita", "The bank confirmed it", false, false, true)).isInstanceOf(Problem.class).hasMessageContaining("changed since you opened it");
         assertThatThrownBy(() -> cases.correct(id, first, Map.of("REGISTRATION_FORM.phone", "+91 98111 10010"), "Rita", null)).isInstanceOf(Problem.class).hasMessageContaining("changed since you opened it");
         assertThat(post("/api/cases/" + id + "/decision", "{\"run\":\"" + first + "\",\"approve\":true,\"reviewer\":\"Rita\",\"note\":\"Fine\",\"calledVendor\":false,\"tellVendor\":true}")).isEqualTo(409);
         // Neither can a page that was left open during an update and does not say what it shows.
         assertThat(post("/api/cases/" + id + "/decision", "{\"approve\":true,\"reviewer\":\"Rita\",\"note\":\"Fine\",\"calledVendor\":false,\"tellVendor\":true}")).isEqualTo(409);
         assertThat(post("/api/cases/" + id + "/corrections", "{\"fields\":{\"REGISTRATION_FORM.phone\":\"+91 98111 10010\"},\"reviewer\":\"Rita\",\"note\":null}")).isEqualTo(409);
         assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
-        cases.decide(id, newestRun(id), true, "Rita", "The bank confirmed the new one as well", false, true);
+        cases.decide(id, newestRun(id), true, "Rita", "The bank confirmed the new one as well", false, false, true);
         assertThat(status(id)).isEqualTo("APPROVED");
     }
 
@@ -483,7 +483,7 @@ class HardTimesTest {
         }));
         saving.await();
         demo.reset();
-        assertThat(other.get(10, TimeUnit.SECONDS)).isEqualTo(8);
+        assertThat(other.get(10, TimeUnit.SECONDS)).as("one row for each step").isEqualTo(9);
         assertThat(db.sql("select count(*) from cases").query(Long.class).single()).isZero();
 
         submitted("b.pdf", PacketFactory.build(Scenario.CLEAN, 7));

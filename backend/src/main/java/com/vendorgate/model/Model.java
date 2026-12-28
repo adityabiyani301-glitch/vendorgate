@@ -1,5 +1,7 @@
 package com.vendorgate.model;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -89,9 +91,21 @@ public final class Model {
     /** PASS and NOTE never stop an approval. The other three do, each in a different way. */
     public enum Outcome { PASS, NOTE, VENDOR_ACTION, REVIEW, REJECT }
 
-    public enum Group { READING, COMPLETENESS, FORMAT, CROSS_CHECK, DATABASE }
+    public enum Group { READING, COMPLETENESS, FORMAT, CROSS_CHECK, FRAUD, DATABASE }
 
-    public record Evidence(String source, String value) {}
+    /**
+     * One line of a finding. The last three are only there when it compares a detail with a vendor on the fraud list.
+     *
+     * @param listed what that vendor has in this place, or null
+     * @param match  SAME, ALMOST, COMMON (the same, but that alone says nothing) or DIFFERENT, or null when one of the two is missing
+     * @param note   where the value was found, if not in this box of the form
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Evidence(String source, String value, String listed, String match, String note) {
+        public Evidence(String source, String value) {
+            this(source, value, null, null, null);
+        }
+    }
 
     /**
      * @param explanation   for the internal reviewer
@@ -157,4 +171,12 @@ public final class Model {
     public record BankRecord(String ifsc, String accountNumber, String holderName, String bankName) {}
 
     public record Blocked(String kind, String value, String reason) {}
+
+    /**
+     * A business that cheated somebody or did not pay what it owed. Everything but the name can be missing.
+     *
+     * @param vendor its details, with its number on the list as vendor code
+     * @param kind   FRAUD or DEFAULTER
+     */
+    public record Listed(Vendor vendor, String kind, String reason, LocalDate since) {}
 }

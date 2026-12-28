@@ -50,7 +50,7 @@ final class ReportPdf implements AutoCloseable {
     private record Look(String word, Color color, boolean problem) {}
 
     /** The same words and colours as on the website. */
-    private static final Map<String, Look> STATES = Map.of("WRONG", new Look("WRONG", new Color(210, 31, 33), true), "MISSING", new Look("MISSING", new Color(176, 41, 109), true),
+    private static final Map<String, Look> STATES = Map.of("FRAUD", new Look("FRAUD LIST", new Color(124, 20, 28), true), "WRONG", new Look("WRONG", new Color(210, 31, 33), true), "MISSING", new Look("MISSING", new Color(176, 41, 109), true),
             "CHECK", new Look("LOOK AT IT", new Color(212, 96, 12), true), "RIGHT", new Look("RIGHT", new Color(29, 125, 45), false), "TAKEN", new Look("ELSEWHERE", new Color(37, 110, 200), false),
             "READ", new Look("ONLY READ", SOFT, false), "BLANK", new Look("EMPTY", SOFT, false));
     /** More would make the report too large to send. */
@@ -172,7 +172,7 @@ final class ReportPdf implements AutoCloseable {
                 paragraph(bold, 10, INK, LEFT + 52, f.path("title").asString());
                 paragraph(regular, 9.5f, SOFT, LEFT + 52, f.path("explanation").asString());
                 for (JsonNode e : f.path("evidence")) {
-                    paragraph(regular, 9, INK, LEFT + 62, e.path("source").asString() + ": " + e.path("value").asString());
+                    paragraph(regular, 9, INK, LEFT + 62, evidence(e));
                 }
                 y -= 5;
             }
@@ -214,6 +214,19 @@ final class ReportPdf implements AutoCloseable {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         doc.save(out);
         return out.toByteArray();
+    }
+
+    /** One line of a finding. With a vendor on the fraud list, both sides and what comparing them gave. */
+    private static String evidence(JsonNode e) {
+        String here = e.path("value").asString(""), listed = e.path("listed").asString(""), match = e.path("match").asString(""), note = e.path("note").asString("");
+        if (listed.isEmpty() && match.isEmpty()) return e.path("source").asString("") + ": " + show(here.isEmpty() ? null : here) + (note.isEmpty() ? "" : "   (" + note + ")");
+        String result = switch (match) {
+            case "SAME" -> "   THE SAME";
+            case "ALMOST" -> "   ALMOST THE SAME";
+            case "COMMON" -> "   (the same, but many vendors have that)";
+            default -> "";
+        };
+        return e.path("source").asString("") + ": " + show(here.isEmpty() ? null : here) + "   |   on the fraud list: " + show(listed.isEmpty() ? null : listed) + result + (note.isEmpty() ? "" : "   (" + note + ")");
     }
 
     private static String show(Object v) {

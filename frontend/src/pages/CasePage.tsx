@@ -4,8 +4,9 @@ import {
   AlertTriangle, ArrowLeft, Check, Circle, CircleX, Database, Download, Loader, Minus, Pencil, RotateCw, ScanSearch, Split, UserRoundSearch, Info,
 } from 'lucide-react'
 import { call, duration, post, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Outcome, type Sheet, type Stage } from '../api'
-import { CopyNote, DropZone, EmailBody, ErrorNote, RemindButton, sizeProblem, StatusBadge, useReviewer, vendorMail, WaitingFor } from '../ui'
+import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sizeProblem, StatusBadge, useReviewer, vendorMail, WaitingFor } from '../ui'
 import { AllDetails, Counts } from './AllDetails'
+import { FraudMatch, listed } from './FraudMatch'
 
 const TABS = ['Checks', 'All details', 'Compare details', 'Emails', 'Audit trail'] as const
 const SAVED = 'Read from saved result'
@@ -26,13 +27,14 @@ export default function CasePage() {
   const has = (code: string) => run.findings.some((f) => f.code === code)
   const sorted = c.audit.findLast((a) => a.action === 'SORTED_BY_VENDOR')?.detail
   const saved = run.read?.notes.find((n) => n.startsWith(SAVED))
+  const matches = run.findings.filter(listed)
 
   return (
     <>
       <Link to="/" className="back"><ArrowLeft size={16} aria-hidden />Dashboard</Link>
       <header className="page">
         <div><h1>{c.vendorName ?? c.files[0]?.fileName}</h1><p>{c.ref}, received {when(c.createdAt)}{c.round > 1 && `, round ${c.round}`}</p></div>
-        <div className="row"><StatusBadge status={c.status} owner={c.owner} />
+        <div className="row"><StatusBadge status={c.status} owner={c.owner} />{c.status !== 'PROCESSING' && <FraudBadge c={c} />}
           <a className="button" href={`/api/cases/${c.id}/report.pdf`}><Download size={16} aria-hidden />PDF report</a></div>
       </header>
       {error && <ErrorNote>{error} This page goes on by itself as soon as there is an answer.</ErrorNote>}
@@ -66,13 +68,15 @@ export default function CasePage() {
                   {c.vendorSeenAt && ` The link was last opened ${when(c.vendorSeenAt)}.`}</p>)}
             </section>)}
 
+          {c.status !== 'PROCESSING' && matches.length > 0 && <FraudMatch key={`fraud ${run.id}`} c={c} matches={matches} />}
+
           {c.status !== 'PROCESSING' && sheet.data?.docs && sheet.data.docs.length > 0 && tab !== 'All details' && (
             <section className="card onpage"><div className="grow"><h2>Every detail on the documents</h2><p className="row"><Counts sheet={sheet.data} /></p></div>
               <button className="primary" onClick={() => { setTab('All details'); requestAnimationFrame(() => tabs.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })) }}>
                 <ScanSearch size={16} aria-hidden />Show them on the page</button></section>)}
 
           {open && <Actions key={`actions ${run.id}`} c={c} onDone={reload} onEdit={() => { setTab('Compare details'); setEditing(true) }}
-            several={has('SEVERAL_VENDORS')} call={run.findings.find((f) => f.code === 'BANK_DETAILS_CHANGED' || f.code === 'CONTACT_DETAILS_CHANGED')} manual={has('MANUAL_READ_NEEDED')} blocked={run.findings.find((f) => f.outcome === 'VENDOR_ACTION')} />}
+            several={has('SEVERAL_VENDORS')} call={run.findings.find((f) => f.code === 'BANK_DETAILS_CHANGED' || f.code === 'CONTACT_DETAILS_CHANGED')} manual={has('MANUAL_READ_NEEDED')} blocked={run.findings.find((f) => f.outcome === 'VENDOR_ACTION')} alike={matches.map((f) => listed(f)!)} />}
 
           <div className="tabs" role="tablist" ref={tabs}>{TABS.map((t) => (
             <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}{t === 'Emails' && ` (${c.emails.length})`}</button>))}
@@ -123,20 +127,23 @@ function Findings({ list }: { list: Finding[] }) {
             <span className={`badge ${cls}`}><Icon size={14} aria-hidden />{word}</span>
             <h3>{f.title}</h3>
             <p>{f.explanation}</p>
-            {f.evidence.length > 0 && <dl>{f.evidence.map((e, j) => <div key={j}><dt>{e.source}</dt><dd>{e.value}</dd></div>)}</dl>}
+            {listed(f) ? <p><b>{listed(f)}</b>. Both are shown next to each other above.</p> : f.evidence.length > 0 && <dl>{f.evidence.map((e, j) => <div key={j}><dt>{e.source}</dt><dd>{e.value}</dd></div>)}</dl>}
           </article>)
       })}
     </section>
   )
 }
 
-function Actions({ c, onDone, onEdit, several, call: toCall, manual, blocked }: {
-  c: CaseDetail; onDone: () => void; onEdit: () => void; several: boolean; call?: Finding; manual: boolean; blocked?: Finding
+/** @param alike the vendors on the fraud list that this one is like */
+function Actions({ c, onDone, onEdit, several, call: toCall, manual, blocked, alike }: {
+  c: CaseDetail; onDone: () => void; onEdit: () => void; several: boolean; call?: Finding; manual: boolean; blocked?: Finding; alike: string[]
 }) {
   const [name, setName] = useReviewer()
   const [note, setNote] = useState('')
   const [called, setCalled] = useState(false)
-  const [tell, setTell] = useState(true)
+  // Somebody who may be a fraud does not learn why.
+  const [tell, setTell] = useState(alike.length === 0)
+  const [other, setOther] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const act = async (work: () => Promise<unknown>) => {
@@ -178,8 +185,10 @@ function Actions({ c, onDone, onEdit, several, call: toCall, manual, blocked }: 
           If I reject: put my reason and what to correct in the email to the vendor. Untick it if you suspect fraud.</label>
         {toCall && <label className="tick"><input type="checkbox" checked={called} onChange={(e) => setCalled(e.target.checked)} />
           I called the vendor on the number we already had ({toCall.evidence.find((e) => e.source === 'Number to call')?.value ?? c.onFile?.phone}) and they confirmed the new {toCall.code === 'BANK_DETAILS_CHANGED' ? 'account' : 'contact details'}.</label>}
+        {alike.length > 0 && <label className="tick"><input type="checkbox" checked={other} onChange={(e) => setOther(e.target.checked)} />
+          If I approve: I compared this vendor with {alike.join(' and ')} on the fraud list, and it is somebody else.</label>}
         <div className="row">
-          <button className="primary" disabled={!!cannotApprove} onClick={() => act(() => post(`/api/cases/${c.id}/decision`, { run: c.runs[0].id, approve: true, reviewer: name, note, calledVendor: called, tellVendor: tell }))}>Approve</button>
+          <button className="primary" disabled={!!cannotApprove} onClick={() => act(() => post(`/api/cases/${c.id}/decision`, { run: c.runs[0].id, approve: true, reviewer: name, note, calledVendor: called, somebodyElse: other, tellVendor: tell }))}>Approve</button>
           <button className="danger" onClick={() => act(() => post(`/api/cases/${c.id}/decision`, { run: c.runs[0].id, approve: false, reviewer: name, note, calledVendor: called, tellVendor: tell }))}>Reject</button>
           {cannotApprove && <span className="soft small">{cannotApprove}</span>}
         </div>
