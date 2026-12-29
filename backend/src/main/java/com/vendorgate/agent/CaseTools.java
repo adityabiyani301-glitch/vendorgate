@@ -324,7 +324,7 @@ public class CaseTools {
 
         /** Runs one check. A wrong request and a check that fails are answered as well, so that the model can go on. */
         public Result run(String tool, JsonNode input) {
-            String reason = Clean.text(input.path("reason").asString("").strip(), 200);
+            String reason = ReportCheck.visible(input.path("reason").asString(""), 200);
             try {
                 String key = key(tool, input), before = done.get(key);
                 if (before != null) {

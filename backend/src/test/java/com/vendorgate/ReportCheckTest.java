@@ -117,6 +117,14 @@ class ReportCheckTest {
     }
 
     @Test
+    void nothingInvisibleStays() {
+        Checked c = checked("the vendor is Zorvane", Set.of(), report("\uFEFFThe name\u202E is\u2066 Zorvane\u200B.", "Ap\u200Bpr\u00ADove\u200D it.", null, point("MATCHES", "क्\u200Dष stays.", "S1")));
+        assertThat(c.report().summary()).isEqualTo("The name is Zorvane.");
+        assertThat(c.report().nextStep()).as("a hidden sign does not hide the advice").isNull();
+        assertThat(c.report().findings().getFirst().text()).isEqualTo("क्\u200Dष stays.");
+    }
+
+    @Test
     void anUntidyReportIsMadeTidy() {
         Map<String, Object> odd = new LinkedHashMap<>(report("word ".repeat(400), "b", null, point("GOOD", "First.", "S1", "S1", "S2"), point("MATCHES", "x".repeat(900), "S2")));
         Checked c = checked("", Set.of(), odd);

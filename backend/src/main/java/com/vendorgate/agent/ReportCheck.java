@@ -87,9 +87,14 @@ public final class ReportCheck {
         return made != null ? "\"" + made + "\" is in no result" : advises(advice) ? "it says or suggests what to decide. Only the person decides" : null;
     }
 
+    /** One line that shows all it holds. An invisible sign could turn a text around, or hide a word from the checks. Two of them stay in other alphabets, where they join letters. */
+    static String visible(String s, int most) {
+        return Clean.text(s, most).replaceAll("[\\p{Cf}&&[^\\u200C\\u200D]]|(?<=\\p{IsLatin})[\\u200C\\u200D]", "").replaceAll("\\s+", " ").strip();
+    }
+
     private static String text(JsonNode n, int most) {
         if (!n.isString()) return null;
-        String s = Clean.text(n.asString(), 4 * most).replaceAll("\\s+", " ").strip();
+        String s = visible(n.asString(), 4 * most);
         if (s.length() > most) {
             int end = s.lastIndexOf(' ', most - 1);
             s = s.substring(0, end > most / 2 ? end : most - 1).strip() + "…";
