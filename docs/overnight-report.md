@@ -14,3 +14,4 @@
 - Part 3, the check of the report (`ReportCheck`): done, 4 tests. It came before part 2, because the tools use words from it.
 - Part 2, the tools (`CaseTools`): done, 4 tests. One of them runs every tool with every choice on 26 cases and looks for whole bank accounts and links in what comes out.
 - Part 4, the loop with a made-up Gemini (`GeminiAgent`, `Investigator`): done.
+- Part 5, the two addresses: done. `InvestigatorTest` has 19 tests for parts 4 and 5 and passes.
