@@ -11,3 +11,4 @@
 - Before the first change: 250 of 250 tests passed, and the website could be built.
 - Google's current pages about function calling and the Interactions API were read again. Nothing on them contradicts the plan. Not found on them: what they say about `temperature`, and that little thinking ends the work early. The plan says both, and the code follows the plan.
 - Part 1, table and small changes: done. The reset works.
+- Part 3, the check of the report (`ReportCheck`): done, 4 tests. It came before part 2, because the tools use words from it.
