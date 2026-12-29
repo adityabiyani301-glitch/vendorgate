@@ -104,7 +104,7 @@ public class CaseTools {
         return List.of(
                 tool("read_document", "Shows everything that was read from one paper of this case: every value, details that nobody asked for (such as a website, a director or a second phone number), what is crossed out, and how well it could be read. "
                         + "Use it when a check is about something on that paper and you need the words around it.", List.of("document", "reason"), props("document", paper, "reason", why)),
-                tool("compare_details", "Puts the form, the other papers and the vendor we already work with side by side, for every detail that is on at least two of them. Shows what is the same, spelled differently or different. "
+                tool("compare_details", "Puts the form, the other papers and what our records say about this business side by side, for every detail that is in at least two of them. Shows what is the same, spelled differently or different. "
                         + "Use it when you need to know how far a difference goes: one detail, or several that belong together.", List.of("reason"), props("reason", why)),
                 tool("search_records", "Looks for one value of this case among our vendors and in the original details of businesses. For each record found, it says whether it is the same business and which numbers and contact details are the same. "
                         + "Use it to find out who else uses a bank account, phone number, email address, name or tax number, or whether we know the business at all.", List.of("field", "document", "reason"),
@@ -432,24 +432,35 @@ public class CaseTools {
         }
 
         private String[] compareDetails(ObjectNode out) {
-            out.put("id", looked("Compared all papers with each other"));
+            // For a business that is not a vendor yet, the comparison has nothing in the place of our records.
+            boolean vendor = comparison.stream().anyMatch(row -> row.get("onFile") != null);
+            Original original = vendor ? null : reference.original(p, id).orElse(null);
+            List<String> differing = original == null ? List.of() : RuleEngine.changedFields(p, original.vendor());
+            String title = vendor || original != null ? "Compared the papers with each other and with our records" : "Compared the papers with each other";
+            out.put("id", looked(title));
             ArrayNode differ = out.putArray("notTheSame"), same = json.createArrayNode();
             Set<String> apart = new LinkedHashSet<>();
             int compared = 0;
             for (Map<String, Object> row : comparison) {
                 String field = (String) row.get("field"), form = (String) row.get("form"), onFile = (String) row.get("onFile");
+                boolean changed = Boolean.TRUE.equals(row.get("changed"));
                 Map<?, ?> taken = (Map<?, ?>) row.get("taken");
                 List<Map<String, Object>> docs = papersIn(row);
+                boolean blank = form == null && taken == null;
+                if (original != null && !blank) {
+                    onFile = RuleEngine.onFile(original.vendor(), field);
+                    // These two are how a business is found, so the list of what has changed leaves them out.
+                    changed = List.of("pan", "taxNumber").contains(field) ? onFile != null && !TaxIds.clean(onFile).equals(p.code(REGISTRATION_FORM, field)) : differing.contains(field);
+                }
                 if (List.of("signed", "stamped", "declaration").contains(field) || (form == null ? 0 : 1) + docs.size() + (onFile == null ? 0 : 1) < 2) continue;
                 compared++;
-                boolean changed = Boolean.TRUE.equals(row.get("changed"));
                 List<String> words = docs.stream().map(d -> word((String) d.get("match"))).filter(Objects::nonNull).toList();
                 boolean allSame = !changed && words.stream().allMatch("the same"::equals);
                 ObjectNode r = (allSame ? same : differ).addObject();
                 r.put("detail", (String) row.get("label"));
                 if (allSame) {
                     r.put("value", form != null ? form : taken != null ? (String) taken.get("value") : docs.isEmpty() ? onFile : (String) docs.getFirst().get("value"));
-                    if (words.isEmpty() && onFile == null) r.put("remark", "shown on several papers, but these cannot be compared");
+                    if (words.isEmpty() && (onFile == null || blank)) r.put("remark", "shown on several papers, but these cannot be compared");
                     continue;
                 }
                 apart.add((String) row.get("label"));
@@ -465,9 +476,10 @@ public class CaseTools {
                 }
                 if (onFile != null) {
                     ObjectNode o = others.addObject();
-                    o.put("on", "our records of this vendor");
+                    o.put("on", original == null ? "our records of this vendor" : "the original details of this business in our records");
                     Vendor known = reference.known(p).orElse(null);
-                    if (known != null) o.put("id", vendor(known));
+                    if (original != null) o.put("id", held(original));
+                    else if (known != null) o.put("id", vendor(known));
                     o.put("value", onFile);
                     o.put("is", changed ? "different" : "the same");
                 }
@@ -477,7 +489,8 @@ public class CaseTools {
             findings.stream().filter(CaseTools::aboutMarks).forEach(f -> marks.addObject().put("id", check(f)).put("check", f.title()).put("explanation", f.explanation()));
             if (!marks.isEmpty()) out.set("signatureAndStamp", marks);
             out.put("remark", "You cannot see signatures or stamps. Only repeat what the checks say about them.");
-            return new String[] {"Compared all papers with each other", compared == 0 ? "No detail is on two papers"
+            if (!vendor && original == null) out.put("ourRecords", "We hold nothing about this business, so only the papers were compared.");
+            return new String[] {title, compared == 0 ? "No detail is on two papers"
                     : compared + (compared == 1 ? " detail" : " details") + " compared, " + (apart.isEmpty() ? "all the same" : apart.size() + " not the same: " + String.join(", ", apart))};
         }
 
@@ -600,7 +613,7 @@ public class CaseTools {
             accounts.add(v.accountNumber());
             boolean vendor = o.heldIn().equals("vendors");
             ObjectNode r = json.createObjectNode();
-            r.put("id", vendor ? vendor(v) : id("RECORD", v.vendorCode(), "Original details " + v.vendorCode() + ", " + v.legalName(), null));
+            r.put("id", held(o));
             r.put("what", vendor ? "a vendor we already work with" : "the original details of a business that is not a vendor yet");
             r.put("code", v.vendorCode());
             r.put("name", v.legalName());
@@ -612,6 +625,12 @@ public class CaseTools {
                 rows.stream().filter(e -> e.source().equals(RuleEngine.label(f))).findFirst().ifPresent(e -> c.put(label(f), alike(e)));
             }
             return r;
+        }
+
+        private String held(Original o) {
+            Vendor v = o.vendor();
+            accounts.add(v.accountNumber());
+            return o.heldIn().equals("vendors") ? vendor(v) : id("RECORD", v.vendorCode(), "Original details " + v.vendorCode() + ", " + v.legalName(), null);
         }
 
         private static String alike(Evidence e) {

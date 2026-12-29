@@ -183,6 +183,13 @@ class CaseToolsTest {
         // The form differs from the original details.
         UUID differs = sample("EDGE-03");
         c = tools.open(differs, run(differs));
+        r = told(c, "compare_details").path("notTheSame");
+        assertThat(r).hasSize(1);
+        assertThat(r.get(0).path("detail").asString()).isEqualTo("Email");
+        JsonNode record = r.get(0).path("elsewhere").valueStream().filter(x -> x.path("is").asString().equals("different")).findFirst().orElseThrow();
+        assertThat(record.path("on").asString()).isEqualTo("the original details of this business in our records");
+        assertThat(record.path("value").asString()).isNotEqualTo(r.get(0).path("onTheForm").asString()).endsWith(".example");
+        assertThat(c.sources()).anyMatch(s -> s.id().equals(record.path("id").asString()) && s.kind().equals("RECORD"));
         r = told(c, "search_records", "field", "PAN", "document", "REGISTRATION_FORM");
         assertThat(r.path("found").asInt()).isEqualTo(1);
         assertThat(r.path("records").get(0).path("what").asString()).startsWith("the original details");
@@ -208,6 +215,7 @@ class CaseToolsTest {
         // Nobody knows this company. That is not the same as wrong.
         UUID unknown = sample("EDGE-10");
         c = tools.open(unknown, run(unknown));
+        assertThat(told(c, "compare_details").path("ourRecords").asString()).isEqualTo("We hold nothing about this business, so only the papers were compared.");
         r = told(c, "check_registers");
         assertThat(r.toString()).contains("not found", "It does not mean that the number is wrong").doesNotContain("\"different\"");
         assertThat(told(c, "search_records", "field", "BANK_ACCOUNT", "document", "REGISTRATION_FORM").path("answer").asString()).isEqualTo("Nobody in our records has it. That does not mean that it is wrong.");

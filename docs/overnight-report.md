@@ -15,3 +15,4 @@
 - Part 2, the tools (`CaseTools`): done, 4 tests. One of them runs every tool with every choice on 26 cases and looks for whole bank accounts and links in what comes out.
 - Part 4, the loop with a made-up Gemini (`GeminiAgent`, `Investigator`): done.
 - Part 5, the two addresses: done. `InvestigatorTest` has 19 tests for parts 4 and 5 and passes.
+- A fix in the tools: "compare_details" now also compares with our original details when the business is not a vendor yet. Before, it said "all the same" for a form whose email address differs from our record.
