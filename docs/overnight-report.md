@@ -72,9 +72,9 @@ On a copy with its own database, a made-up Gemini and a made-up mail service, an
 
 ## How to try it
 
-1. Your site still runs the version of `main`. Close it, then double-click `D:\vendor-onboarding\start.cmd`. The project folder is on the branch `investigator`, so the new version starts. It adds one empty table to your database.
+1. Your site has been running this version since 08:00 on 29 December 2026. If it is closed, double-click `D:\vendor-onboarding\start.cmd`. A copy of the database from just before is in `D:\dev-tools\tmp\live-backup-before-investigator`.
 2. Open http://localhost:8080 and click **New submission** in the menu.
-3. Under "Try a sample", click **A perfect form**.
+3. Under "Try a sample", open the list **Thirteen edge cases** and click **Try it** on **A perfect form**.
 4. When the case is open, go down to **Case Investigator** and click **Investigate this case**. It takes about 5 to 25 seconds.
 5. Expect a report that names `F-0003` (Skarvenik Enterprises LLP) from the fraud list: the contact person, the address and the signature are the same or nearly the same, the name, the tax numbers and the bank account are not.
 
