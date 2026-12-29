@@ -1,22 +1,39 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Mail, RotateCcw, Search, ShieldAlert, Upload, X } from 'lucide-react'
-import { post, seconds, useLoad, when, type AppStatus, type CaseRow, type Stats, type UploadState } from '../api'
-import { Dialog, ErrorNote, FraudBadge, RemindButton, StatusBadge, StatusIcon, WaitingFor } from '../ui'
+import { Mail, Search, ShieldAlert, ShieldCheck, Upload, X } from 'lucide-react'
+import { seconds, useLoad, when, type CaseRow, type Stats, type UploadState } from '../api'
+import { ErrorNote, RemindButton, StatusBadge, WaitingFor } from '../ui'
 
-const FILTERS = [
-  ['', '', 'All'], ['PENDING', 'REVIEWER', 'Needs a person'], ['PENDING', 'VENDOR', 'Waiting for vendor'],
-  ['APPROVED', '', 'Approved'], ['REJECTED', '', 'Rejected'],
-] as const
+/** Word, status, owner, "any" for the ones like the fraud list, and how many there are. */
+const TABS: [string, string, string, string, (s: Stats) => number][] = [
+  ['All', '', '', '', (s) => s.total],
+  ['Needs a person', 'PENDING', 'REVIEWER', '', (s) => s.waitingReviewer],
+  ['Waiting for vendor', 'PENDING', 'VENDOR', '', (s) => s.waitingVendor],
+  ['Approved', 'APPROVED', '', '', (s) => s.approved],
+  ['Rejected', 'REJECTED', '', '', (s) => s.rejected],
+  ['Fraud matches', '', '', 'any', (s) => s.fraud],
+]
 const PAGE = 25
+
+/** True on a screen where the reasons fit beside the table. */
+function useWide() {
+  const [query] = useState(() => matchMedia('(min-width: 1181px)'))
+  const [wide, setWide] = useState(query.matches)
+  useEffect(() => {
+    const change = () => setWide(query.matches)
+    query.addEventListener('change', change)
+    return () => query.removeEventListener('change', change)
+  }, [query])
+  return wide
+}
 
 export default function Dashboard() {
   const [params, setParams] = useSearchParams()
   const go = useNavigate()
-  const status = params.get('status') ?? '', owner = params.get('owner') ?? '', fraud = params.get('fraud') ?? '', batch = params.get('batch') ?? ''
+  const wide = useWide()
+  const status = params.get('status') ?? '', owner = params.get('owner') ?? '', fraud = params.get('fraud') ?? '', batch = params.get('batch') ?? '', reason = params.get('reason') ?? ''
   const page = Math.min(1e6, Math.max(0, Math.floor(Number(params.get('page')) || 0)))
   const [typed, setTyped] = useState(params.get('q') ?? '')
-  const [resetting, setResetting] = useState(false)
 
   const change = (next: Record<string, string>) => {
     const p = new URLSearchParams(params)
@@ -36,6 +53,7 @@ export default function Dashboard() {
   const query = new URLSearchParams({ status, owner, q: params.get('q') ?? '', page: String(page), size: String(PAGE) })
   if (batch) query.set('batch', batch)
   if (fraud) query.set('fraud', fraud)
+  if (reason) query.set('reason', reason)
   const list = useLoad<{ total: number; rows: CaseRow[] }>(`/api/cases?${query}`,
     (d) => (d.rows.some((r) => r.status === 'PROCESSING') || (stats.data?.processing ?? 0) > 0 || (stats.data?.sorting.files ?? 0) > 0 ? 1500 : 5000))
   // A link to a page that no longer exists, for example after the demo data was reset.
@@ -44,46 +62,32 @@ export default function Dashboard() {
     if (page > last) change({ page: last > 0 ? String(last) : '' })
   }, [page, last])
   const s = stats.data
-  const share = s && s.total - s.processing > 0 ? Math.round((100 * s.handledAutomatically) / (s.total - s.processing)) : null
+  const finished = s ? s.total - s.processing : 0
+  const parts = s ? ([['person', s.waitingReviewer], ['vendor', s.waitingVendor], ['ok', s.approved], ['bad', s.rejected]] as const).filter(([, n]) => n > 0) : []
+  // One question at a time: a reason is looked for in all cases, and a tab starts without a reason.
+  const tab = (st: string, ow: string, fr: string) => change({ status: st, owner: ow, fraud: fr, reason: '' })
+  const choose = (title: string) => change({ status: '', owner: '', fraud: '', reason: reason === title ? '' : title })
+
+  const why = s && (
+    <>
+      <p className="soft small">{s.reasons.length === 0 ? 'Reasons appear here after the first problem.' : 'Click a reason to see its cases'}</p>
+      {s.reasons.map((r) => (
+        <button key={r.title} aria-pressed={reason === r.title} onClick={() => choose(r.title)}>
+          <span>{r.title}<b>{r.count}</b></span><i style={{ width: `${(100 * r.count) / s.reasons[0].count}%` }} aria-hidden /></button>))}
+    </>)
 
   return (
     <>
-      <header className="page">
-        <div><h1>Dashboard</h1><p>Every vendor submission, what was decided and why.</p></div>
-        <div className="row">
-          <button onClick={() => setResetting(true)}><RotateCcw size={16} aria-hidden />Reset demo data</button>
-          <Link className="button primary" to="/new"><Upload size={16} aria-hidden />New submission</Link>
-        </div>
-      </header>
+      <header className="page"><h1>Dashboard</h1>
+        <Link className="button primary" to="/new"><Upload size={18} aria-hidden />New submission</Link></header>
       <ErrorNote>{stats.error ?? list.error}</ErrorNote>
 
       {s && (
-        <section className="overview" aria-label="Overview">
-          <div className="hero">
-            <span>Handled without a person</span>
-            <strong>{share === null ? '-' : `${share}%`}</strong>
-            <span>{share === null ? 'No finished cases yet' : `${s.handledAutomatically} of ${s.total - s.processing} cases`}
-              {s.medianSeconds !== null && `. Typical time: ${seconds(s.medianSeconds)}`}</span>
-          </div>
-          <dl className="tiles">
-            <div><dt><StatusIcon status="PENDING" owner="REVIEWER" />Needs a person</dt><dd>{s.waitingReviewer}</dd></div>
-            <div><dt><StatusIcon status="PENDING" owner="VENDOR" />Waiting for vendor</dt><dd>{s.waitingVendor}</dd></div>
-            <div><dt><StatusIcon status="APPROVED" />Approved</dt><dd>{s.approved}</dd></div>
-            <div><dt><StatusIcon status="REJECTED" />Rejected</dt><dd>{s.rejected}</dd></div>
-          </dl>
-          <div className="reasons">
-            <h2>Why cases were held up</h2>
-            {s.reasons.length === 0 ? <p className="soft">Reasons appear here after the first problem.</p> : (
-              <ol>{s.reasons.map((r) => (
-                <li key={r.title} title={`${r.title}: ${r.count}`}>
-                  <span>{r.title}</span>
-                  <i style={{ width: `${(100 * r.count) / s.reasons[0].count}%` }} aria-hidden />
-                  <b>{r.count}</b>
-                </li>))}
-              </ol>)}
-          </div>
-        </section>
-      )}
+        <>
+          <p className="soft"><b className="strong">{s.total} case{s.total === 1 ? '' : 's'}.</b> {finished > 0 && `${s.handledAutomatically} ${s.handledAutomatically === 1 ? 'was' : 'were'} handled without a person (${Math.round((100 * s.handledAutomatically) / finished)}%).`}
+            {finished > 0 && s.medianSeconds !== null && ` A typical check took ${seconds(s.medianSeconds)}.`}</p>
+          <div className="band" aria-hidden>{parts.map(([cls, n]) => <i key={cls} className={cls} style={{ flexGrow: n }} />)}</div>
+        </>)}
 
       {u?.status === 'FAILED' && <ErrorNote>These files could not be sorted by vendor. Please upload them again.</ErrorNote>}
       {u?.status === 'DONE' && u.files > 1 && (
@@ -98,72 +102,76 @@ export default function Dashboard() {
           {s.processing} still being processed</p>
       )}
 
-      <section>
-        <div className="toolbar">
-          <div className="segments" role="group" aria-label="Filter by status">
-            {FILTERS.map(([st, ow, label]) => (
-              <button key={label} aria-pressed={!fraud && st === status && ow === owner} onClick={() => change({ status: st, owner: ow, fraud: '' })}>{label}</button>
-            ))}
-            <button className="listed" aria-pressed={!!fraud} onClick={() => change({ status: '', owner: '', fraud: 'any' })}><ShieldAlert size={15} aria-hidden />Fraud list{s && s.fraud > 0 && ` (${s.fraud})`}</button>
-          </div>
-          {fraud && fraud !== 'any' && <button className="chip" onClick={() => change({ fraud: 'any' })}>Only {fraud}<X size={14} aria-label="Remove filter" /></button>}
-          {batch && <><button className="chip" onClick={() => change({ batch: '' })}>One upload<X size={14} aria-label="Remove filter" /></button>
-            <Link className="button" to={`/mailboxes?batch=${batch}`}><Mail size={16} aria-hidden />Emails to these vendors</Link></>}
-          <label className="search"><Search size={16} aria-hidden />
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Vendor name or case number" aria-label="Search cases" /></label>
-        </div>
-        {list.data && list.data.rows.length === 0 ? (
-          <div className="empty">
-            {u && u.status !== 'DONE' ? <><h2>The files are being read</h2><p>The cases appear here as soon as it is clear which files belong to which vendor.</p></>
-              : s?.total === 0 ? <><h2>No submissions yet</h2><p>Upload a vendor's documents, or run one of the ready-made samples.</p>
-              <Link className="button primary" to="/new">Start with a sample</Link></>
-              : fraud && !batch && !params.get('q') ? <><h2>No submission is like {fraud === 'any' ? 'a vendor' : fraud} on the fraud list</h2><p>Every submission is compared with the <Link to="/fraud-list">fraud list</Link>, detail by detail.</p></>
-              : <><h2>Nothing matches</h2><p>Try another filter or search word.</p></>}
-          </div>
-        ) : (
-          <div className="scroll"><table>
-            <thead><tr><th>Case</th><th>Vendor</th><th>Status</th><th>Main reason</th><th>Decided by</th><th>Received</th></tr></thead>
-            <tbody>{list.data?.rows.map((r) => (
-              <tr key={r.id} className={`link ${r.fraud && r.fraud !== 'CLEARED' ? 'flagged' : ''}`} onClick={() => go(`/cases/${r.id}`)}>
-                <td className="nowrap"><Link to={`/cases/${r.id}`} onClick={(e) => e.stopPropagation()}>{r.ref}</Link></td>
-                <td>{r.vendorName ?? <span className="soft">{r.fileName}</span>}</td>
-                <td><StatusBadge status={r.status} owner={r.owner} />
-                  {r.fraud && <div className="under"><FraudBadge c={r} /></div>}
-                  {r.waitingSince && <div className="held"><WaitingFor c={r} /><RemindButton id={r.id} remindedAt={r.remindedAt} onSent={list.reload} /></div>}</td>
-                <td className="reason">{r.summary}</td>
-                <td>{r.decidedBy}</td>
-                <td className="nowrap">{when(r.createdAt)}</td>
-              </tr>))}
-            </tbody>
-          </table></div>
-        )}
-        {list.data && list.data.total > PAGE && (
-          <footer className="pager">
-            <span>{page * PAGE + 1} to {Math.min(list.data.total, (page + 1) * PAGE)} of {list.data.total}</span>
-            <button disabled={page === 0} onClick={() => change({ page: page > 1 ? String(page - 1) : '' })}>Previous</button>
-            <button disabled={(page + 1) * PAGE >= list.data.total} onClick={() => change({ page: String(page + 1) })}>Next</button>
-          </footer>
-        )}
-      </section>
-      {resetting && <ResetDialog onClose={() => setResetting(false)} onDone={() => { setResetting(false); setParams({}); stats.reload(); list.reload() }} />}
+      <div className="tabs counts" role="group" aria-label="Which cases to show">
+        {TABS.map(([label, st, ow, fr, count]) => (
+          <button key={label} aria-pressed={!reason && st === status && ow === owner && fr === (fraud ? 'any' : '')} onClick={() => tab(st, ow, fr)}>{s && <b>{count(s)}</b>}{label}</button>))}
+        <label className="search"><Search size={18} aria-hidden />
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search vendor or case" aria-label="Search cases" /></label>
+      </div>
+
+      <div className="beside">
+        <section>
+          {(reason || batch || (fraud && fraud !== 'any')) && (
+            <div className="toolbar">
+              {reason && <button className="chip" onClick={() => change({ reason: '' })}>{reason}<X size={14} aria-label="Remove filter" /></button>}
+              {fraud && fraud !== 'any' && <button className="chip" onClick={() => change({ fraud: 'any' })}>Only {fraud}<X size={14} aria-label="Remove filter" /></button>}
+              {batch && <><button className="chip" onClick={() => change({ batch: '' })}>One upload<X size={14} aria-label="Remove filter" /></button>
+                <Link className="button" to={`/mailboxes?batch=${batch}`}><Mail size={16} aria-hidden />Emails to these vendors</Link></>}
+            </div>)}
+          {list.data && list.data.rows.length === 0 ? (
+            <div className="empty">
+              {u && u.status !== 'DONE' ? <><h2>The files are being read</h2><p>The cases appear here as soon as it is clear which files belong to which vendor.</p></>
+                : s?.total === 0 ? <><h2>No submissions yet</h2><p>Upload a vendor's documents, or run one of the ready-made samples.</p>
+                <Link className="button primary" to="/new">Start with a sample</Link></>
+                : fraud && !batch && !params.get('q') ? <><h2>No submission is like {fraud === 'any' ? 'a vendor' : fraud} on the fraud list</h2><p>Every submission is compared with the <Link to="/fraud-list">fraud list</Link>, detail by detail.</p></>
+                : <><h2>Nothing matches</h2><p>Try another filter or search word.</p></>}
+            </div>
+          ) : (
+            <div className="scroll"><table className="stack cases">
+              <thead><tr><th>Vendor</th><th>Status</th><th>Main reason</th><th>Decided by</th></tr></thead>
+              <tbody>{list.data?.rows.map((r) => (
+                <tr key={r.id} className="link" onClick={() => go(`/cases/${r.id}`)}>
+                  <td><Link className="plain" to={`/cases/${r.id}`} onClick={(e) => e.stopPropagation()}>{r.vendorName ?? r.fileName ?? r.ref}</Link><small className="block soft">{r.ref}<span className="got">, received {when(r.createdAt)}</span></small></td>
+                  <td><StatusBadge status={r.status} owner={r.owner} />
+                    {r.waitingSince && <div className="held"><WaitingFor c={r} /><RemindButton id={r.id} remindedAt={r.remindedAt} onSent={list.reload} /></div>}</td>
+                  <td className="reason">{r.summary}<Shares r={r} /><Fraud r={r} /></td>
+                  <td className="nowrap" data-label="Decided by"><Decided r={r} /></td>
+                </tr>))}
+              </tbody>
+            </table></div>
+          )}
+          {list.data && list.data.total > PAGE && (
+            <footer className="pager">
+              <span>{page * PAGE + 1} to {Math.min(list.data.total, (page + 1) * PAGE)} of {list.data.total}</span>
+              <button disabled={page === 0} onClick={() => change({ page: page > 1 ? String(page - 1) : '' })}>Previous</button>
+              <button disabled={(page + 1) * PAGE >= list.data.total} onClick={() => change({ page: String(page + 1) })}>Next</button>
+            </footer>
+          )}
+        </section>
+        {why && (wide ? <aside className="why"><h2>Why cases were held up</h2>{why}</aside>
+          : <details className="why"><summary>Why cases were held up</summary>{why}</details>)}
+      </div>
     </>
   )
 }
 
-function ResetDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const { data } = useLoad<AppStatus>('/api/status')
-  const [pin, setPin] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+/** The other vendor or case that this one shares something with, such as the bank account. The case page puts both next to each other. */
+function Shares({ r }: { r: CaseRow }) {
+  if (!r.like) return null
+  const { shared, code, name, caseId } = r.like
   return (
-    <Dialog title="Reset demo data?" onClose={onClose}>
-      <p>This deletes every case, email and audit entry, and puts all made-up vendors, original details and the fraud list back as they were. Records you added or changed in the database yourself are lost. It cannot be undone.</p>
-      {data?.resetNeedsPin && <label>PIN<input type="password" value={pin} onChange={(e) => setPin(e.target.value)} autoComplete="off" /></label>}
-      <ErrorNote>{error}</ErrorNote>
-      <button className="danger" disabled={busy} onClick={async () => {
-        setBusy(true)
-        try { await post('/api/admin/reset', { pin }); onDone() } catch (e) { setError((e as Error).message); setBusy(false) }
-      }}>Delete all cases and reset</button>
-    </Dialog>
-  )
+    <small className="block shares">Same {shared} as <Link to={caseId ? `/cases/${caseId}` : `/vendors?q=${encodeURIComponent(code)}`} onClick={(e) => e.stopPropagation()}>{code}</Link>{name && `, ${name}`}</small>)
+}
+
+function Fraud({ r }: { r: CaseRow }) {
+  if (!r.fraud) return null
+  return r.fraud === 'CLEARED' ? <span className="fm cleared"><ShieldCheck size={14} aria-hidden />Compared with {r.fraudCode}: somebody else</span>
+    : <span className="fm"><ShieldAlert size={14} aria-hidden />Fraud match {r.fraudCode}</span>
+}
+
+/** Nobody has decided a case that is still open. */
+function Decided({ r }: { r: CaseRow }) {
+  const waits = r.status === 'PENDING' && r.owner === 'VENDOR'
+  const who = r.status === 'PROCESSING' ? 'Being checked' : waits ? 'Vendor asked' : r.status === 'PENDING' || r.status === 'FAILED' ? 'Not decided yet' : r.decidedBy ?? 'Rules'
+  return <>{who}<small className="block soft">{when((waits && r.waitingSince) || r.updatedAt)}</small></>
 }

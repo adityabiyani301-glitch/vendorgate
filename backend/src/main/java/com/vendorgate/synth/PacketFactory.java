@@ -11,6 +11,9 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Random;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -29,8 +32,16 @@ public final class PacketFactory {
     private final PDFont regular = new PDType1Font(FontName.HELVETICA);
     private final PDFont bold = new PDType1Font(FontName.HELVETICA_BOLD);
 
+    /** Named after the vendor, so nobody knows from the name what comes out. No two of these files have the same one. */
     public static String fileName(Scenario s, int variant) {
-        return s.name().toLowerCase().replace('_', '-') + "-" + String.format("%02d", variant + 1) + ".pdf";
+        return World.fileName(vendor(s, variant));
+    }
+
+    /** Which one of its scenario a file is. The files of older cases still have their number in the name. */
+    public static int variant(Scenario s, String fileName) {
+        Matcher old = Pattern.compile("-(\\d+)\\.pdf$").matcher(fileName);
+        if (old.find()) return Math.floorMod(Integer.parseInt(old.group(1)) - 1, World.VARIANTS);
+        return IntStream.range(0, World.VARIANTS).filter(v -> fileName(s, v).equals(fileName)).findFirst().orElse(0);
     }
 
     /** The PDF for one scenario. The same scenario and variant always give the same file. */
@@ -57,13 +68,16 @@ public final class PacketFactory {
         return new PacketFactory().drawPacket(World.fresh(s, variant), null, variant);
     }
 
-    private byte[] draw(Scenario s, int variant) {
-        Vendor v = switch (s) {
+    private static Vendor vendor(Scenario s, int variant) {
+        return switch (s) {
             case BANK_CHANGE -> World.existing(variant);
             case DUPLICATE_VENDOR -> World.existing(World.VARIANTS + variant);
             default -> World.fresh(s, variant);
         };
-        return drawPacket(v, s, variant);
+    }
+
+    private byte[] draw(Scenario s, int variant) {
+        return drawPacket(vendor(s, variant), s, variant);
     }
 
     private byte[] drawPacket(Vendor v, Scenario s, int variant) {

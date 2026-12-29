@@ -107,7 +107,7 @@ async function filesIn(entry: FileSystemEntry): Promise<[File, string][]> {
   }
 }
 
-export function DropZone({ onFiles, hint, folder = false }: { onFiles: (f: File[]) => void; hint: string; folder?: boolean }) {
+export function DropZone({ onFiles, hint, folder = false }: { onFiles: (f: File[]) => void; hint?: string; folder?: boolean }) {
   const [over, setOver] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const take = (list: FileList | null) => {
@@ -133,8 +133,8 @@ export function DropZone({ onFiles, hint, folder = false }: { onFiles: (f: File[
       onDrop={(e) => { e.preventDefault(); setOver(false); void drop(e.dataTransfer) }}>
       {folder ? <FolderOpen size={28} aria-hidden /> : <UploadCloud size={28} aria-hidden />}
       <strong>{folder ? 'Drop a folder here, or click to choose one' : 'Drop files here, or click to choose'}</strong>
-      <span>PDF, JPEG, PNG or Word (.docx)</span>
-      <span>{hint}</span>
+      <span>PDF, JPEG, PNG or Word (.docx), up to 10 MB each</span>
+      {hint && <span>{hint}</span>}
       <input key={String(folder)} ref={input} type="file" multiple onChange={(e) => take(e.target.files)}
         {...(folder ? { webkitdirectory: '' } : { accept: ACCEPT })} />
     </label>

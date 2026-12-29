@@ -51,8 +51,8 @@ final class ReportPdf implements AutoCloseable {
 
     /** The same words and colours as on the website. */
     private static final Map<String, Look> STATES = Map.of("FRAUD", new Look("FRAUD LIST", new Color(124, 20, 28), true), "WRONG", new Look("WRONG", new Color(210, 31, 33), true), "MISSING", new Look("MISSING", new Color(176, 41, 109), true),
-            "CHECK", new Look("LOOK AT IT", new Color(191, 82, 9), true), "RIGHT", new Look("RIGHT", new Color(29, 125, 45), false), "TAKEN", new Look("ELSEWHERE", new Color(37, 110, 200), false),
-            "READ", new Look("ONLY READ", SOFT, false), "BLANK", new Look("EMPTY", SOFT, false));
+            "CHECK", new Look("LOOK AT IT", new Color(191, 82, 9), true), "RIGHT", new Look("MATCHES", new Color(29, 125, 45), false), "TAKEN", new Look("ELSEWHERE", new Color(37, 110, 200), false),
+            "READ", new Look("NOT CHECKED", SOFT, false), "BLANK", new Look("EMPTY", SOFT, false));
     /** More would make the report too large to send. */
     private static final int MOST_PAGES = 30;
     /** Some pages take many seconds to draw. After this long, the rest is left out. */

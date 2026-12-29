@@ -175,6 +175,9 @@ public class Sheets {
         }
         out.put("ready", true);
         out.put("docs", docs);
+        // Which boxes each check is about, so a problem can be shown with its place on the page.
+        out.put("findings", all.stream().filter(f -> f.outcome() != com.vendorgate.model.Model.Outcome.PASS)
+                .map(f -> Map.of("code", f.code(), "title", f.title(), "keys", Sheet.keys(p, f))).toList());
         out.put("counts", counts);
         out.put("unread", p.read.unreadPages());
         // Files whose list has only what we asked for, because AI did not go through them detail by detail.

@@ -7,6 +7,7 @@ import com.vendorgate.cases.CaseService;
 import com.vendorgate.cases.CaseService.Upload;
 import com.vendorgate.model.Model.Finding;
 import com.vendorgate.rules.RuleEngine;
+import com.vendorgate.synth.SampleNamesTest;
 import com.vendorgate.synth.TestPack;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -71,6 +72,14 @@ class TestPackTest {
                 .map(l -> Pattern.compile("\"((?:[^\"]|\"\")*)\"").matcher(l).results().map(m -> m.group(1)).toList()).toList();
         assertThat(rows).hasSize(413);
         assertThat(rows.stream().map(r -> Integer.parseInt(r.get(0))).toList()).as("every file has its own number").isEqualTo(IntStream.rangeClosed(1, 413).boxed().toList());
+        // The name of a file leads to its line and says nothing about what is in it. The folder and the checklist do that.
+        for (List<String> r : rows) {
+            if (r.get(2).startsWith("All")) continue;
+            assertThat(r.get(2)).startsWith(String.format("%03d-", Integer.parseInt(r.get(0)))).matches("\\d{3}-[a-z0-9]+(-[a-z0-9]+)*\\.(pdf|jpg|png)").doesNotContainPattern(SampleNamesTest.TELLS);
+            assertThat(files).containsKey(r.get(1) + "/" + r.get(2));
+        }
+        for (var same : rows.stream().filter(r -> !r.get(2).startsWith("All")).collect(java.util.stream.Collectors.groupingBy(r -> r.get(3))).entrySet())
+            assertThat(same.getValue().stream().map(r -> r.get(2).substring(4)).distinct().count()).as("files of \"" + same.getKey() + "\" with a name of their own").isEqualTo(same.getValue().size());
         // The way a person uploads the whole folder. The app has to find out which files belong to one vendor.
         UUID batch = UUID.randomUUID();
         List<Upload> uploads = new ArrayList<>();
@@ -111,8 +120,9 @@ class TestPackTest {
         });
         // A business that is in no record: the mistake has to be found on the papers alone, and its box has to be marked.
         JsonMapper json = new JsonMapper();
+        int correct = 0, honestOnes = 0, ten = 0;
         for (var e : sent.entrySet()) {
-            String file = e.getValue().get(2), expect = e.getValue().get(5);
+            String file = e.getValue().get(2), expect = e.getValue().get(5), situation = e.getValue().get(3);
             boolean ours = e.getValue().get(1).startsWith("1-"), unknown = e.getValue().get(1).startsWith("10-"), list = e.getValue().get(1).startsWith("13-");
             if (!ours && !unknown && !list) continue;
             List<String> titles = cases.findings(e.getKey()).stream().map(Finding::title).toList();
@@ -127,15 +137,22 @@ class TestPackTest {
                 marked.add(state + " " + b.path("label").asString() + (b.path("box").isNull() ? " without a place" : ""));
             }
             // Without the fraud list, every one of them would have been approved.
-            if (list && !file.contains("own-papers")) {
+            if (list && !situation.startsWith("F-0001 sends its own papers")) {
                 List<String> others = RuleEngine.stops(cases.findings(e.getKey())).stream().map(Finding::code).filter(c -> !c.startsWith("FRAUD_")).toList();
-                if (!others.equals(file.contains("signature") ? List.of("SIGNATURE_DIFFERS") : List.of())) wrong.add(file + " is also stopped by " + others);
+                if (!others.equals(situation.contains("the signature is the one of F-0007") ? List.of("SIGNATURE_DIFFERS") : List.of())) wrong.add(file + " is also stopped by " + others);
             }
-            boolean clean = ours || file.contains("all-correct") || file.contains("honest");
-            if (clean ? marked.stream().anyMatch(m -> !m.startsWith("CHECK")) || file.contains("all-correct") && !marked.isEmpty() : marked.isEmpty()) wrong.add(file + " marks " + marked + " " + titles);
+            boolean allCorrect = situation.equals("Complete and matches the original details") || situation.equals("Everything is right, but nobody knows this business yet"), honest = list && e.getValue().get(4).equals("Approved");
+            if (allCorrect) correct++;
+            if (honest) honestOnes++;
+            boolean clean = ours || allCorrect || honest;
+            if (clean ? marked.stream().anyMatch(m -> !m.startsWith("CHECK")) || allCorrect && !marked.isEmpty() : marked.isEmpty()) wrong.add(file + " marks " + marked + " " + titles);
             if (marked.stream().anyMatch(m -> m.endsWith("without a place"))) wrong.add(file + " has no place for " + marked);
-            if (file.contains("ten-mistakes") && marked.size() < 10) wrong.add(file + " marks only " + marked);
+            if (situation.startsWith("Ten things are wrong or missing")) {
+                ten++;
+                if (marked.size() < 10) wrong.add(file + " marks only " + marked);
+            }
         }
+        assertThat(List.of(correct, honestOnes, ten)).as("the files with rules of their own").isEqualTo(List.of(13, 4, 1));
         System.out.println("RESULT CHECKLIST: " + (sent.size() - wrong.size()) + " of " + sent.size() + " as written");
         assertThat(wrong).isEmpty();
         String log = mvc.perform(get("/api/mailboxes/messages?size=2000&batch=" + batch)).andReturn().getResponse().getContentAsString();
@@ -143,7 +160,8 @@ class TestPackTest {
         assertThat(mvc.perform(get("/api/mailboxes?batch=" + UUID.randomUUID())).andReturn().getResponse().getContentAsString()).contains("\"total\":0");
         // Every vendor of a bulk upload gets a mail of their own, and the "nothing on the form" cases ask only for what no paper shows.
         assertThat(db.sql("select count(distinct case_id) from emails").query(Integer.class).single()).isEqualTo(sent.size());
-        assertThat(db.sql("select body from emails e join cases c on c.id = e.case_id join case_files f on f.case_id = c.id where f.file_name like '%form-almost-empty%'").query(String.class).list())
+        List<UUID> almostEmpty = sent.entrySet().stream().filter(e -> e.getValue().get(3).equals("Only the legal name is filled in")).map(Map.Entry::getKey).toList();
+        assertThat(db.sql("select body from emails where case_id in (:c)").param("c", almostEmpty).query(String.class).list())
                 .hasSize(4).allMatch(b -> b.contains("on the registration form: Contact person, Email, Phone."));
 
         int back = 0;

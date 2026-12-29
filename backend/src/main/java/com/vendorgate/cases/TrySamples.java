@@ -31,10 +31,10 @@ public class TrySamples {
     private static final String ONE = "TRY-", EDGE = "EDGE-", BATCH = "BATCH";
 
     private static final List<Sample> NUMBERED = List.of(
-            new Sample("TRY-01", "Nilgiri Office Supplies", "An office supplier from Coimbatore registers for the first time. Is everything there, and do all pages agree?", "numbered/01-nilgiri-office-supplies.pdf"),
-            new Sample("TRY-02", "Bluepeak Logistics", "A transport company from Bengaluru sends four pages. Are they the right ones?", "numbered/02-bluepeak-logistics.pdf"),
-            new Sample("TRY-03", "Sundar Components", "A maker of machine parts from Pune. Do its tax numbers belong together?", "numbered/03-sundar-components.pdf"),
-            new Sample("TRY-05", "Tritan Trade Links", "A trading company from New Delhi. Is it safe to pay into this bank account?", "numbered/05-tritan-trade-links.pdf"));
+            new Sample("TRY-01", "Nilgiri Office Supplies", "An office supplier from Coimbatore registers for the first time.", "numbered/01-nilgiri-office-supplies.pdf"),
+            new Sample("TRY-02", "Bluepeak Logistics", "A transport company from Bengaluru sends four pages.", "numbered/02-bluepeak-logistics.pdf"),
+            new Sample("TRY-03", "Sundar Components", "A maker of machine parts from Pune sends its tax details.", "numbered/03-sundar-components.pdf"),
+            new Sample("TRY-05", "Tritan Trade Links", "A trading company from New Delhi gives its bank account.", "numbered/05-tritan-trade-links.pdf"));
 
     /** These two are only there together with the others. */
     private static final List<Sample> ONLY_IN_BATCH = List.of(
@@ -73,7 +73,7 @@ public class TrySamples {
 
     public static List<Tile> tiles() {
         List<Tile> out = new ArrayList<>(NUMBERED.stream().map(s -> tile(s, "NUMBERED")).toList());
-        out.add(new Tile(BATCH, BATCH, "Five vendors in one upload", "The samples 01, 02, 05, 06 and 07 together. Each vendor gets a case of its own. Is each of them still right when they are compared with each other?", TOGETHER.size()));
+        out.add(new Tile(BATCH, BATCH, "Five vendors together", "One batch, checked separately and against each other.", TOGETHER.size()));
         EDGES.forEach(s -> out.add(tile(s, "EDGE")));
         return out;
     }
@@ -102,10 +102,9 @@ public class TrySamples {
         return s.files().stream().map(f -> new Upload(name(s, f), content(f))).toList();
     }
 
-    /** Loose files keep the names they came with. The numbers in front are only there to put them in order. */
+    /** The name of the vendor. Loose files keep the names they came with. The numbers in front are only there to put them in order. */
     private static String name(Sample s, String file) {
-        String name = file.substring(file.indexOf('/') + 1);
-        return s.files().size() == 1 ? name : name.replaceFirst("^\\d+-\\d+-", "");
+        return file.substring(file.indexOf('/') + 1).replaceFirst(s.files().size() == 1 ? "^\\d+-" : "^\\d+-\\d+-", "");
     }
 
     private static byte[] content(String file) {

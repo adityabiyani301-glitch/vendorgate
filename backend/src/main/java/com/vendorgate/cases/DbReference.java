@@ -163,6 +163,22 @@ public class DbReference implements ReferenceData {
                 .filter(o -> otherBusiness(me.vendorName(), me.business(), o.vendorName(), o.business())).map(o -> new InUpload(o.ref(), o.vendorName())).toList();
     }
 
+    /** Another case with the same bank account. */
+    record SameAccount(UUID id, String ref) {}
+
+    /** All cases of other businesses that want their money on this account, the newest first, from whatever upload they came. */
+    List<SameAccount> casesWithAccount(UUID caseId, String account, String bank, String name, String business) {
+        record Row(UUID id, String ref, String vendorName, String business) {}
+        return db.sql("select id, ref, vendor_name, business from cases where id <> :c and pay_account is not null and " + sameAccount("pay_account")
+                        + " and (cast(:i as text) is null or pay_bank is null or left(pay_bank, 4) = left(:i, 4)) order by created_at desc, ref desc limit 200")
+                .param("c", caseId).param("v", account).param("i", bank, Types.VARCHAR).query(Row.class).list().stream()
+                .filter(o -> otherBusiness(name, business, o.vendorName(), o.business())).map(o -> new SameAccount(o.id(), o.ref())).toList();
+    }
+
+    Optional<Vendor> vendorByCode(String code) {
+        return db.sql("select " + VENDOR_COLUMNS + " from vendors where vendor_code = :c").param("c", code).query(Vendor.class).optional();
+    }
+
     /** With the same name, one of the two numbers has a slip in it. Without a name, or in another alphabet, only the numbers can tell. */
     private static boolean otherBusiness(String name, String number, String otherName, String otherNumber) {
         if (number != null && number.equals(otherNumber)) return false;

@@ -1,12 +1,14 @@
 import { useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
-  AlertTriangle, ArrowLeft, Check, Circle, CircleX, Database, Download, Loader, Minus, Pencil, RotateCw, ScanSearch, Split, UserRoundSearch, Info,
+  AlertTriangle, Check, Circle, CircleCheck, CircleMinus, CircleX, Database, Download, Info, Loader, Pencil, RotateCw, ScanSearch, Split,
 } from 'lucide-react'
-import { call, duration, post, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Outcome, type Sheet, type Stage } from '../api'
-import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sizeProblem, StatusBadge, StatusIcon, useReviewer, vendorMail, WaitingFor } from '../ui'
+import { call, duration, post, seconds, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Run, type Sheet, type Stage } from '../api'
+import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sizeProblem, StatusBadge, useReviewer, vendorMail, WaitingFor } from '../ui'
 import { AllDetails, Counts } from './AllDetails'
 import { FraudMatch, listed } from './FraudMatch'
+import { Lines, problems, Problems, Technical, type Place } from './Problems'
+import { Shared } from './Shared'
 
 const TABS = ['Checks', 'All details', 'Compare details', 'Emails', 'Audit trail'] as const
 const SAVED = 'Read from saved result'
@@ -18,7 +20,9 @@ export default function CasePage() {
   const [editing, setEditing] = useState(false)
   // One look per run. The number of the run is in the address, so a new run asks again.
   const sheet = useLoad<Sheet>(c && c.status !== 'PROCESSING' ? `/api/cases/${id}/sheet?run=${c.runs[0].id}` : null)
-  const tabs = useRef<HTMLDivElement>(null)
+  const tabs = useRef<HTMLDivElement>(null), actions = useRef<HTMLDivElement>(null)
+  // A detail that was clicked under "Checks", to be shown on its page.
+  const [place, setPlace] = useState<Place | null>(null)
 
   if (error && !c) return <div className="empty"><h1>This case could not be opened</h1><p>{error}</p><Link to="/">Go to the dashboard</Link></div>
   if (!c) return <p className="loading"><Loader className="spin" aria-hidden />Opening the case</p>
@@ -28,109 +32,109 @@ export default function CasePage() {
   const sorted = c.audit.findLast((a) => a.action === 'SORTED_BY_VENDOR')?.detail
   const saved = run.read?.notes.find((n) => n.startsWith(SAVED))
   const matches = run.findings.filter(listed)
+  const held = problems(run.findings).filter((f) => !listed(f)), notes = run.findings.filter((f) => f.outcome === 'NOTE' && !listed(f)), passed = run.findings.filter((f) => f.outcome === 'PASS')
+  const fine = (sheet.data?.counts?.RIGHT ?? 0) + (sheet.data?.counts?.TAKEN ?? 0)
+  const show = (t: (typeof TABS)[number]) => { setTab(t); setPlace(null) }
+  const jump = (to: HTMLElement | null) => to?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  const onPage = (p: Place | null) => { setTab('All details'); setPlace(p); requestAnimationFrame(() => jump(tabs.current)) }
+  const review = () => { show('Checks'); requestAnimationFrame(() => { jump(actions.current); actions.current?.focus({ preventScroll: true }) }) }
 
   return (
     <>
-      <Link to="/" className="back"><ArrowLeft size={16} aria-hidden />Dashboard</Link>
-      <header className="page">
-        <div><h1>{c.vendorName ?? c.files[0]?.fileName}</h1><p>{c.ref}, received {when(c.createdAt)}{c.round > 1 && `, round ${c.round}`}</p></div>
-        <div className="row"><StatusBadge status={c.status} owner={c.owner} />{c.status !== 'PROCESSING' && <FraudBadge c={c} />}
-          <a className="button" href={`/api/cases/${c.id}/report.pdf`}><Download size={16} aria-hidden />PDF report</a></div>
+      <header className="page casehead">
+        <div>
+          <p className="crumb"><Link to="/">Dashboard</Link> / {c.ref}, received {when(c.createdAt)}{c.round > 1 && `, round ${c.round}`}</p>
+          <h1>{c.vendorName ?? c.files[0]?.fileName}</h1>
+          <p className="says"><StatusBadge status={c.status} owner={c.owner} />{c.status !== 'PROCESSING' && <FraudBadge c={c} />}<span>{c.summary}</span></p>
+        </div>
+        <div className="row">
+          <a className="button" href={`/api/cases/${c.id}/report.pdf`}>Download report</a>
+          {open && <button className="primary" onClick={review}>Review this case</button>}
+        </div>
       </header>
       {error && <ErrorNote>{error} This page goes on by itself as soon as there is an answer.</ErrorNote>}
+      {c.status !== 'PROCESSING' && <Standing c={c} reload={reload} />}
 
       {sorted && (
         <div className="notice row"><p className="grow"><b>You uploaded several vendors at once.</b> {sorted}.</p>
-          <Link className="button primary" to={`/?batch=${c.batchId}`}>See all of them</Link></div>)}
+          <Link className="button" to={`/?batch=${c.batchId}`}>See all of them</Link></div>)}
 
-      <div className="case">
-        <section className="card pad stages" aria-live="polite">
-          <h2>Live run</h2>
-          <p className="soft small">{run.trigger === 'UPLOAD' ? 'First submission' : run.trigger === 'RESUBMISSION' ? `New files from ${run.actor}` : run.trigger === 'CORRECTION' ? `After corrections by ${run.actor}` : `Run again by ${run.actor}`}
-            {run.finishedAt && `, took ${duration(run.startedAt, run.finishedAt)}`}</p>
-          {saved && <p className="saved small"><b>{SAVED}</b>{saved.slice(SAVED.length)}</p>}
-          <ol>{run.stages.map((s) => <StageItem key={s.code} s={s} />)}</ol>
-          {run.read?.notes.filter((n) => n !== saved).map((n) => <p key={n} className="soft small">{n}</p>)}
-        </section>
-
-        <div className="grow">
-          {c.status !== 'PROCESSING' && (
-            <section className={`verdict ${c.status} ${c.owner ?? ''}`}>
-              <h2 className="state"><StatusIcon status={c.status} owner={c.owner} size={23} />{c.status === 'APPROVED' ? 'Approved' : c.status === 'REJECTED' ? 'Rejected' : c.status === 'FAILED' ? 'The process stopped' : c.owner === 'VENDOR' ? 'Waiting for the vendor' : 'A person needs to decide'}</h2>
-              <p>{c.summary}</p>
-              <p className="small">{c.status === 'PENDING' ? 'Held by' : 'Decided by'} {c.decidedBy === 'Rules' ? 'the fixed rules' : c.decidedBy ?? 'nobody yet'}</p>
-              {c.waitingSince && <div className="held"><WaitingFor c={c} brief={c.reminders?.reached} /><RemindButton id={c.id} remindedAt={c.remindedAt} onSent={reload} /></div>}
-              {c.status === 'PENDING' && c.reminders && !c.reminders.reached && (
-                <p className="small">No email could reach this vendor, so there are no reminders. A person takes over after {when(c.reminders.nextAt)}.</p>)}
-              {c.status === 'PENDING' && c.reminders?.reached && (
-                <p className="small">{c.reminders.sent}{c.reminders.sent <= c.reminders.max && ` of ${c.reminders.max}`} reminders sent{c.remindedAt && `, the last ${when(c.remindedAt)}`}.
-                  {c.reminders.sent < c.reminders.max ? ` The next one goes out after ${when(c.reminders.nextAt)}` : ` A person takes over after ${when(c.reminders.nextAt)}`} if the vendor does not react.
-                  {c.vendorSeenAt && ` The link was last opened ${when(c.vendorSeenAt)}.`}</p>)}
-            </section>)}
-
-          {c.status !== 'PROCESSING' && matches.length > 0 && <FraudMatch key={`fraud ${run.id}`} c={c} matches={matches} />}
-
-          {c.status !== 'PROCESSING' && sheet.data?.docs && sheet.data.docs.length > 0 && tab !== 'All details' && (
-            <section className="card onpage"><div className="grow"><h2>Every detail on the documents</h2><p className="row"><Counts sheet={sheet.data} /></p></div>
-              <button className="primary" onClick={() => { setTab('All details'); requestAnimationFrame(() => tabs.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })) }}>
-                <ScanSearch size={16} aria-hidden />Show them on the page</button></section>)}
-
-          {open && <Actions key={`actions ${run.id}`} c={c} onDone={reload} onEdit={() => { setTab('Compare details'); setEditing(true) }}
-            several={has('SEVERAL_VENDORS')} call={run.findings.find((f) => f.code === 'BANK_DETAILS_CHANGED' || f.code === 'CONTACT_DETAILS_CHANGED')} manual={has('MANUAL_READ_NEEDED')} blocked={run.findings.find((f) => f.outcome === 'VENDOR_ACTION')} alike={matches.map((f) => listed(f)!)} />}
-
-          <div className="tabs" role="tablist" ref={tabs}>{TABS.map((t) => (
-            <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}{t === 'Emails' && ` (${c.emails.length})`}</button>))}
-          </div>
-          {tab === 'Checks' && <Findings list={run.findings} />}
-          {tab === 'All details' && (c.status === 'PROCESSING' ? <p className="loading"><Loader className="spin" aria-hidden />The documents are still being checked</p>
-            : <AllDetails key={`details ${run.id}`} caseId={c.id} sheet={sheet.data} error={sheet.error} reload={sheet.reload}
-              onCorrect={open ? () => { setTab('Compare details'); setEditing(true) } : null} />)}
-          {tab === 'Compare details' && c.status !== 'PROCESSING' && <Compare key={`compare ${run.id}`} c={c} editing={editing && open} setEditing={setEditing} canEdit={open}
-            onDone={() => { setEditing(false); reload() }} />}
-          {tab === 'Emails' && <Emails c={c} />}
-          {tab === 'Audit trail' && (
-            <section className="card scroll"><table><thead><tr><th>Time</th><th>Who</th><th>What</th><th>Detail</th></tr></thead>
-              <tbody>{c.audit.map((a) => <tr key={a.id}><td className="nowrap">{new Date(a.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td><td>{a.actor}</td>
-                <td className="nowrap">{sentence(a.action)}</td><td>{a.detail}</td></tr>)}</tbody></table></section>)}
-        </div>
+      <div className="tabs" role="tablist" ref={tabs}>{TABS.map((t) => (
+        <button key={t} role="tab" aria-selected={t === tab} onClick={() => show(t)}>{t}{t === 'Emails' && ` (${c.emails.length})`}</button>))}
       </div>
+
+      {tab === 'Checks' && (
+        <div className="case">
+          <LiveRun run={run} saved={saved} vendor={c.owner === 'VENDOR'} />
+          {c.status === 'PROCESSING' ? <p className="loading"><Loader className="spin" aria-hidden />The documents are being checked. The result appears here by itself.</p> : (
+            <div className="result">
+              {matches.length > 0 && <FraudMatch key={`fraud ${run.id}`} c={c} matches={matches} />}
+              <Problems list={held} status={c.status} sheet={sheet.data} onShow={onPage} />
+              {held.length === 0 && matches.length === 0 && c.status !== 'FAILED' && <p className="fine"><CircleCheck size={19} className="ok" aria-hidden />No problem was found.</p>}
+              <Shared key={`shared ${run.id}`} id={c.id} run={run.id} />
+              {/* What an approval does not wait for, but a person may want to know. */}
+              {notes.length > 0 && <details className="more" open={held.length === 0 && matches.length === 0}><summary>{notes.length} note{notes.length === 1 ? '' : 's'}</summary><Lines list={notes} /></details>}
+              {(passed.length > 0 || sheet.data?.docs) && (
+                <details className="more"><summary>{fine > 0 ? `${fine} ${held.length > 0 ? 'other ' : ''}detail${fine === 1 ? '' : 's'} had no problem` : `${passed.length} check${passed.length === 1 ? '' : 's'} passed`}</summary>
+                  <Lines list={passed} />
+                  {sheet.data?.docs && sheet.data.docs.length > 0 && <div className="row"><Counts sheet={sheet.data} /><button onClick={() => onPage(null)}><ScanSearch size={16} aria-hidden />Show every detail on the page</button></div>}
+                </details>)}
+              <details className="more"><summary>Technical details</summary><Technical run={run} /></details>
+              {open && <div ref={actions} tabIndex={-1} className="act"><Actions key={`actions ${run.id}`} c={c} onDone={reload} onEdit={() => { show('Compare details'); setEditing(true) }}
+                several={has('SEVERAL_VENDORS')} call={run.findings.find((f) => f.code === 'BANK_DETAILS_CHANGED' || f.code === 'CONTACT_DETAILS_CHANGED')} manual={has('MANUAL_READ_NEEDED')} blocked={run.findings.find((f) => f.outcome === 'VENDOR_ACTION')} alike={matches.map((f) => listed(f)!)} /></div>}
+            </div>)}
+        </div>)}
+      {tab === 'All details' && (c.status === 'PROCESSING' ? <p className="loading"><Loader className="spin" aria-hidden />The documents are still being checked</p>
+        : <AllDetails key={`details ${run.id} ${place?.box.key ?? ''}`} caseId={c.id} sheet={sheet.data} error={sheet.error} reload={sheet.reload} start={place}
+          onCorrect={open ? () => { show('Compare details'); setEditing(true) } : null} />)}
+      {tab === 'Compare details' && (c.status === 'PROCESSING' ? <p className="loading"><Loader className="spin" aria-hidden />The documents are still being checked</p>
+        : <Compare key={`compare ${run.id}`} c={c} editing={editing && open} setEditing={setEditing} canEdit={open} onDone={() => { setEditing(false); reload() }} />)}
+      {tab === 'Emails' && <Emails c={c} />}
+      {tab === 'Audit trail' && (
+        <section className="scroll"><table className="stack"><thead><tr><th>Time</th><th>Who</th><th>What</th><th>Detail</th></tr></thead>
+          <tbody>{c.audit.map((a) => <tr key={a.id}><td className="nowrap">{new Date(a.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td><td data-label="Who">{a.actor}</td>
+            <td data-label="What">{sentence(a.action)}</td><td>{a.detail}</td></tr>)}</tbody></table></section>)}
     </>
   )
 }
 
+/** Who acts next, or who decided. While a vendor is waited for, also since when, and the reminders. */
+function Standing({ c, reload }: { c: CaseDetail; reload: () => void }) {
+  const waits = c.status === 'PENDING' && c.owner === 'VENDOR'
+  return (
+    <div className="standing">
+      <p className="small soft">{c.status === 'APPROVED' || c.status === 'REJECTED' ? `Decided by ${!c.decidedBy || c.decidedBy === 'Rules' ? 'the fixed rules' : c.decidedBy}.` : waits ? 'The fixed rules asked the vendor.' : 'Not decided yet. A person has to look at it.'}
+        {c.status === 'PENDING' && c.reminders && !c.reminders.reached && ` No email could reach this vendor, so there are no reminders. A person takes over after ${when(c.reminders.nextAt)}.`}
+        {c.status === 'PENDING' && c.reminders?.reached && <> {c.reminders.sent}{c.reminders.sent <= c.reminders.max && ` of ${c.reminders.max}`} reminders sent{c.remindedAt && `, the last ${when(c.remindedAt)}`}.
+          {c.reminders.sent < c.reminders.max ? ` The next one goes out after ${when(c.reminders.nextAt)}` : ` A person takes over after ${when(c.reminders.nextAt)}`} if the vendor does not react.
+          {c.vendorSeenAt && ` The link was last opened ${when(c.vendorSeenAt)}.`}</>}</p>
+      {c.waitingSince && <div className="held"><WaitingFor c={c} brief={c.reminders?.reached} /><RemindButton id={c.id} remindedAt={c.remindedAt} onSent={reload} /></div>}
+    </div>)
+}
+
+/** Every step with the time it really took. */
+function LiveRun({ run, saved, vendor }: { run: Run; saved?: string; vendor: boolean }) {
+  const took = run.stages.reduce((n, s) => n + (s.startedAt && s.finishedAt ? new Date(s.finishedAt).getTime() - new Date(s.startedAt).getTime() : 0), 0) / 1000
+  return (
+    <section className="stages" aria-live="polite">
+      <h2>Live run</h2>
+      <p className="soft small">{run.finishedAt ? `Steps took ${seconds(took)} in total` : 'Running now'}{run.trigger !== 'UPLOAD' && `. ${run.trigger === 'RESUBMISSION' ? `New files from ${run.actor}` : run.trigger === 'CORRECTION' ? `After corrections by ${run.actor}` : `Run again by ${run.actor}`}`}</p>
+      {saved && <p className="saved small"><b>{SAVED}</b>{saved.slice(SAVED.length)}</p>}
+      <ol>{run.stages.map((s) => <StageItem key={s.code} s={s} vendor={vendor} />)}</ol>
+    </section>)
+}
+
 const sentence = (code: string) => { const t = code.toLowerCase().replaceAll('_', ' '); return t[0].toUpperCase() + t.slice(1) }
 
-function StageItem({ s }: { s: Stage }) {
-  const Icon = { WAITING: Circle, RUNNING: Loader, PASSED: Check, ATTENTION: AlertTriangle, FAILED: CircleX, SKIPPED: Minus }[s.status]
+function StageItem({ s, vendor }: { s: Stage; vendor: boolean }) {
+  const Icon = { WAITING: Circle, RUNNING: Loader, PASSED: CircleCheck, ATTENTION: AlertTriangle, FAILED: CircleX, SKIPPED: CircleMinus }[s.status]
   const word = { WAITING: 'Waiting', RUNNING: 'Working', PASSED: 'Passed', ATTENTION: 'Needs attention', FAILED: 'Failed', SKIPPED: 'Not checked' }[s.status]
+  const colour = { WAITING: 'soft', RUNNING: 'link spin', PASSED: 'ok', ATTENTION: vendor ? 'vendor' : 'person', FAILED: 'bad', SKIPPED: 'soft' }[s.status]
+  // The name of the AI model stands under "Technical details".
+  const summary = s.summary?.replace(/, read by .*$/s, '')
   return (
-    <li className={s.status}>
-      <span className="dot" title={word}><Icon size={14} className={s.status === 'RUNNING' ? 'spin' : ''} aria-label={word} /></span>
-      <div><b>{s.title}</b><time>{duration(s.startedAt, s.finishedAt)}</time><p>{s.summary ?? (s.status === 'RUNNING' ? 'Working on it' : '')}</p></div>
-    </li>
-  )
-}
-
-const LOOK: Record<Outcome, [string, typeof Check, string]> = {
-  REJECT: ['bad', CircleX, 'Reason to reject'], REVIEW: ['person', UserRoundSearch, 'A person must judge'],
-  VENDOR_ACTION: ['vendor', AlertTriangle, 'The vendor must fix'], NOTE: ['note', Info, 'Note'], PASS: ['ok', Check, 'Passed'],
-}
-
-function Findings({ list }: { list: Finding[] }) {
-  const order: Outcome[] = ['REJECT', 'REVIEW', 'VENDOR_ACTION', 'NOTE', 'PASS']
-  return (
-    <section className="findings">
-      {order.flatMap((o) => list.filter((f) => f.outcome === o)).map((f, i) => {
-        const [cls, Icon, word] = LOOK[f.outcome]
-        return (
-          <article key={f.code + i} className={`card finding ${cls}`}>
-            <span className={`badge ${cls}`}><Icon size={14} aria-hidden />{word}</span>
-            <h3>{f.title}</h3>
-            <p>{f.explanation}</p>
-            {listed(f) ? <p><b>{listed(f)}</b>. Both are shown next to each other above.</p> : f.evidence.length > 0 && <dl>{f.evidence.map((e, j) => <div key={j}><dt>{e.source}</dt><dd>{e.value}</dd></div>)}</dl>}
-          </article>)
-      })}
-    </section>
+    <li className={s.status}><span title={word}><Icon size={18} className={colour} aria-label={word} /></span>
+      <b>{s.title}</b><time>{duration(s.startedAt, s.finishedAt)}</time><p>{summary ?? (s.status === 'RUNNING' ? 'Working on it' : '')}</p></li>
   )
 }
 
@@ -154,7 +158,7 @@ function Actions({ c, onDone, onEdit, several, call: toCall, manual, blocked, al
   }
   const cannotApprove = c.status === 'FAILED' ? 'Run it again first' : manual ? 'Type in the details first' : blocked ? `Not possible yet: ${blocked.title}` : null
   return (
-    <section className="card pad actions">
+    <section className="actions">
       <h2>What do you want to do?</h2>
       {several && (c.files.length > 1 ? (
         <div className="notice row"><p className="grow">There are forms of more than one vendor in here.</p>
@@ -172,8 +176,8 @@ function Actions({ c, onDone, onEdit, several, call: toCall, manual, blocked, al
           files.forEach((f) => body.append('files', f))
           return call(`/api/cases/${c.id}/files`, { method: 'POST', body })
         })} />
-        {c.sample && !/^(TRY|EDGE)-|^(BANK_CHANGE|DUPLICATE_VENDOR)$/.test(c.sample) && (
-          <p className="small">For this sample, you can <a href={`/api/samples/${c.sample}/pdf?variant=${Number(c.files[0].fileName.match(/-(\d+)\.pdf$/)?.[1] ?? 1) - 1}&corrected=true`}>download a corrected file</a> to send back.</p>)}
+        {c.sampleVariant !== null && !['BANK_CHANGE', 'DUPLICATE_VENDOR'].includes(c.sample ?? '') && (
+          <p className="small">For this sample, you can <a href={`/api/samples/${c.sample}/pdf?variant=${c.sampleVariant}&corrected=true`}>download a corrected file</a> to send back.</p>)}
       </details>
       <fieldset disabled={busy}>
         <legend>Decide yourself</legend>
@@ -271,7 +275,7 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
   return (
     <div className={`compare ${editing ? 'editing' : ''}`}>
       <section className="card pad">
-        <form className="toolbar flat" onSubmit={(e) => { e.preventDefault(); fetchOriginal() }}>
+        <form className="toolbar" onSubmit={(e) => { e.preventDefault(); fetchOriginal() }}>
           <button className="primary" disabled={fetching}><Database size={16} aria-hidden />{fetching ? 'Fetching' : original ? 'Fetch again' : 'Fetch original details'}</button>
           <input className="lookup" value={lookUp} onChange={(e) => setLookUp(e.target.value)} placeholder="Optional: PAN, GSTIN, tax number or name" aria-label="Look up another vendor" />
           {original && <button type="button" onClick={() => setOriginal(null)}>Hide</button>}
@@ -326,7 +330,7 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
         )}
       </section>
       <section className="card viewer">
-        <div className="toolbar flat"><label>File
+        <div className="toolbar"><label>File
           <select value={file} onChange={(e) => setFile(e.target.value)}>{c.files.map((f) => <option key={f.id} value={f.id}>{f.fileName} (round {f.round})</option>)}</select></label>
           <a className="button" href={`/api/files/${file}`} target="_blank" rel="noreferrer">Open in a new tab</a>
           {kind && <a className="button" href={`/api/files/${file}/original`}><Download size={16} aria-hidden />Original {kind === 'WORD' ? 'Word file' : kind}</a>}</div>

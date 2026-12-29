@@ -17,6 +17,8 @@ For testing by hand, **New submission** has two downloads, each with a checklist
 - 413 right, wrong and incomplete submissions of Indian businesses. Folder `10-not-in-our-database` has 42 of businesses that are in no record, each with a different mistake. Folder `11-strange-layouts` has a letter, a chat, a handwritten sheet, a poster, a photo taken upside down and other papers that look nothing like a form. Folder `13-fraud-list` has 18 that have something in common with a vendor on the fraud list, and 4 honest ones that only look a little like one. There is no folder 12.
 - 58 submissions in German, French, Spanish, Chinese, Hindi, Italian and English, in 12 form designs, as PDF, scan, phone photo, PNG and Word. These all need AI.
 
+Every file has the number of its line in the checklist and the name of its vendor, such as `083-quorila-media.pdf`. The name does not say what is wrong in it. The folder does.
+
 ## Try a sample
 
 **New submission** has a button for each of these. One click sends the papers of a made-up vendor through the same process as an upload.
@@ -65,9 +67,11 @@ A step that has nothing to compare is shown in grey and says why. It is never sh
 | Only what many have in common: the city, the bank, the surname, words such as "Traders" | Nothing |
 
 Details in the wrong box or in an extra line of the form count as well. Another spelling, another order of the words, another kind of company, `0` instead of `O` or another ending of a web address hides nobody.
-A flagged case is red in the list of all cases. It shows both sides next to each other, with the letters marked that differ, and it can only be approved when a person confirms that this is somebody else. The vendor is not told. To put somebody on the list, add a row to the table. It counts from the next submission on. `database/queries.sql` has a query for that.
+A flagged case has the label "Fraud match" in the list of all cases. It shows both sides next to each other, with the letters marked that differ, and it can only be approved when a person confirms that this is somebody else. The vendor is not told. To put somebody on the list, add a row to the table. It counts from the next submission on. `database/queries.sql` has a query for that.
 
-**All details.** This tab of a case shows the pages with a box around every detail, also details that nobody asked for, and a list beside them:
+**Something in common with another vendor.** A check can find the bank account, the phone number, the email address or the name of a submission at another vendor or in another case. That may be one company with two businesses, or one person who poses as two. The case then names the other one and puts the details of both next to each other, with a link to it, and the list of all cases says "Same bank account as" with its number. The same is there for a file or a business that was sent before. This only shows it to a person. It changes no decision.
+
+**All details.** This tab of a case shows the pages with a box around every detail, also details that nobody asked for, and a list beside them. It starts with only the problems, if there are any:
 
 | Box | Meaning |
 |---|---|
@@ -75,9 +79,9 @@ A flagged case is red in the list of all cases. It shows both sides next to each
 | Red | Wrong. The vendor has to correct it. |
 | Pink, dashed | Missing, although it is needed |
 | Orange | May be fine, but a person should look |
-| Green | A check confirmed it |
+| Green | Matches. A check confirmed it. |
 | Blue | Blank here, but shown on another document |
-| Grey | Only read. There is nothing to check it against. |
+| Grey | Not checked. There is nothing to check it against. |
 
 The PDF report has the same boxes. For cases from before this tab existed, the button **List every detail** asks AI for the full list once.
 
@@ -122,7 +126,7 @@ When a Gemini model has no calls left or is overloaded, a backup model takes ove
 - AI can misread bad handwriting or put a typing mistake right without saying so. An account number, bank code, PAN or tax number on a picture only counts when two looks agree on it. Where they differ, or one of them fails, AI looks at that page once more. If that does not settle it, a person has to.
 - The place of a box comes from the text of a PDF and is exact. On photos and scans AI estimates it, so a box can sit a little beside the word.
 - There is no login. Anyone with the address can use the app, so use it only with made-up data.
-- "Reset demo data" clears everything, including the audit trail and what you added to the fraud list. It exists for rehearsing demos.
+- "Reset demo data" on the page **About** clears everything, including the audit trail and what you added to the fraud list. It exists for rehearsing demos.
 
 ## Folders
 

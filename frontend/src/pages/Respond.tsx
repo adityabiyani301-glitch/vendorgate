@@ -47,7 +47,7 @@ export default function Respond() {
               <h1 className="state"><StatusIcon status="PENDING" owner="VENDOR" size={26} />{sent ? 'Thank you. Something is still needed' : 'We need something from you'}</h1>
               <p>{data.vendorName && `${data.vendorName}, `}registration {data.ref}</p>
               <ul className="needed">{data.needed.map((n) => <li key={n}>{n}</li>)}</ul>
-              <DropZone onFiles={send} hint="Only send what is listed above. Up to 10 MB each." />
+              <DropZone onFiles={send} hint="Only send what is listed above." />
             </>}
         <ErrorNote>{problem}</ErrorNote>
       </section>

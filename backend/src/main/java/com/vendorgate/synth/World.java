@@ -118,6 +118,12 @@ public final class World {
         return all.stream().filter(v -> GUESTS.stream().noneMatch(g -> g.pan().equals(v.pan()))).map(Vendor::pan).distinct().toList();
     }
 
+    /** What a file from this vendor is called: its own name, and nothing about what is in the file. */
+    static String fileName(Vendor v) {
+        String name = v.tradeName() != null ? v.tradeName() : v.legalName().replaceFirst(" (Private Limited|LLP|Limited)$", "");
+        return name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "") + ".pdf";
+    }
+
     /** The same business with one detail changed. */
     static Vendor with(Vendor v, String field, String value) {
         return Vendor.indian(v.id(), pick(field, "vendorCode", value, v.vendorCode()), pick(field, "legalName", value, v.legalName()),

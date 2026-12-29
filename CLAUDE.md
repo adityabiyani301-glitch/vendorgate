@@ -36,6 +36,7 @@ Every colour has a name at the top of `frontend/src/styles.css`, with one value 
 - Every status has its own colour and always comes with a word and an icon: approved is green `#1C7046`, rejected is red `#A93027`, "Needs a person" is brown `#96540A`, "Waiting for vendor" is blue `#2C5AA8`. `StatusBadge` and `StatusIcon` in `ui.tsx` do that.
 - The approved green must look clearly different from the brand green.
 - Nobody could read `#123B3A` on a dark page. So the dark mode uses lighter tones of the same green: `#6FCDBD` for links and `#1F7A6E` for main buttons.
+- The thin bar on the dashboard has its own lighter tones of the four status colours (`--share-…`), with the numbers and words below it. They are for that bar only.
 - Text needs a contrast of at least 4.5 to 1, in both modes.
 
 ## Look
@@ -43,6 +44,8 @@ Every colour has a name at the top of `frontend/src/styles.css`, with one value 
 - The site opens in the light mode, and the browser remembers the choice of the visitor. The switch is at the bottom of the menu.
 - Few boxes. Thin lines divide a page, corners are small: 5 pixels for a label, 6 for a button or field, 8 for a box.
 - The menu only has the pages, how much of the AI is used today, and the switch.
+- What needs a person comes first. Passed checks, notes and technical details, such as the name of the AI model, are in sections that open on a click.
+- Files are named after their vendor. No name of a sample says what is wrong in it.
 - On a phone, a wide table becomes a list (`stack` in `styles.css`). Nothing has to be pushed sideways.
 
 ## Before a change to the website is done

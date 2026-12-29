@@ -98,7 +98,7 @@ public final class Sheet {
     }
 
     /** The boxes a finding is about, such as "REGISTRATION_FORM.pan". */
-    static Set<String> keys(Packet p, Finding f) {
+    public static Set<String> keys(Packet p, Finding f) {
         Set<String> out = new LinkedHashSet<>(f.fields());
         for (String field : ABOUT.getOrDefault(f.code(), List.of())) out.add(FieldChecks.doc(p, field) + "." + field);
         if (f.code().equals("BLOCKLISTED")) {

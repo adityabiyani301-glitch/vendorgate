@@ -16,7 +16,10 @@ import com.vendorgate.rules.Names;
 import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.rules.TaxIds;
+import com.vendorgate.synth.PacketFactory;
+import com.vendorgate.synth.Scenario;
 import java.awt.image.BufferedImage;
+import java.sql.Types;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -54,10 +57,12 @@ public class CaseQueries {
     private final DbReference reference;
     private final Reminders reminders;
     private final MarkCheck markCheck;
+    private final Related related;
 
     public CaseQueries(JdbcClient db, JsonMapper json, CaseService cases, DbReference reference, Reminders reminders,
-                       MarkCheck markCheck) {
+                       MarkCheck markCheck, Related related) {
         this.markCheck = markCheck;
+        this.related = related;
         this.db = db;
         this.reminders = reminders;
         this.json = json;
@@ -71,17 +76,26 @@ public class CaseQueries {
         return s.isEmpty() ? null : "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 
-    /** @param fraud "any" for every case that is flagged, or the number of one vendor on the fraud list, then also with the cases that a person has cleared */
-    public Map<String, Object> list(String status, String owner, String fraud, UUID batch, String q, int page, int size) {
+    /** What holds a case up. A note or a passed check does not. */
+    private static final String HELD_UP = "f->>'outcome' in ('VENDOR_ACTION','REVIEW','REJECT')";
+
+    /**
+     * @param owner  with REVIEWER, a case that stopped with an error is there as well, because a person has to start it again
+     * @param fraud  "any" for every case that is flagged, or the number of one vendor on the fraud list, then also with the cases that a person has cleared
+     * @param reason the title of one check, for the cases that its newest run has held up
+     */
+    public Map<String, Object> list(String status, String owner, String fraud, UUID batch, String reason, String q, int page, int size) {
         String where = " " + """
-                where (cast(:status as text) is null or c.status = :status)
+                where (cast(:status as text) is null or c.status = :status or c.status = 'FAILED' and :status = 'PENDING' and :owner = 'REVIEWER')
+                   and (cast(:reason as text) is null or exists (select 1 from (select findings from runs where case_id = c.id order by queued_at desc limit 1) r
+                        cross join lateral jsonb_array_elements(r.findings) f where f->>'title' = :reason and """ + " " + HELD_UP + "))\n" + """
                    and (cast(:owner as text) is null or c.owner = :owner)
                    and (cast(:fraud as text) is null or c.fraud_code = :fraud or :fraud = 'any' and c.fraud <> 'CLEARED')
                    and (cast(:batch as uuid) is null or c.batch_id = :batch)
                    and (cast(:q as text) is null or c.vendor_name ilike :q or c.ref ilike :q)""";
         String like = like(q);
-        long total = db.sql("select count(*) from cases c" + where).param("status", status).param("owner", owner).param("fraud", fraud)
-                .param("batch", batch).param("q", like).query(Long.class).single();
+        long total = db.sql("select count(*) from cases c" + where).param("status", status, Types.VARCHAR).param("owner", owner, Types.VARCHAR).param("fraud", fraud)
+                .param("batch", batch).param("reason", reason, Types.VARCHAR).param("q", like).query(Long.class).single();
         List<Map<String, Object>> rows = db.sql("""
                 select c.id, c.ref, c.vendor_name as "vendorName", c.status, c.owner, c.summary, c.batch_id as "batchId", c.sample,
                        c.round, c.decided_by as "decidedBy", c.created_at as "createdAt", c.updated_at as "updatedAt", c.fraud, c.fraud_code as "fraudCode",
@@ -90,8 +104,10 @@ public class CaseQueries {
                         order by r.queued_at desc limit 1) as "seconds",
                        (select f.file_name from case_files f where f.case_id = c.id order by f.uploaded_at limit 1) as "fileName"
                 from (select c.* from cases c""" + where + " order by c.created_at desc, c.ref desc limit :size offset :skip) c " + Reminders.SINCE + " order by c.created_at desc, c.ref desc")
-                .param("status", status).param("owner", owner).param("fraud", fraud).param("batch", batch).param("q", like)
+                .param("status", status, Types.VARCHAR).param("owner", owner, Types.VARCHAR).param("fraud", fraud).param("batch", batch).param("reason", reason, Types.VARCHAR).param("q", like)
                 .param("size", size).param("skip", (long) page * size).query().listOfRows();
+        Map<UUID, Related.Mention> mentions = related.mentions(rows.stream().map(r -> (UUID) r.get("id")).toList());
+        rows.forEach(r -> r.put("like", mentions.get((UUID) r.get("id"))));
         return Map.of("total", total, "rows", rows);
     }
 
@@ -140,8 +156,7 @@ public class CaseQueries {
                 from cases c
                 join lateral (select * from runs where case_id = c.id order by queued_at desc limit 1) r on true
                 cross join lateral jsonb_array_elements(r.findings) f
-                where f->>'outcome' in ('VENDOR_ACTION','REVIEW','REJECT')
-                group by 1 order by 2 desc, 1 limit 6""").query().listOfRows());
+                where """ + " " + HELD_UP + " group by 1 order by 2 desc, 1 limit 6").query().listOfRows());
         return out;
     }
 
@@ -174,6 +189,9 @@ public class CaseQueries {
         out.put("files", db.sql("""
                 select id, round, file_name as "fileName", size_bytes as "size", pages, uploaded_at as "uploadedAt", original_kind as "originalKind"
                 from case_files where case_id = :id order by round, uploaded_at, file_name""").param("id", id).query().listOfRows());
+        // For the link to the corrected file. The samples under "Try a sample" have none.
+        out.put("sampleVariant", Stream.of(Scenario.values()).filter(s -> s.name().equals(out.get("sample"))).findFirst()
+                .flatMap(s -> db.sql("select file_name from case_files where case_id = :id order by round, uploaded_at, file_name limit 1").param("id", id).query(String.class).optional().map(f -> PacketFactory.variant(s, f))).orElse(null));
         List<Map<String, Object>> emails = db.sql("""
                 select id, kind, to_address as "to", subject, body, status, detail, created_at as "createdAt", copy_status as "copyStatus",
                        copy_to as "copyTo", copy_sent_at as "copySentAt", copy_next as "copyNext", copy_problem as "copyProblem"

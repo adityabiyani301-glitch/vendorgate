@@ -8,7 +8,14 @@ export type StageStatus = 'WAITING' | 'RUNNING' | 'PASSED' | 'ATTENTION' | 'FAIL
 export interface CaseRow extends Waiting, Flagged {
   id: string; ref: string; vendorName: string | null; status: Status; owner: Owner; summary: string | null
   batchId: string | null; round: number; decidedBy: string | null; createdAt: string; seconds: number | null; fileName: string | null
-  sample: string | null
+  sample: string | null; updatedAt: string; like: Mention | null
+}
+/** Another case or vendor that shares something with this one, as a check has found. A vendor who was there from the beginning has no case. */
+export interface Mention { shared: string; code: string; name: string | null; caseId: string | null }
+/** The same with all details of both next to each other. */
+export interface Alike {
+  code: string; vendorCode: string | null; caseId: string | null; name: string | null; ref: string | null; status: Status | null; owner: Owner; createdAt: string | null
+  rows: Evidence[]; shared: string[]; checks: string[]
 }
 /** Only while a case waits for the vendor. Otherwise all three are null. */
 export interface Waiting { waitingSince: string | null; remindersSent: number | null; remindedAt: string | null }
@@ -49,7 +56,7 @@ export interface Email {
 }
 export interface CaseDetail extends Waiting, Flagged {
   id: string; ref: string; vendorName: string | null; status: Status; owner: Owner; summary: string | null; decidedBy: string | null
-  round: number; batchId: string | null; sample: string | null; createdAt: string
+  round: number; batchId: string | null; sample: string | null; sampleVariant: number | null; createdAt: string
   runs: Run[]; comparison: CompareRow[]; missingDocuments: string[]; foreign: boolean
   reminders: { sent: number; max: number; reached: boolean; nextAt: string } | null; vendorSeenAt: string | null
   onFile: { vendorCode: string; legalName: string; phone: string } | null
@@ -81,6 +88,8 @@ export interface SheetDoc {
 }
 export interface Sheet {
   ready: boolean; aiReady: boolean; files: { id: string; fileName: string; pages: number }[]
+  /** Which boxes a check is about. */
+  findings?: { code: string; title: string; keys: string[] }[]
   docs?: SheetDoc[]; counts?: Partial<Record<BoxState, number>>; unread?: string[]; short?: string[]
 }
 /** A folder or many files: first all files are read, then every vendor gets a case. */
@@ -100,6 +109,8 @@ export interface Mailboxes {
   total: number; inbox: InboxState
   boxes: { address: string; count: number; latestAt: string; latestSubject: string; vendorName: string | null }[]
 }
+/** The papers in a file that was chosen but not sent yet. Unsure pages can only be read by AI. */
+export interface Recognised { papers: { type: string; page: number }[]; unsure: number }
 export interface VendorRow {
   id: number; vendorCode: string; legalName: string; tradeName: string | null; entityType: string | null; pan: string | null; gstin: string | null; state: string | null
   country: string | null; taxNumber: string | null; bankCode: string | null

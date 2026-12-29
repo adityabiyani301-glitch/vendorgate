@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { AlertTriangle, Check, CircleHelp, CircleX, Copy, Loader, Minus, ScanEye, ScanText, ShieldAlert, UserRoundSearch, ZoomIn, ZoomOut } from 'lucide-react'
 import { post, type BoxState, type Sheet, type SheetBox, type SheetDoc } from '../api'
 import { ErrorNote } from '../ui'
@@ -8,15 +8,18 @@ export const STATES: Record<BoxState, { cls: string; icon: typeof Check; word: s
   WRONG: { cls: 'bad', icon: CircleX, word: 'Wrong', many: 'wrong', why: 'The vendor has to correct it' },
   MISSING: { cls: 'miss', icon: AlertTriangle, word: 'Missing', many: 'missing', why: 'It has to be there and is not' },
   CHECK: { cls: 'person', icon: UserRoundSearch, word: 'Look at it', many: 'to look at', why: 'It may be fine, but a person should look' },
-  RIGHT: { cls: 'ok', icon: Check, word: 'Right', many: 'right', why: 'A check confirmed it' },
+  RIGHT: { cls: 'ok', icon: Check, word: 'Matches', many: 'match', why: 'A check confirmed it' },
   TAKEN: { cls: 'taken', icon: Copy, word: 'On another document', many: 'on another document', why: 'Blank here, but another document shows it' },
-  READ: { cls: 'note', icon: ScanText, word: 'Only read', many: 'only read', why: 'There is nothing to check it against' },
+  READ: { cls: 'note', icon: ScanText, word: 'Not checked', many: 'not checked', why: 'There is nothing to check it against' },
   BLANK: { cls: 'blank', icon: Minus, word: 'Empty, optional', many: 'empty, optional', why: 'Nothing is there, and that is allowed' },
 }
 const ORDER = Object.keys(STATES) as BoxState[]
 const PROBLEMS: BoxState[] = ['FRAUD', 'WRONG', 'MISSING', 'CHECK']
 const isProblem = (b: SheetBox) => PROBLEMS.includes(b.state)
 const problems = (d: SheetDoc) => (d.missing ? Math.max(1, d.boxes.filter(isProblem).length) : d.boxes.filter(isProblem).length)
+
+const scrollTo = (within: HTMLElement | null, key: string, block: 'center' | 'nearest') =>
+  within?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block, behavior: 'smooth' })
 
 /** "2 wrong, 1 missing" with the colours of the boxes. */
 export function Counts({ sheet }: { sheet: Sheet }) {
@@ -25,18 +28,23 @@ export function Counts({ sheet }: { sheet: Sheet }) {
   return <>{some.map((s) => { const { cls, icon: Icon, many } = STATES[s]; return <span key={s} className={`badge ${cls}`}><Icon size={14} aria-hidden />{sheet.counts![s]} {many}</span> })}</>
 }
 
-export function AllDetails({ caseId, sheet, error, reload, onCorrect }: { caseId: string; sheet: Sheet | null; error: string | null; reload: () => void; onCorrect: (() => void) | null }) {
-  const [docKey, setDocKey] = useState<string | null>(null)
-  const [filter, setFilter] = useState<BoxState | 'PROBLEMS' | null>(null)
-  const [active, setActive] = useState<string | null>(null)
+/** @param start a detail that was clicked somewhere else, to begin with */
+export function AllDetails({ caseId, sheet, error, reload, onCorrect, start }: {
+  caseId: string; sheet: Sheet | null; error: string | null; reload: () => void; onCorrect: (() => void) | null; start: { doc: SheetDoc; box: SheetBox } | null
+}) {
+  const [docKey, setDocKey] = useState<string | null>(start?.doc.key ?? null)
+  // Until somebody chooses, a document with problems shows only those.
+  const [choice, setFilter] = useState<BoxState | 'PROBLEMS' | 'ALL' | null>(null)
+  const [active, setActive] = useState<string | null>(start?.box.key ?? null)
   const [zoom, setZoom] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   const pages = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLOListElement>(null)
   const docs = sheet?.docs ?? []
-  const doc = docs.find((d) => d.key === docKey) ?? docs[0]
-  useEffect(() => setActive(null), [doc?.key])
+  const doc = docs.find((d) => d.key === docKey) ?? docs.find((d) => d.boxes.some(isProblem) && !d.missing) ?? docs[0]
+  // The pictures of the pages come in one after the other, so the place is looked for once they are there.
+  const loaded = () => { if (active && start?.box.key === active) scrollTo(pages.current, active, 'center') }
 
   if (error && !sheet) return <ErrorNote>{error}</ErrorNote>
   if (!sheet) return <p className="loading"><Loader className="spin" aria-hidden />Going through every detail</p>
@@ -56,12 +64,13 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect }: { caseId
   if (!doc) return <section className="card pad">{ask}<ErrorNote>{failed}</ErrorNote><Pages files={sheet.files} /></section>
 
   const numbers = new Map(doc.boxes.filter(isProblem).map((b, i) => [b.key, i + 1]))
-  const shown = doc.boxes.filter((b) => !filter || (filter === 'PROBLEMS' ? isProblem(b) : b.state === filter))
+  const filter = choice ?? (numbers.size > 0 && (!start || numbers.has(start.box.key) || doc.key !== start.doc.key) ? 'PROBLEMS' : 'ALL')
+  const shown = doc.boxes.filter((b) => filter === 'ALL' || (filter === 'PROBLEMS' ? isProblem(b) : b.state === filter))
   const present = ORDER.filter((s) => doc.boxes.some((b) => b.state === s))
   const choose = (key: string, from: 'page' | 'list') => {
     setActive(key)
     const other = from === 'page' ? list.current : pages.current
-    requestAnimationFrame(() => other?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: from === 'page' ? 'center' : 'nearest', behavior: 'smooth' }))
+    requestAnimationFrame(() => scrollTo(other, key, from === 'page' ? 'center' : 'nearest'))
   }
   // A document that is missing has no page to show.
   const count = doc.fileId ? Array.from({ length: Math.max(0, doc.lastPage - doc.firstPage + 1) }, (_, i) => doc.firstPage + i) : []
@@ -71,7 +80,7 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect }: { caseId
       {ask}
       <ErrorNote>{failed}</ErrorNote>
       <div className="docs" role="group" aria-label="Documents">{docs.map((d) => (
-        <button key={d.key} aria-pressed={d === doc} onClick={() => { setDocKey(d.key); setFilter(null) }}>
+        <button key={d.key} aria-pressed={d === doc} onClick={() => { setDocKey(d.key); setFilter(null); setActive(null) }}>
           <span>{d.title}<small>{d.missing ? 'Not in this upload' : `${d.fileName}${d.firstPage > 1 || d.lastPage > d.firstPage ? `, page ${d.firstPage}${d.lastPage > d.firstPage ? ` to ${d.lastPage}` : ''}` : ''}`}</small></span>
           {!d.used && problems(d) === 0 ? null : problems(d) > 0 ? <b className={d.boxes.some((b) => b.state === 'FRAUD') ? 'fraud' : d.missing || d.boxes.some((b) => b.state === 'WRONG') ? 'bad' : d.boxes.some((b) => b.state === 'MISSING') ? 'miss' : 'person'}>{d.missing ? 'Missing' : problems(d)}</b> : <Check size={16} className="fine" aria-label="Nothing wrong" />}
         </button>))}</div>
@@ -83,7 +92,7 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect }: { caseId
               <button onClick={() => setZoom(!zoom)}>{zoom ? <ZoomOut size={16} aria-hidden /> : <ZoomIn size={16} aria-hidden />}{zoom ? 'Smaller' : 'Larger'}</button></div>
             <div className={`pages ${zoom ? 'zoom' : ''}`} ref={pages}>{count.map((n) => (
               <div className="sheetpage" key={`${doc.fileId}${n}`}>
-                <img src={`/api/files/${doc.fileId}/page/${n}`} alt={`Page ${n} of ${doc.fileName}`} />
+                <img src={`/api/files/${doc.fileId}/page/${n}`} alt={`Page ${n} of ${doc.fileName}`} onLoad={loaded} />
                 {shown.filter((b) => b.page === n && b.box).map((b) => (
                   <button key={b.key} data-key={b.key} className={`spot ${STATES[b.state].cls} ${active === b.key ? 'active' : ''}`} onClick={() => choose(b.key, 'page')}
                     title={`${b.label}: ${STATES[b.state].word}`} aria-label={`${b.label}: ${STATES[b.state].word}`}
@@ -94,14 +103,14 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect }: { caseId
 
         <div className="card pad found">
           <div className="filters" role="group" aria-label="Which details to show">
-            <button aria-pressed={filter === null} onClick={() => setFilter(null)}>All {doc.boxes.length}</button>
-            {numbers.size > 0 && numbers.size < doc.boxes.length && <button aria-pressed={filter === 'PROBLEMS'} onClick={() => setFilter('PROBLEMS')}>Only problems</button>}
+            <button aria-pressed={filter === 'ALL'} onClick={() => setFilter('ALL')}>All {doc.boxes.length}</button>
+            {numbers.size > 0 && <button aria-pressed={filter === 'PROBLEMS'} onClick={() => setFilter('PROBLEMS')}>Only problems</button>}
             {present.map((s) => { const { cls, icon: Icon, many, why } = STATES[s]; return (
-              <button key={s} className={cls} title={why} aria-pressed={filter === s} onClick={() => setFilter(filter === s ? null : s)}><Icon size={14} aria-hidden />{doc.boxes.filter((b) => b.state === s).length} {many}</button>) })}
+              <button key={s} className={cls} title={why} aria-pressed={filter === s} onClick={() => setFilter(filter === s ? 'ALL' : s)}><Icon size={14} aria-hidden />{doc.boxes.filter((b) => b.state === s).length} {many}</button>) })}
           </div>
           {doc.missing && <p className="notice">{doc.boxes.length > 0 ? 'There is no registration form in this upload. This is what it has to show, and what the other documents already say.' : 'This document is not in the upload, and it is needed.'}</p>}
           {!doc.used && <p className="notice">A newer copy of this document was sent, so this one no longer counts.{numbers.size > 0 && ' What it has in common with a vendor on the fraud list is still marked.'}</p>}
-          {onCorrect && numbers.size > 0 && doc.used && <p className="small soft">Read wrongly? <button className="text" onClick={onCorrect}>Correct a detail</button> and all checks run again.</p>}
+          {onCorrect && numbers.size > 0 && doc.used && <p className="small soft hint">Read wrongly? <button className="text" onClick={onCorrect}>Correct a detail</button> and all checks run again.</p>}
           <ol ref={list}>{shown.map((b) => <Row key={b.key} b={b} n={numbers.get(b.key)} active={active === b.key} onChoose={() => choose(b.key, 'list')} />)}</ol>
           {shown.length === 0 && !doc.missing && <p className="soft">Nothing here.</p>}
         </div>

@@ -1,10 +1,11 @@
 package com.vendorgate.cases;
 
-
 import com.vendorgate.config.AppProperties;
 import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.Hashes;
+import com.vendorgate.docs.Limits;
 import com.vendorgate.docs.SafePdf;
+import com.vendorgate.docs.TextReader;
 import com.vendorgate.docs.ToPdf;
 import com.vendorgate.model.Model.Decision;
 import com.vendorgate.model.Model.DocType;
@@ -17,6 +18,7 @@ import com.vendorgate.rules.FraudCheck;
 import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.rules.Sorter;
+import java.io.IOException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -213,6 +215,27 @@ public class CaseService {
     /** The file as a PDF. A file that cannot be used is refused with the same words as when it is sent. */
     public byte[] preview(Upload f) {
         return check(f).pdf();
+    }
+
+    /**
+     * What can be told about a file before it is sent.
+     *
+     * @param unsure pages that only AI can read, such as a photo or a design that we do not know
+     */
+    public record Recognised(List<Paper> papers, int unsure) {
+        public record Paper(DocType type, int page) {}
+    }
+
+    /** Looks at the text of a file only. What is found here is a help for the person who uploads, and decides nothing. */
+    public Recognised recognise(Upload f) {
+        Checked c = check(f);
+        try {
+            TextReader.Result r = TextReader.read(f.name(), c.pdf());
+            List<Recognised.Paper> papers = r.docs().stream().filter(d -> d.type() != DocType.OTHER).map(d -> new Recognised.Paper(d.type(), d.page())).toList();
+            return new Recognised(papers, r.picturePages().size() + r.docs().size() - papers.size());
+        } catch (IOException | Limits.Unreadable e) {
+            return new Recognised(List.of(), c.pages());
+        }
     }
 
     // ----------------------------------------------------------------- review

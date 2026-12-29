@@ -51,10 +51,14 @@ public final class TestPack {
     /** How many files are in strange-layouts.zip. They were there first, so the ones after them go on with their numbers. */
     private static final int STRANGE_FILES = 11;
 
-    private static final String[][] REFUSED = {{"not-a-pdf.pdf", "A text file renamed to .pdf", "is not a PDF file"},
-        {"empty.pdf", "A file with nothing in it", "is not a PDF file"}, {"damaged.pdf", "A PDF cut off after the first line", "is damaged and cannot be opened"},
-        {"password-protected.pdf", "Opens only with a password", "is protected by a password"},
-        {"16-pages.pdf", "One page more than allowed", "has 16 pages. The limit is 15"}};
+    /** Who sent them, in their order. */
+    private static final List<String> STRANGE_VENDORS = List.of("zyntara-glassworks", "quillora-garments", "tamrind-kitchens", "wrenfield-pumps", "ombrix-paints", "nimbora-castings",
+            "velmont-textiles", "aurelix-events", "suvarnix-foods", "brinovo-lighting", "kestoria-security");
+
+    private static final String[][] REFUSED = {{"marlune-stationers.pdf", "A text file renamed to .pdf", "is not a PDF file"},
+        {"corvanta-tiles.pdf", "A file with nothing in it", "is not a PDF file"}, {"peltrina-labels.pdf", "A PDF cut off after the first line", "is damaged and cannot be opened"},
+        {"ostrevia-cables.pdf", "Opens only with a password", "is protected by a password"},
+        {"dunmarrow-crates.pdf", "One page more than allowed", "has 16 pages. The limit is 15"}};
 
     /** What each page of one submission shows. */
     static final class Draft {
@@ -124,8 +128,9 @@ public final class TestPack {
     }
 
     private record Case(int number, Kind kind, Draft draft) {
+        /** The number leads to the line in the checklist. The name says nothing about what to expect. */
         String file() {
-            return String.format("%03d", number) + "-" + kind.name + ".pdf";
+            return numbered(number, World.fileName(draft.original));
         }
 
         String status() {
@@ -142,6 +147,10 @@ public final class TestPack {
         boolean hasCorrectedFile() {
             return kind.folder.equals(FIX);
         }
+    }
+
+    private static String numbered(int number, String file) {
+        return String.format("%03d", number) + "-" + file;
     }
 
     private static List<Kind> kinds() {
@@ -750,8 +759,9 @@ public final class TestPack {
                 locked(PacketFactory.build(new Draft(Holder.SEPARATE.getFirst()), ALL_PAGES, 1)), manyPages(16)};
             for (int i = 0; i < REFUSED.length; i++) {
                 String[] bad = REFUSED[i];
-                put(zip, refused + "/" + bad[0], content[i]);
-                line(csv, String.valueOf(++n), refused, bad[0], bad[1], "Refused, no case is made", "Message: " + bad[2], "None", "No", "", "");
+                String file = numbered(++n, bad[0]);
+                put(zip, refused + "/" + file, content[i]);
+                line(csv, String.valueOf(n), refused, file, bad[1], "Refused, no case is made", "Message: " + bad[2], "None", "No", "", "");
             }
             for (Case c : Holder.MARK_CASES) {
                 put(zip, MARKS + "/" + c.file(), PacketFactory.build(c.draft, c.draft.pages, c.number));
@@ -773,10 +783,12 @@ public final class TestPack {
         }
         JsonNode answers = JsonMapper.shared().readTree(files.remove("answers.json"));
         if (files.size() != STRANGE_FILES) throw new IllegalStateException("The next files would get the wrong numbers: " + files.size());
+        int first = last + 1;
         for (Map.Entry<String, byte[]> f : files.entrySet()) {
             JsonNode a = answers.path(f.getKey());
-            put(out, STRANGE + "/" + f.getKey(), f.getValue());
-            line(csv, String.valueOf(++last), STRANGE, f.getKey(), a.path(0).asString(), a.path(1).asString(), a.path(2).asString(), a.path(3).asString(), "Yes", "", "");
+            String file = numbered(++last, STRANGE_VENDORS.get(last - first) + f.getKey().substring(f.getKey().lastIndexOf('.')));
+            put(out, STRANGE + "/" + file, f.getValue());
+            line(csv, String.valueOf(last), STRANGE, file, a.path(0).asString(), a.path(1).asString(), a.path(2).asString(), a.path(3).asString(), "Yes", "", "");
         }
     }
 

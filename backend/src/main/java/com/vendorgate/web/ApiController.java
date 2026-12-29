@@ -10,6 +10,7 @@ import com.vendorgate.cases.DemoData;
 import com.vendorgate.cases.InboxCopies;
 import com.vendorgate.cases.Intake;
 import com.vendorgate.cases.MailService;
+import com.vendorgate.cases.Related;
 import com.vendorgate.cases.Reminders;
 import com.vendorgate.cases.Sheets;
 import com.vendorgate.cases.TrySamples;
@@ -18,6 +19,7 @@ import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.GeminiReader;
 import com.vendorgate.docs.Marks;
 import com.vendorgate.docs.PagePictures;
+import com.vendorgate.synth.ForeignPack;
 import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.Scenario;
 import com.vendorgate.synth.TestPack;
@@ -38,7 +40,6 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -74,11 +75,13 @@ public class ApiController {
     private final Downloads downloads;
     private final Reminders reminders;
     private final TrySamples trying;
+    private final Related related;
 
     public ApiController(CaseService cases, CaseQueries queries, DemoData demo, GeminiReader ai, AppProperties props, JdbcClient db, InboxCopies copies,
-                         Intake intake, JsonMapper json, Sheets sheets, Downloads downloads, Reminders reminders, TrySamples trying) {
+                         Intake intake, JsonMapper json, Sheets sheets, Downloads downloads, Reminders reminders, TrySamples trying, Related related) {
         this.reminders = reminders;
         this.trying = trying;
+        this.related = related;
         this.downloads = downloads;
         this.sheets = sheets;
         this.copies = copies;
@@ -168,14 +171,21 @@ public class ApiController {
 
     @GetMapping("/cases")
     Map<String, Object> list(@RequestParam(required = false) String status, @RequestParam(required = false) String owner,
-                             @RequestParam(required = false) String fraud, @RequestParam(required = false) UUID batch, @RequestParam(required = false) String q,
+                             @RequestParam(required = false) String fraud, @RequestParam(required = false) UUID batch,
+                             @RequestParam(required = false) String reason, @RequestParam(required = false) String q,
                              @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "25") int size) {
-        return queries.list(blankToNull(status), blankToNull(owner), blankToNull(fraud), batch, q, Math.max(0, page), Math.clamp(size, 1, 300));
+        return queries.list(blankToNull(status), blankToNull(owner), blankToNull(fraud), batch, blankToNull(reason), q, Math.max(0, page), Math.clamp(size, 1, 300));
     }
 
     @GetMapping("/cases/{id}")
     Map<String, Object> detail(@PathVariable UUID id) {
         return queries.detail(id);
+    }
+
+    /** Other vendors and cases that share something with this one, each with the details of both side by side. */
+    @GetMapping("/cases/{id}/like")
+    Map<String, Object> like(@PathVariable UUID id) {
+        return related.of(id);
     }
 
     /** The "Fetch original details" button. */
@@ -254,6 +264,12 @@ public class ApiController {
     @PostMapping("/preview")
     ResponseEntity<byte[]> preview(@RequestParam("file") MultipartFile file) throws IOException {
         return take(List.of(file), uploads -> pdf(cases.preview(uploads.getFirst()), uploads.getFirst().name() + ".pdf", false));
+    }
+
+    /** Which papers are in a file, for the checklist beside the upload. Nothing is saved, and no AI is asked. */
+    @PostMapping("/recognise")
+    CaseService.Recognised recognise(@RequestParam("file") MultipartFile file) throws IOException {
+        return take(List.of(file), uploads -> cases.recognise(uploads.getFirst()));
     }
 
     /** The photo or Word file exactly as it was sent. Always a download, never opened inside this website. */
@@ -340,15 +356,22 @@ public class ApiController {
     // ---------------------------------------------------------------- vendors
 
     @GetMapping("/vendors")
-    List<Map<String, Object>> vendors(@RequestParam(defaultValue = "") String q) {
+    List<Map<String, Object>> vendors(@RequestParam(defaultValue = "") String q, @RequestParam(required = false) String country) {
         return db.sql("""
                 select v.id, v.vendor_code as "vendorCode", v.legal_name as "legalName", v.trade_name as "tradeName",
                        v.entity_type as "entityType", v.pan, v.gstin, v.state, v.email, v.phone, v.bank_name as "bankName",
                        v.account_number as "accountNumber", v.ifsc, v.country, v.tax_number as "taxNumber", v.bank_code as "bankCode", v.onboarded_at as "onboardedAt", v.source_case_id as "caseId",
                        (select count(*) from vendor_history h where h.vendor_id = v.id) as "changes"
                 from vendors v
-                where cast(:q as text) is null or v.legal_name ilike :q or v.trade_name ilike :q or v.pan ilike :q or v.vendor_code ilike :q
-                order by v.id desc limit 300""").param("q", like(q)).query().listOfRows();
+                where (cast(:q as text) is null or v.legal_name ilike :q or v.trade_name ilike :q or v.pan ilike :q or v.vendor_code ilike :q or v.gstin ilike :q or v.tax_number ilike :q)
+                  and (cast(:c as text) is null or coalesce(v.country, 'India') = :c)
+                order by v.id desc limit 300""").param("q", like(q)).param("c", blankToNull(country)).query().listOfRows();
+    }
+
+    /** Every country with a vendor, and how many there are. A record without a country is an Indian one. */
+    @GetMapping("/vendors/countries")
+    List<Map<String, Object>> countries() {
+        return db.sql("select coalesce(country, 'India') as \"country\", count(*) as \"count\" from vendors group by 1 order by 2 desc, 1").query().listOfRows();
     }
 
     @GetMapping("/vendors/{id}/history")
@@ -520,8 +543,8 @@ public class ApiController {
 
     /** Made-up businesses from other countries and in other languages, in many designs, with a checklist. */
     @GetMapping("/samples/foreign-test-cases.zip")
-    ResponseEntity<Resource> foreignTestCases() {
-        return zip("foreign-test-cases.zip", new ClassPathResource("samples/foreign-test-cases.zip"));
+    ResponseEntity<Resource> foreignTestCases() throws IOException {
+        return zip("foreign-test-cases.zip", downloads.get("foreign test cases", ForeignPack::write));
     }
 
     private static ResponseEntity<Resource> zip(String name, Resource content) {

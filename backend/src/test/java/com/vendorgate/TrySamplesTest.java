@@ -252,7 +252,7 @@ class TrySamplesTest {
     void theLockedFileIsRefusedAndMakesNoCase() throws Exception {
         var r = web.post().uri("/api/try-samples/EDGE-07").exchange();
         assertThat(r).hasStatus(400);
-        assertThat(json.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("message").asString()).contains("07-quintharo-media.pdf", "password");
+        assertThat(json.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("message").asString()).contains("quintharo-media.pdf", "password").doesNotContain("07-");
         assertThat(count("cases")).isZero();
         for (String unknown : List.of("TRY-04", "TRY-06", "EDGE-14", "CLEAN", "x")) assertThat(web.post().uri("/api/try-samples/" + unknown)).as(unknown).hasStatus(404);
     }
@@ -265,7 +265,8 @@ class TrySamplesTest {
                 "EDGE-06", "EDGE-07", "EDGE-08", "EDGE-09", "EDGE-10", "EDGE-11", "EDGE-12", "EDGE-13");
         assertThat(tiles).allSatisfy(t -> assertThat(t.title() + " " + t.description()).doesNotContainPattern(
                 "(?i)approv|reject|pending|review|refus|block|cancel|fraud|fake|forged|mismatch|duplicate|invoice|wrong|incorrect|expected|same account|needs a person"));
-        assertThat(tiles).allSatisfy(t -> assertThat(t.description()).endsWith("?"));
+        // The edge cases ask what will happen. The others are one short sentence about the vendor, like in the design.
+        assertThat(tiles).allSatisfy(t -> assertThat(t.description()).endsWith(t.group().equals("EDGE") ? "?" : ".").hasSizeLessThan(t.group().equals("EDGE") ? 140 : 80));
     }
 
     /** Answers about files that are not there any more would only make the app larger. */

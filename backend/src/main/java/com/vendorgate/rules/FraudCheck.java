@@ -424,6 +424,17 @@ public final class FraudCheck {
         return out;
     }
 
+    /**
+     * Every detail of a submission beside the ones of another vendor or case, compared in exactly the same way as with an
+     * entry of the fraud list. It says nothing about fraud, only what is the same.
+     */
+    public static List<Evidence> beside(Packet p, Vendor other) {
+        Entry e = Entry.of(new Listed(other, "FRAUD", null, null));
+        List<Hit> hits = seen(p).stream().map(s -> hit(s, e, p)).filter(Objects::nonNull).toList();
+        return table(p, e, hits, null).stream().map(x -> x.note() == null ? x : new Evidence(x.source(), x.value(), x.listed(), x.match(),
+                x.note().replace("On the list it is", "There it is").replace("The list has only the PAN", "There it is only the PAN"))).toList();
+    }
+
     /** For the details that are only shown. */
     private static boolean equal(String field, String a, String b) {
         return switch (field) {
