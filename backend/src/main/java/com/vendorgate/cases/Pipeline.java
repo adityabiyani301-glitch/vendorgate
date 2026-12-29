@@ -26,6 +26,7 @@ import com.vendorgate.rules.TaxIds;
 import jakarta.annotation.PreDestroy;
 import java.security.SecureRandom;
 import java.sql.Types;
+import java.time.Instant;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -238,6 +239,12 @@ public class Pipeline {
     private final Set<UUID> active = ConcurrentHashMap.newKeySet();
     /** Runs that stopped because the database was gone, and how often. */
     private final Map<UUID, Integer> waiting = new ConcurrentHashMap<>();
+    /** When a run was last finished here. A start counts as well, because a run may have been finished just before the app stopped. */
+    private volatile Instant lastFinished = Instant.now();
+
+    Instant lastFinished() {
+        return lastFinished;
+    }
 
     public void submit(UUID runId) {
         if (!active.add(runId)) return;
@@ -253,6 +260,7 @@ public class Pipeline {
         try {
             records.await();
             new Run(runId).execute();
+            lastFinished = Instant.now();
             waiting.remove(runId);
         } catch (InterruptedException e) {
             log.info("The app is stopping. Run {} goes on after the next start", runId);

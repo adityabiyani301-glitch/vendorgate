@@ -1,10 +1,11 @@
-# Render reads this file to set up the free web service.
+# Render reads this file to set up the web service.
 # Values marked "sync: false" are secrets. You type them into Render's website, never into this file.
 services:
   - type: web
     name: vendorgate
     runtime: docker
-    plan: free
+    plan: 0.5c-512mb
+    region: singapore
     healthCheckPath: /actuator/health
     envVars:
       - key: DATABASE_URL
@@ -16,7 +17,7 @@ services:
       - key: GEMINI_BACKUP_MODELS
         value: gemini-3.1-flash-lite,gemini-3.5-flash
       - key: AI_DAILY_LIMIT
-        value: 20
+        value: 500
       - key: BREVO_API_KEY
         sync: false
       - key: MAIL_FROM

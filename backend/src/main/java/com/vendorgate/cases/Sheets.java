@@ -19,6 +19,8 @@ import com.vendorgate.rules.Readings;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.rules.Sheet;
 import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -263,6 +265,8 @@ public class Sheets {
     }
 
     private final Map<UUID, Integer> triedAgain = new ConcurrentHashMap<>();
+    /** For so long after a run, the missing details are asked for again. */
+    private static final Duration LATE = Duration.ofHours(2);
 
     /**
      * Google is sometimes too busy for the list of details. Then it is asked for again, up to three times. When that
@@ -271,14 +275,19 @@ public class Sheets {
      */
     @Scheduled(initialDelay = 60, fixedDelay = 60, timeUnit = TimeUnit.SECONDS)
     public void catchUp() {
-        if (!ai.available()) return;
+        catchUp(Instant.now());
+    }
+
+    void catchUp(Instant now) {
+        // Later there is nothing left to find. A free online database only goes to sleep when nobody asks it anything.
+        if (!ai.available() || now.isAfter(pipeline.lastFinished().plus(LATE))) return;
         record Late(UUID run, UUID caseId) {}
         db.sql("""
                 select r.id as run, r.case_id from runs r join cases c on c.id = r.case_id
-                where r.status = 'DONE' and r.finished_at between now() - interval '2 hours' and now() - interval '1 minute' and c.status in ('PENDING', 'APPROVED', 'REJECTED')
+                where r.status = 'DONE' and r.finished_at between now() - make_interval(secs => :late) and now() - interval '1 minute' and c.status in ('PENDING', 'APPROVED', 'REJECTED')
                   and r.id = (select id from runs where case_id = c.id order by queued_at desc limit 1)
                   and exists (select 1 from jsonb_array_elements_text(r.read_result -> 'notes') n where n like :note)
-                order by r.finished_at""").param("note", DocumentReader.NOT_LISTED + "%").query(Late.class).list().stream()
+                order by r.finished_at""").param("late", LATE.toSeconds()).param("note", DocumentReader.NOT_LISTED + "%").query(Late.class).list().stream()
                 .filter(l -> triedAgain.getOrDefault(l.run(), 0) < 3).limit(5).forEach(l -> {
             triedAgain.merge(l.run(), 1, Integer::sum);
             try {
