@@ -105,9 +105,12 @@ public class DbReference implements ReferenceData {
         }
         String theGstin = gstin, theAccount = account;
         String abroad = p.foreign() ? first(p.code(REGISTRATION_FORM, "taxNumber"), TaxIds.clean(p.about("taxNumber"))) : null;
-        Optional<Vendor> byTaxNumber = abroad == null ? Optional.empty() : vendorByTaxNumber(p.country(), abroad)
-                .or(() -> applicantByTaxNumber(p.country(), abroad));
-        if (byTaxNumber.isPresent()) return find("tax number", "vendor_code", byTaxNumber.get().vendorCode(), caseId);
+        if (abroad != null) {
+            Optional<Vendor> vendor = vendorByTaxNumber(p.country(), abroad), applicant = applicantByTaxNumber(p.country(), abroad);
+            // The vendor can be the copy that this case made. Then the original record is the other one.
+            if (vendor.isPresent() || applicant.isPresent()) return vendor.flatMap(v -> find("tax number", "vendor_code", v.vendorCode(), caseId))
+                    .or(() -> applicant.flatMap(v -> find("tax number", "vendor_code", v.vendorCode(), caseId)));
+        }
         return find("PAN", "pan", pan, caseId)
                 .or(() -> find("GSTIN", "gstin", theGstin, caseId))
                 .or(() -> find("bank account", "account_number", theAccount, caseId))

@@ -24,3 +24,5 @@
   - A next step could make you mention a vendor of the fraud list to the vendor. Now that is sent back.
   - A question could tell the vendor which email address we have on file. Now it is left out.
   - "Compare the contact person with F-0003" was taken for "contact the vendor".
+- Two false statements that the tools could make were found by reading the code again, and fixed with a test: "it has another PAN" when one of the two has no PAN at all, and a number called "changed" that our records do not hold.
+- Two older mistakes behind the button "Fetch original details" were found on the way and fixed with a test. They are not part of the investigator. For an approved vendor from another country the button said that nothing was found. And when a record was found by its bank account, another tax number was shown as "same".

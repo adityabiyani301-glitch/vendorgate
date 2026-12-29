@@ -9,6 +9,7 @@ import com.vendorgate.cases.DemoData;
 import com.vendorgate.cases.TrySamples;
 import com.vendorgate.docs.Hashes;
 import com.vendorgate.docs.SavedReadings;
+import com.vendorgate.model.Model.DocType;
 import com.vendorgate.model.Model.Finding;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.synth.PacketFactory;
@@ -207,6 +208,25 @@ class TrySamplesTest {
         assertThat(db.sql("select detail from audit_log where case_id = :c and action = 'VENDOR_RECORD_CLEARED'").param("c", first).query(String.class).single())
                 .contains(old, db.sql(ref + second + "'").query(String.class).single());
         assertThat(count("audit_log where action = 'EARLIER_RECORD_CLEARED'")).isEqualTo(1);
+    }
+
+    /** The button "Fetch original details" for a vendor abroad. It finds a business by its bank account as well, and then the tax number can be another one. */
+    @Test
+    void theOriginalDetailsOfAVendorAbroad() throws Exception {
+        UUID id = clickAndWait("EDGE-09");
+        String form = cases.packet(id).get(DocType.REGISTRATION_FORM, "taxNumber");
+        assertThat(original(id).path("table").asString()).as("not the copy this case made").isEqualTo("applicant_records");
+        assertThat(state(id)).isEqualTo("SAME");
+        assertThat(db.sql("update applicant_records set tax_number = '91310115MA1K4XQT27' where tax_number = :t").param("t", form).update() + db.sql("update vendors set tax_number = '91310115MA1K4XQT27' where tax_number = :t").param("t", form).update()).isPositive();
+        assertThat(state(id)).isEqualTo("DIFFERENT");
+    }
+
+    private JsonNode original(UUID id) throws Exception {
+        return json.readTree(web.get().uri("/api/cases/" + id + "/original").exchange().getResponse().getContentAsString());
+    }
+
+    private String state(UUID id) throws Exception {
+        return original(id).path("fields").path("taxNumber").path("state").asString();
     }
 
     /** Files that somebody uploads are still compared with everything that came before. */

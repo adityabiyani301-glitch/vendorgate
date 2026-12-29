@@ -12,6 +12,7 @@ import com.vendorgate.docs.Marks;
 import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.DocType;
 import com.vendorgate.model.Model.Vendor;
+import com.vendorgate.rules.Countries;
 import com.vendorgate.rules.Names;
 import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.RuleEngine;
@@ -263,7 +264,9 @@ public class CaseQueries {
             boolean tick = f.equals("signed") || f.equals("declaration");
             if (tick) value = "yes";
             if (value == null && form == null) continue;
-            boolean different = f.equals("pan") ? pan != null && !pan.equals(v.pan()) : changed.contains(f);
+            // The record can also have been found by the bank account or the name.
+            boolean different = f.equals("pan") ? pan != null && !pan.equals(v.pan())
+                    : f.equals("taxNumber") ? value != null && form != null && !Objects.equals(p.code(REGISTRATION_FORM, f), Countries.taxNumber(p.country(), value)) : changed.contains(f);
             String state = tick ? (p.yes(REGISTRATION_FORM, f) ? "SAME" : "MISSING")
                     : form == null ? "MISSING" : different ? "DIFFERENT" : value == null ? "NOT_RECORDED" : "SAME";
             // A trading name is optional, so leaving it out is not a mistake.
