@@ -2,7 +2,7 @@
 # Values marked "sync: false" are secrets. You type them into Render's website, never into this file.
 services:
   - type: web
-    name: vendorgate
+    name: sentinel-vendor-onboarding
     runtime: docker
     plan: 0.5c-512mb
     region: singapore

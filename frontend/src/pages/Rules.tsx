@@ -56,6 +56,35 @@ const GROUPS: [string, string, string[], Status, Owner?][] = [
   ], 'APPROVED'],
 ]
 
+/** The most important points, always visible. */
+const ASSUMED = [
+  'The tax registry, bank confirmation, blocklist and fraud list are made-up tables. In real use they would be outside services.',
+  'The fraud list holds vendors who cheated somebody or did not pay. Every submission is compared with all of them, also the details in the wrong box, on the other papers and on copies that were replaced. The case then shows both sides next to each other, with the letters marked that differ. It is only approved when a person confirms that it is somebody else.',
+  'Every registration form is a vendor. Papers without a form go to the form with the same PAN, tax number, account or name, or to the only form in their folder that still misses a paper. So a folder with many vendors gives one case for each, with its own decision and email.',
+  'AI goes through every page twice, once for the usual details and once for everything on it. Where both differ in a number that decides, check digits or a third look at that page alone settle it, or a person does. AI can still misread bad handwriting.',
+  'Signatures and stamps are compared by shape with the ones in our database. A good copy would still pass, and so would a name in a handwriting font when we hold nothing to compare with. So this does not prove who signed.',
+  'If we hold original details for a business, emails go to that address and never to the one on the new form.',
+]
+
+/** The rest, after a click. */
+const MORE = [
+  'A city, a bank branch, a type of business or a common word such as "Trading" is the same for very many vendors. It is shown in the comparison with the fraud list and never flags anybody by itself.',
+  'When a bank account, a phone number, an email address or a name also belongs to another vendor or case, the case names that one and shows the details of both next to each other. A person decides whether they belong together.',
+  'A new row on the fraud list counts at once. Cases that were decided before are not opened again.',
+  'When a person has to decide, AI can investigate the case. It looks things up in the papers, our records and earlier cases, and shows every step and its sources. It changes nothing.',
+  'A step with nothing to compare is shown in grey, never as passed. For example, an invoice has no PAN to check.',
+  'Every case has a tab "All details". It lists every detail on every page, also the ones that nobody asked for, and draws a box around each: filled dark red is like the fraud list, red is wrong, dashed pink is missing, orange needs a look, green matches, and grey was not checked.',
+  'The layout does not matter. When there is no form, a letter, an email or a chat message with the vendor\'s details is checked like one. An invoice or a quotation is not a registration, so the form is still asked for.',
+  'A business outside India is asked for a tax document of its own country instead of PAN and GST papers. When the registers confirm its tax number and bank account, it can be approved like an Indian one.',
+  'Documents can be in any language. Names and addresses stay in their own alphabet and are never translated.',
+  'AI gets pictures of the pages, so it reads what a person can see. Words that nobody can see are listed on the case and decide nothing.',
+  'Emails say why something is held up and what to send. They never mention the fraud list, the blocklist, other vendors or signs of an edited file, so a dishonest sender does not learn what gave them away.',
+  'Every email, for one vendor or a bulk upload, is listed under Mailboxes and saved in the database. Checking the same papers again does not send the same email again. With an email service set up, a copy of each goes to your own inbox and never to a vendor.',
+  'A vendor who does not answer gets reminders. Opening the link restarts the clock, and after the last reminder a person takes over. If no email address is known, a person takes over without reminders.',
+  'The button "Send reminder" sends the same email at once. It counts like the ones that go out by themselves, and the clock starts again.',
+  'The samples under "Try a sample" go through every step like any other upload. Only the AI answers were saved beforehand, and the case says so. Before a sample runs again, the vendor record of its last run is cleared, so it gives the same result each time. The old cases and the audit trail stay.',
+]
+
 export default function Rules() {
   return (
     <>
@@ -64,29 +93,8 @@ export default function Rules() {
       <div className="facts">
         {GROUPS.map(([title, why, items, status, owner]) => (
           <section key={title}><div><h2 className="state"><StatusIcon status={status} owner={owner} size={19} />{title}</h2><p>{why}</p></div><ul>{items.map((i) => <li key={i}>{i}</li>)}</ul></section>))}
-        <section><h2>What this demo assumes</h2><ul>
-        <li>The tax registry, bank confirmation, blocklist and fraud list are made-up tables. In real use they would be outside services.</li>
-        <li>The fraud list holds vendors who cheated somebody or did not pay. Every submission is compared with all of them, also the details in the wrong box, on the other papers and on copies that were replaced. The case then shows both sides next to each other, with the letters marked that differ. It is only approved when a person confirms that it is somebody else.</li>
-        <li>A city, a bank branch, a type of business or a common word such as "Trading" is the same for very many vendors. It is shown in that comparison and never flags anybody by itself.</li>
-        <li>When a bank account, a phone number, an email address or a name also belongs to another vendor or case, the case names that one and shows the details of both next to each other. A person decides whether they belong together.</li>
-        <li>A new row on the fraud list counts at once. Cases that were decided before are not opened again.</li>
-        <li>Every registration form is a vendor. Papers without a form go to the form with the same PAN, tax number, account or name, or to the only form in their folder that still misses a paper. So a folder with many vendors gives one case for each, with its own decision and email.</li>
-        <li>When a person has to decide, AI can investigate the case. It looks things up in the papers, our records and earlier cases, and shows every step and its sources. It changes nothing.</li>
-        <li>A step with nothing to compare is shown in grey, never as passed. For example, an invoice has no PAN to check.</li>
-        <li>Every case has a tab "All details". It lists every detail on every page, also the ones that nobody asked for, and draws a box around each: filled dark red is like the fraud list, red is wrong, dashed pink is missing, orange needs a look, green matches, and grey was not checked.</li>
-        <li>The layout does not matter. When there is no form, a letter, an email or a chat message with the vendor's details is checked like one. An invoice or a quotation is not a registration, so the form is still asked for.</li>
-        <li>AI goes through every page twice, once for the usual details and once for everything on it. Where both differ in a number that decides, check digits or a third look at that page alone settle it, or a person does. AI can still misread bad handwriting.</li>
-        <li>A business outside India is asked for a tax document of its own country instead of PAN and GST papers. When the registers confirm its tax number and bank account, it can be approved like an Indian one.</li>
-        <li>Documents can be in any language. Names and addresses stay in their own alphabet and are never translated.</li>
-        <li>AI gets pictures of the pages, so it reads what a person can see. Words that nobody can see are listed on the case and decide nothing.</li>
-        <li>Signatures and stamps are compared by shape with the ones in our database. A good copy would still pass, and so would a name in a handwriting font when we hold nothing to compare with. So this does not prove who signed.</li>
-        <li>Emails say why something is held up and what to send. They never mention the fraud list, the blocklist, other vendors or signs of an edited file, so a dishonest sender does not learn what gave them away.</li>
-        <li>Every email, for one vendor or a bulk upload, is listed under Mailboxes and saved in the database. Checking the same papers again does not send the same email again. With an email service set up, a copy of each goes to your own inbox and never to a vendor.</li>
-        <li>If we hold original details for a business, emails go to that address and never to the one on the new form.</li>
-        <li>A vendor who does not answer gets reminders. Opening the link restarts the clock, and after the last reminder a person takes over. If no email address is known, a person takes over without reminders.</li>
-        <li>The button "Send reminder" sends the same email at once. It counts like the ones that go out by themselves, and the clock starts again.</li>
-        <li>The samples under "Try a sample" go through every step like any other upload. Only the AI answers were saved beforehand, and the case says so. Before a sample runs again, the vendor record of its last run is cleared, so it gives the same result each time. The old cases and the audit trail stay.</li>
-        </ul></section>
+        <section><h2>What this demo assumes</h2><div><ul>{ASSUMED.map((i) => <li key={i}>{i}</li>)}</ul>
+          <details className="fold"><summary>More details</summary><ul>{MORE.map((i) => <li key={i}>{i}</li>)}</ul></details></div></section>
       </div>
     </>
   )
