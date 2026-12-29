@@ -143,7 +143,7 @@ When a case needs a person, its page has the button **Investigate this case**. A
 - Signatures and stamps are compared by shape with the pictures in the `specimens` table. A careful copy would pass, so this does not prove who signed. The limits were set on made-up marks and need setting again for real ones.
 - Somebody who changes every single detail, the signature too, is not recognised as one from the fraud list.
 - A font that imitates handwriting passes for a signature when there is no picture on file to compare it with.
-- Google's free tier answers 500 questions a day for each model, and a file needs about three. Then the backup models take over, and after them a person. An investigation needs three to twelve of them.
+- Google's free tier answers 500 questions a day for each model, and a file needs about three. Then the backup models take over, and after them a person. An investigation needs two to six of them, and never more than twelve.
 - A new kind of harmful file can still force the app to start again. That takes about ten seconds and happens at most twice for each file. No case is lost.
 - AI can misread bad handwriting or put a typing mistake right without saying so. An account number, bank code, PAN or tax number on a picture only counts when two looks agree on it. Where they differ, or one of them fails, AI looks at that page once more. If that does not settle it, a person has to.
 - The place of a box comes from the text of a PDF and is exact. On photos and scans AI estimates it, so a box can sit a little beside the word.

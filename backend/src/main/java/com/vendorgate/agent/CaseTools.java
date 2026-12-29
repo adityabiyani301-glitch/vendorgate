@@ -952,8 +952,11 @@ public class CaseTools {
             p.read.looks().stream().flatMap(l -> l.details().stream()).forEach(d -> own.append(d.label()).append('\n').append(d.value()).append('\n'));
             files.forEach(f -> own.append(f.name()).append('\n'));
             String mine = (String) facts.get("vendorName");
-            return new ReportCheck.Known(Set.copyOf(given), told.toString(), accounts.hide(own.toString()) + "\n" + facts.get("ref"),
-                    otherNames.stream().filter(n -> mine == null || Names.compare(n, mine) == Names.Match.DIFFERENT || Names.compare(n, mine) == Names.Match.OTHER_SCRIPT).collect(Collectors.toSet()));
+            Set<String> others = otherNames.stream().filter(n -> mine == null || Names.compare(n, mine) == Names.Match.DIFFERENT || Names.compare(n, mine) == Names.Match.OTHER_SCRIPT).collect(Collectors.toSet());
+            // The person who asks could be somebody else. They must not learn from us what the right answer would be.
+            reference.original(p, id).map(Original::vendor).ifPresent(v -> RuleEngine.changedFields(p, v).stream().filter(f -> List.of("legalName", "tradeName", "contactName", "accountHolder", "bankName", "address").contains(f))
+                    .map(f -> RuleEngine.onFile(v, f)).filter(Objects::nonNull).forEach(others::add));
+            return new ReportCheck.Known(Set.copyOf(given), told.toString(), accounts.hide(own.toString()) + "\n" + facts.get("ref"), others);
         }
 
         private void other(String... names) {

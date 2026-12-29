@@ -18,3 +18,9 @@
 - A fix in the tools: "compare_details" now also compares with our original details when the business is not a vendor yet. Before, it said "all the same" for a form whose email address differs from our record.
 - Part 6, the panel on the page of a case: done. Tried in Chrome with a made-up Gemini: light at 1536 and 320 pixels, dark at 390 pixels, started with the keyboard, also stopped halfway, failed, changed and decided cases. Nothing is wider than the screen, the lowest contrast is 5.15 to 1.
 - Part 7, the texts on "How it decides", in `README.md`, `CLAUDE.md` and `database/queries.sql`: done.
+- Part 8, the check with the real Gemini: done, three rounds with the same five cases, 49 real calls (15, 18 and 16). In the first two rounds, Gemini's answers were right, but my own check of the report was too strict or missed something. Five things were fixed, each with a test:
+  - The most important point of `EDGE-12`, that the form tells the AI to approve the vendor, was thrown away because of the word "approve". Now a report may say what a paper asks for.
+  - The shared bank account of `TRY-06` was thrown away, because Gemini wrote two sources as one word, "S1, S9".
+  - A next step could make you mention a vendor of the fraud list to the vendor. Now that is sent back.
+  - A question could tell the vendor which email address we have on file. Now it is left out.
+  - "Compare the contact person with F-0003" was taken for "contact the vendor".

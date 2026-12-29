@@ -35,7 +35,7 @@ public final class ReportCheck {
      * @param ids    the sources that the model was given
      * @param told   everything it was told
      * @param papers what stands on the vendor's own papers
-     * @param others names of other businesses that came up
+     * @param others names of other businesses that came up, and what we have on file about this one that is not on its papers
      */
     public record Known(Set<String> ids, String told, String papers, Set<String> others) {}
 
@@ -60,8 +60,9 @@ public final class ReportCheck {
             if (text == null) continue;
             if (++n > FINDINGS) break;
             Set<String> sources = new LinkedHashSet<>();
-            for (JsonNode s : f.path("sources")) if (known.ids().contains(s.asString("").strip()) && sources.size() < SOURCES) sources.add(s.asString().strip());
-            String made = madeUp(text, told), wrong = sources.isEmpty() ? "it names no source that you were given" : made != null ? "\"" + made + "\" is in no result" : advises(text) ? "it says what to decide, and only the person decides" : null;
+            // "S1, S9" can come as one word.
+            for (JsonNode s : f.path("sources")) for (String id : s.asString("").split("[^\\p{Alnum}]+")) if (known.ids().contains(id) && sources.size() < SOURCES) sources.add(id);
+            String made = madeUp(text, told), wrong = sources.isEmpty() ? "it names no source that you were given" : made != null ? "\"" + made + "\" is in no result" : advises(quoted(text)) ? "it says what to decide, and only the person decides" : null;
             if (wrong != null) {
                 removed++;
                 problems.add("Finding " + n + " was removed: " + wrong + ".");
@@ -72,7 +73,8 @@ public final class ReportCheck {
         }
         if (kept.isEmpty()) problems.add("There is no finding left. Give at least one with a source id from the results.");
         String summary = text(finish.path("summary"), SUMMARY), step = text(finish.path("nextStep"), STEP), question = text(finish.path("vendorQuestion"), QUESTION);
-        String badSummary = wrong(summary, told), badStep = wrong(step, told);
+        String badSummary = summary == null ? "it is empty" : wrong(quoted(summary), summary, told), badStep = step == null ? "it is empty" : wrong(step, step, told);
+        if (badStep == null && givesAway(step, known)) badStep = "it would tell the vendor about the fraud list or another vendor. Name a step that does not, such as an open question or a comparison on our side";
         if (badSummary != null) problems.add("The summary cannot be used: " + badSummary + ".");
         if (badStep != null) problems.add("nextStep cannot be used: " + badStep + ".");
         if (question != null && question.matches("(?i)(null|none|n/a|no question)\\.?")) question = null;
@@ -80,10 +82,9 @@ public final class ReportCheck {
         return new Checked(new Report(badSummary == null ? summary : null, List.copyOf(kept), badStep == null ? step : null, leftOut == null ? question : null, leftOut), removed, List.copyOf(problems));
     }
 
-    private static String wrong(String text, String told) {
-        if (text == null) return "it is empty";
+    private static String wrong(String advice, String text, String told) {
         String made = madeUp(text, told);
-        return made != null ? "\"" + made + "\" is in no result" : advises(text) ? "it says or suggests what to decide. Only the person decides" : null;
+        return made != null ? "\"" + made + "\" is in no result" : advises(advice) ? "it says or suggests what to decide. Only the person decides" : null;
     }
 
     private static String text(JsonNode n, int most) {
@@ -124,6 +125,19 @@ public final class ReportCheck {
             + "|\\baccept\\s+(this|the|it)\\s*(vendor|case|application|submission|registration|business|company)?\\b"
             + "|\\b(safe|fine|ok|okay|ready|clear)\\s+to\\s+(go ahead|proceed|onboard|pay|continue|accept)\\b|\\bgo ahead with\\b|\\bproceed with (the )?(onboarding|registration|payment|vendor)\\b");
 
+    /** Somebody else wants this decision, for example a note on a form that tells the computer to approve. To report that is right. */
+    private static final Pattern REPORTED = Pattern.compile("(?i)\\b(note|text|instruction|message|sentence|word|line|comment|prompt|command|order|request|paper|document|form|letter|email)s?\\b[^.!?;,]{0,80}?"
+            + "\\b(instruct|order|command|direct|tell|told|ask|request|demand|say|state|read|urg|attempt|try|tries|tried|want|claim|to)\\w*\\b[^.!?;,]{0,80}?\\b(approv|reject|declin|accept|onboard)\\w*"
+            // A sentence in quotation marks. One word in them could be the advice itself.
+            + "|[\"\u201C\u201D\u201E](?:[^\"\u201C\u201D\u201E\\s]+\\s+){2,}[^\"\u201C\u201D\u201E]*[\"\u201C\u201D]"
+            // The same in single ones, which are apostrophes between two letters.
+            + "|(?<![\\p{L}\\p{N}])['\u2018](?=\\p{L})(?:(?!['\u2019](?!\\p{L})).)*?\\s(?:(?!['\u2019](?!\\p{L})).)*?\\s(?:(?!['\u2019](?!\\p{L})).)*['\u2019](?!\\p{L})");
+
+    /** A text without what it only reports. */
+    private static String quoted(String text) {
+        return REPORTED.matcher(text).replaceAll(" ");
+    }
+
     /** True when a text recommends a decision. What was decided on another case may be said. */
     static boolean advises(String text) {
         return ADVICE.matcher(NEUTRAL.matcher(text).replaceAll(" ")).find();
@@ -143,9 +157,20 @@ public final class ReportCheck {
      */
     private static String tellsTooMuch(String question, Known known, String told) {
         if (SECRET.matcher(question).find() || known.others().stream().anyMatch(n -> names(question, n))) return "TOO_MUCH";
+        if (EMAIL.matcher(question).results().anyMatch(m -> !plain(known.papers()).contains(plain(m.group())))) return "TOO_MUCH";
         if (madeUp(question, told) != null) return "NUMBER";
         return madeUp(question, plain(known.papers())) == null ? null : "TOO_MUCH";
     }
+
+    private static final Pattern TALK = Pattern.compile("(?i)\\b(ask|asking|contact(?!\\s+(person|name|detail|number|address|information|data))|call|phone(?!\\s+number)|write to|email(?!\\s+address)|tell|inform|clarify|discuss|speak|talk)\\b[^.;]*?\\b(vendor|them|they|company|business|applicant|person|director|owner)\\b(?<rest>[^.;]*)");
+    private static final Pattern LISTS = Pattern.compile("(?i)\\bfraud|\\bblock[ -]?list|\\bblack[ -]?list|\\bF-\\d{3,}|\\bdefaulter");
+
+    /** True when a next step makes the person say to the vendor what the vendor must not learn. */
+    private static boolean givesAway(String step, Known known) {
+        return TALK.matcher(step).results().map(m -> m.group("rest")).anyMatch(rest -> LISTS.matcher(rest).find() || known.others().stream().anyMatch(n -> names(rest, n)));
+    }
+
+    private static final Pattern EMAIL = Pattern.compile("[^\\s@<>\"'(),;:]+@[^\\s@<>\"'(),;:?]+\\p{L}");
 
     /** Also without the legal form, such as "Palm Grove Foods" for "Palm Grove Foods Pvt Ltd". */
     private static boolean names(String text, String name) {
