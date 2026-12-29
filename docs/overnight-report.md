@@ -4,7 +4,7 @@
 
 "Yes" means: all tests pass, the website can be built, and all 5 real cases gave a report in which I found no false claim. It is a help for the person who decides, not a judge.
 
-29 December 2026. All of it is on the branch `investigator` on this PC. Nothing of it was pushed, and `main` is still at commit `dfdcb11`.
+29 December 2026. All of it was made on the branch `investigator` and not pushed. Later that day the owner asked for it, and it was put on `main` and on GitHub. The state before is commit `dfdcb11`.
 
 ## What works
 
@@ -100,7 +100,7 @@ Other good ones: **A note to the computer** (the report tells you about the note
 
 ## Put it on `main`
 
-Open a command window and type these lines one after the other:
+This is done. These were the commands:
 
 ```
 cd /d D:\vendor-onboarding
@@ -109,8 +109,6 @@ git merge investigator
 git push
 ```
 
-I tried the switch and the merge on a copy of the project: there is no conflict. I did not try `git push`, because it sends everything to GitHub.
-
 ## Go back to the state before
 
 ```
@@ -118,7 +116,7 @@ cd /d D:\vendor-onboarding
 git switch before-investigator
 ```
 
-Then start the site again with `D:\vendor-onboarding\start.cmd`. `git switch investigator` brings the new version back.
+Then start the site again with `D:\vendor-onboarding\start.cmd`. `git switch main` brings the new version back.
 
 **If the new version has already run with your database,** do this as well. Start the site first, because the database only runs while the site is open. Then run these two lines in DBeaver:
 
