@@ -91,8 +91,29 @@ The PDF report has the same boxes. For cases from before this tab existed, the b
 
 **Languages.** Gemini reads documents in any language and copies names and addresses in their own letters. Names are compared inside one alphabet: `ü`, `ue` and `u` count as the same, and so do `GmbH` and `Gesellschaft mit beschränkter Haftung`. When one document has a name only in Chinese or Hindi and another only in English, a person compares them.
 
-AI only reads. It never decides, so the same file always gets the same answer and every decision can be explained.
+AI reads the documents, and it can investigate a case for a person. It never decides. Fixed rules do, so the same file always gets the same answer and every decision can be explained.
 When a Gemini model has no calls left or is overloaded, a backup model takes over (`GEMINI_BACKUP_MODELS`). If all are unavailable, the case goes to a person, who types in the details and gets the same checks.
+
+## Case Investigator
+
+When a case needs a person, its page has the button **Investigate this case**. AI then looks for what that person needs to know. It chooses each lookup because of what it has found so far, and the steps appear one by one. At the end it writes a short summary, what matches, what does not match, what is unclear, a next step and, if it helps, a question for the vendor. Every point names its sources.
+
+| Tool | What it looks at |
+|---|---|
+| `read_document` | Every value that was read from one of the papers |
+| `compare_details` | The form, the other papers and our records next to each other |
+| `search_records` | Who else in our records has this PAN, GSTIN, tax number, bank account, phone, email or name |
+| `check_registers` | Tax registry, bank registry and blocklist |
+| `compare_fraud_list` | The case next to an entry on the fraud list |
+| `find_related_cases` | Other cases with the same number, account, name, file, upload or fraud list entry |
+
+**What it cannot do.** It cannot approve, reject, change a detail or write to anybody. All its tools only read, and none of them can open another case. The question for the vendor can be copied, and nothing sends it. A text in a document that gives orders to the computer is evidence for it, and never an order.
+
+**How a made-up claim is stopped.** Plain code checks the report, not the AI. Every point needs a source that was really shown in this investigation, and every number and code in it must be in the case or in the results. Otherwise the point is left out, and the page says how many were. A report that recommends to approve or to reject goes back once and then loses that part. A question that would tell the vendor about the fraud list, other vendors or an edited file is left out. This check cannot see whether a sentence without a number is right, so read the sources before you decide.
+
+**Limits.** At most 8 lookups, 12 questions to Gemini and 90 seconds for one investigation, one at a time, and `AGENT_DAILY_LIMIT` (20) in 24 hours for the whole site. It only starts while enough questions are left for the day, because they are the same ones that reading documents needs. When Gemini fails in the middle, the page shows the facts that were found, without a report. Without a Gemini key the button is off.
+
+**What goes to Google.** For an investigation, the values of the case that the lookups show, such as names, addresses, phone numbers and tax numbers, also those of other vendors that share something with it. Bank accounts only with their last four digits. No pictures, no emails and no link of a vendor.
 
 ## Choices worth explaining
 
@@ -111,6 +132,7 @@ When a Gemini model has no calls left or is overloaded, a backup model takes ove
 | When a detail changes while a person is checking, they see the old and the new one, and an approval only counts for the papers on their screen | Otherwise a confirmed bank account could be swapped just before the approval. |
 | No links or odd names from the papers in our emails | Otherwise a stranger could write to a real vendor in our name. |
 | Bank account in a registered trading name is fine | It is the same business. Blocking it would create needless work. |
+| AI may choose its lookups in an investigation, but plain code checks its report, and only a person decides | A model can sound sure and be wrong. A number without a source is not shown. |
 | Audit entries cannot be edited or deleted | The database itself refuses. |
 
 ## Limits
@@ -121,16 +143,16 @@ When a Gemini model has no calls left or is overloaded, a backup model takes ove
 - Signatures and stamps are compared by shape with the pictures in the `specimens` table. A careful copy would pass, so this does not prove who signed. The limits were set on made-up marks and need setting again for real ones.
 - Somebody who changes every single detail, the signature too, is not recognised as one from the fraud list.
 - A font that imitates handwriting passes for a signature when there is no picture on file to compare it with.
-- Google's free tier answers 500 questions a day for each model, and a file needs about three. Then the backup models take over, and after them a person.
+- Google's free tier answers 500 questions a day for each model, and a file needs about three. Then the backup models take over, and after them a person. An investigation needs three to twelve of them.
 - A new kind of harmful file can still force the app to start again. That takes about ten seconds and happens at most twice for each file. No case is lost.
 - AI can misread bad handwriting or put a typing mistake right without saying so. An account number, bank code, PAN or tax number on a picture only counts when two looks agree on it. Where they differ, or one of them fails, AI looks at that page once more. If that does not settle it, a person has to.
 - The place of a box comes from the text of a PDF and is exact. On photos and scans AI estimates it, so a box can sit a little beside the word.
-- There is no login. Anyone with the address can use the app, so use it only with made-up data.
+- There is no login. Anyone with the address can use the app, so use it only with made-up data. Pages that AI reads and the values of an investigation go to Google.
 - "Reset demo data" on the page **About** clears everything, including the audit trail and what you added to the fraud list. It exists for rehearsing demos.
 
 ## Folders
 
-- `backend` Java and Spring Boot. Rules are in `rules/RuleEngine.java`. The logo and the icon are in `src/main/resources/public/brand`.
+- `backend` Java and Spring Boot. Rules are in `rules/RuleEngine.java`, the Case Investigator is in `agent`. The logo and the icon are in `src/main/resources/public/brand`.
 - `frontend` React website.
 - `database/queries.sql` ready-made queries for DBeaver. The tables themselves are created by the files in `backend/src/main/resources/db/migration`, and the made-up vendors are filled in at the first start.
 - `sample-maker` creates the foreign test documents with the records that belong to them, the strange layouts (`strange.mjs`) and the vendors on the fraud list (`fraud.mjs`). It needs Chrome and Microsoft Word. The app itself does not need it. `samples.mjs` and `Numbered.java` make the papers for **Try a sample**, together with `SampleMaker.java` in the tests. After a change to those papers or to the questions for the AI, `RecordSamples.java` in the tests has to read them once more. It says how.

@@ -48,6 +48,10 @@ Every colour has a name at the top of `frontend/src/styles.css`, with one value 
 - Files are named after their vendor. No name of a sample says what is wrong in it.
 - On a phone, a wide table becomes a list (`stack` in `styles.css`). Nothing has to be pushed sideways.
 
+## Case Investigator
+
+The package `agent` lets AI look things up for a person who has to decide. Its tools only read: a new tool must not change, send or decide anything, and must not take a case id from the model. No transaction and no database connection may be open during a call to Gemini, because there are only a few connections. Bank accounts go out as "ends 1234" (`CaseTools.Accounts`), never whole, and no link of a vendor goes out at all. `ReportCheck` is plain code and checks every report before anybody sees it. The words for the model are in `Investigator`, and the answers of the page in `Investigation.tsx`.
+
 ## Before a change to the website is done
 
 Look at it in light and in dark mode, on a laptop and on a phone. The header has to work on a screen that is 320 pixels wide.

@@ -60,7 +60,7 @@ export default function Rules() {
   return (
     <>
       <header className="page"><h1>How it decides</h1></header>
-      <p className="intro">AI only reads documents. These fixed rules make every decision, so the same file always gets the same answer.</p>
+      <p className="intro">AI reads the documents. These fixed rules make every automatic decision, so the same file always gets the same answer.</p>
       <div className="facts">
         {GROUPS.map(([title, why, items, status, owner]) => (
           <section key={title}><div><h2 className="state"><StatusIcon status={status} owner={owner} size={19} />{title}</h2><p>{why}</p></div><ul>{items.map((i) => <li key={i}>{i}</li>)}</ul></section>))}
@@ -71,6 +71,7 @@ export default function Rules() {
         <li>When a bank account, a phone number, an email address or a name also belongs to another vendor or case, the case names that one and shows the details of both next to each other. A person decides whether they belong together.</li>
         <li>A new row on the fraud list counts at once. Cases that were decided before are not opened again.</li>
         <li>Every registration form is a vendor. Papers without a form go to the form with the same PAN, tax number, account or name, or to the only form in their folder that still misses a paper. So a folder with many vendors gives one case for each, with its own decision and email.</li>
+        <li>When a person has to decide, AI can investigate the case. It looks things up in the papers, our records and earlier cases, and shows every step and its sources. It changes nothing.</li>
         <li>A step with nothing to compare is shown in grey, never as passed. For example, an invoice has no PAN to check.</li>
         <li>Every case has a tab "All details". It lists every detail on every page, also the ones that nobody asked for, and draws a box around each: filled dark red is like the fraud list, red is wrong, dashed pink is missing, orange needs a look, green matches, and grey was not checked.</li>
         <li>The layout does not matter. When there is no form, a letter, an email or a chat message with the vendor's details is checked like one. An invoice or a quotation is not a registration, so the form is still asked for.</li>

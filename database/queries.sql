@@ -110,3 +110,8 @@ from cases c left join fraud_vendors f on f.fraud_code = c.fraud_code where c.fr
 select v.vendor_code, v.legal_name, f.fraud_code, f.kind, f.legal_name as on_the_fraud_list, f.reason
 from vendors v join fraud_vendors f on f.pan = v.pan or f.account_number = v.account_number
      or (f.tax_number = v.tax_number and f.country = v.country) order by v.vendor_code;
+
+-- 17. What the Case Investigator has done, newest first. It only looks, so there is nothing to change in here.
+select c.ref, c.vendor_name, i.status, i.started_by, jsonb_array_length(i.steps) as steps, jsonb_array_length(coalesce(i.report -> 'findings', '[]')) as findings,
+       i.removed as points_left_out, i.ai_calls, i.model, round(extract(epoch from i.finished_at - i.started_at)::numeric, 1) as seconds, i.problem, i.report ->> 'summary' as summary, i.created_at
+from investigations i join cases c on c.id = i.case_id order by i.created_at desc;
