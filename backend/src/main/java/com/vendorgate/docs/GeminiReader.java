@@ -209,7 +209,7 @@ public class GeminiReader implements AiReader {
         return config.dailyLimit() * config.models().size();
     }
 
-    private int usedToday(String model) {
+    public int usedToday(String model) {
         return db.sql("""
                 select count(*) from ai_calls where model = :m
                 and called_at >= date_trunc('day', now() at time zone 'America/Los_Angeles') at time zone 'America/Los_Angeles'""")
@@ -609,7 +609,7 @@ public class GeminiReader implements AiReader {
     }
 
     /** "Please retry in 15s" or "in 9h18m57s" as milliseconds, or 0. */
-    static long askedToWait(String body) {
+    public static long askedToWait(String body) {
         Matcher m = RETRY.matcher(body);
         if (!m.find()) return 0;
         double last = m.group(3) == null ? 0 : Double.parseDouble(m.group(3)) * (m.group(4).equals("s") ? 1000 : 1);

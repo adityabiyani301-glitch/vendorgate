@@ -49,7 +49,7 @@ public class DemoData {
     }
 
     /** Everything but the saved AI readings, so a rehearsed demo does not use the daily AI allowance again. */
-    private static final String TABLES = "upload_files, uploads, audit_log, emails, run_stages, runs, case_files, vendor_history, cases, vendors, applicant_records, specimens, "
+    private static final String TABLES = "investigations, upload_files, uploads, audit_log, emails, run_stages, runs, case_files, vendor_history, cases, vendors, applicant_records, specimens, "
             + "tax_registry, bank_registry, tax_registry_abroad, bank_registry_abroad, blocklist, fraud_vendors";
     private static final int TRIES = 20;
 

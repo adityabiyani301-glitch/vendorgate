@@ -63,6 +63,9 @@ app:
     base-url: https://generativelanguage.googleapis.com
     daily-limit: ${AI_DAILY_LIMIT:20}
     timeout-seconds: 90
+  agent:
+    # Investigations in 24 hours on the whole website. It has no login, so somebody else could use up the calls of the day.
+    daily-limit: ${AGENT_DAILY_LIMIT:20}
   mail:
     api-key: ${BREVO_API_KEY:}
     from: ${MAIL_FROM:}

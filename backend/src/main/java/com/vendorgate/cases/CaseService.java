@@ -412,9 +412,9 @@ public class CaseService {
 
     private static final int NAME = 100, NOTE = 2000;
     /** The names under which the program writes into the audit trail. */
-    private static final Set<String> OURS = Set.of("system", "rules", "vendor", "uploader");
+    private static final Set<String> OURS = Set.of("system", "rules", "vendor", "uploader", "ai investigator");
 
-    static String person(String name) {
+    public static String person(String name) {
         String s = typed(name, NAME, "Your name");
         if (s.isEmpty()) throw new Problem(400, "Enter your name. It goes into the audit trail");
         if (OURS.contains(s.toLowerCase(Locale.ROOT))) throw new Problem(400, "Enter your own name. In the audit trail, \"" + s + "\" stands for the program itself or for the vendor");
