@@ -12,3 +12,4 @@
 - Google's current pages about function calling and the Interactions API were read again. Nothing on them contradicts the plan. Not found on them: what they say about `temperature`, and that little thinking ends the work early. The plan says both, and the code follows the plan.
 - Part 1, table and small changes: done. The reset works.
 - Part 3, the check of the report (`ReportCheck`): done, 4 tests. It came before part 2, because the tools use words from it.
+- Part 2, the tools (`CaseTools`): done, 4 tests. One of them runs every tool with every choice on 26 cases and looks for whole bank accounts and links in what comes out.
