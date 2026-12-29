@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
   AlertTriangle, Check, Circle, CircleCheck, CircleMinus, CircleX, Database, Download, Info, Loader, Pencil, RotateCw, ScanSearch, Split,
@@ -13,6 +13,7 @@ import { Shared } from './Shared'
 
 const TABS = ['Checks', 'All details', 'Compare details', 'Emails', 'Audit trail'] as const
 const SAVED = 'Read from saved result'
+const jump = (to: HTMLElement | null) => to?.scrollIntoView({ block: 'start', behavior: 'smooth' })
 
 export default function CasePage() {
   const { id } = useParams()
@@ -24,6 +25,20 @@ export default function CasePage() {
   const tabs = useRef<HTMLDivElement>(null), actions = useRef<HTMLDivElement>(null)
   // A detail that was clicked under "Checks", to be shown on its page.
   const [place, setPlace] = useState<Place | null>(null)
+  // How often "Review this case" was pressed
+  const [reviews, setReviews] = useState(0)
+  useEffect(() => {
+    const to = actions.current
+    if (!reviews || !to) return
+    to.focus({ preventScroll: true })
+    // Parts above the decision can still be loading, and would push it off the screen again. A person who scrolls has the last word.
+    const grown = new ResizeObserver(() => jump(to)), signs = ['wheel', 'touchstart', 'pointerdown', 'keydown']
+    const stop = () => { grown.disconnect(); clearTimeout(timer); signs.forEach((s) => removeEventListener(s, stop)) }
+    const timer = setTimeout(stop, 3000)
+    if (to.parentElement) grown.observe(to.parentElement)
+    signs.forEach((s) => addEventListener(s, stop, { passive: true }))
+    return stop
+  }, [reviews])
 
   if (error && !c) return <div className="empty"><h1>This case could not be opened</h1><p>{error}</p><Link to="/">Go to the dashboard</Link></div>
   if (!c) return <p className="loading"><Loader className="spin" aria-hidden />Opening the case</p>
@@ -36,9 +51,8 @@ export default function CasePage() {
   const held = problems(run.findings).filter((f) => !listed(f)), notes = run.findings.filter((f) => f.outcome === 'NOTE' && !listed(f)), passed = run.findings.filter((f) => f.outcome === 'PASS')
   const fine = (sheet.data?.counts?.RIGHT ?? 0) + (sheet.data?.counts?.TAKEN ?? 0)
   const show = (t: (typeof TABS)[number]) => { setTab(t); setPlace(null) }
-  const jump = (to: HTMLElement | null) => to?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   const onPage = (p: Place | null) => { setTab('All details'); setPlace(p); requestAnimationFrame(() => jump(tabs.current)) }
-  const review = () => { show('Checks'); requestAnimationFrame(() => { jump(actions.current); actions.current?.focus({ preventScroll: true }) }) }
+  const review = () => { show('Checks'); setReviews((n) => n + 1) }
 
   return (
     <>
