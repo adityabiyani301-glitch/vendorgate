@@ -450,8 +450,11 @@ public class CaseTools {
                 if (original != null && !blank) {
                     onFile = RuleEngine.onFile(original.vendor(), field);
                     // These two are how a business is found, so the list of what has changed leaves them out.
-                    changed = List.of("pan", "taxNumber").contains(field) ? onFile != null && !TaxIds.clean(onFile).equals(p.code(REGISTRATION_FORM, field)) : differing.contains(field);
+                    changed = field.equals("pan") ? !Objects.equals(TaxIds.clean(onFile), p.code(REGISTRATION_FORM, field))
+                            : field.equals("taxNumber") ? !Objects.equals(Countries.taxNumber(p.country(), onFile), p.code(REGISTRATION_FORM, field)) : differing.contains(field);
                 }
+                // What our records do not hold cannot be another one.
+                changed &= onFile != null;
                 if (List.of("signed", "stamped", "declaration").contains(field) || (form == null ? 0 : 1) + docs.size() + (onFile == null ? 0 : 1) < 2) continue;
                 compared++;
                 List<String> words = docs.stream().map(d -> word((String) d.get("match"))).filter(Objects::nonNull).toList();
@@ -618,7 +621,8 @@ public class CaseTools {
             r.put("code", v.vendorCode());
             r.put("name", v.legalName());
             r.put("in", v.country() == null || v.country().equals("India") ? v.state() : v.country());
-            r.put("sameBusiness", same ? "yes, it has the same " + (p.foreign() ? "tax number" : "PAN") : "no, it has another " + (p.foreign() ? "tax number" : "PAN"));
+            String number = p.foreign() ? "tax number" : "PAN";
+            r.put("sameBusiness", same ? "yes, it has the same " + number : ownNumber() == null || (p.foreign() ? v.taxNumber() : v.pan()) == null ? "unclear, because one of the two has no " + number : "no, it has another " + number);
             ObjectNode c = r.putObject("comparedWithThisCase");
             List<Evidence> rows = FraudCheck.beside(p, v);
             for (String f : p.foreign() ? List.of("legalName", "taxNumber", "accountNumber", "phone", "email", "address") : List.of("legalName", "pan", "gstin", "accountNumber", "phone", "email", "address")) {
@@ -643,13 +647,15 @@ public class CaseTools {
         }
 
         private boolean sameBusiness(Vendor v) {
-            if (p.foreign()) {
-                String own = p.code(REGISTRATION_FORM, "taxNumber");
-                return own != null && own.equals(Countries.taxNumber(p.country(), v.taxNumber()));
-            }
+            String own = ownNumber();
+            return own != null && own.equals(p.foreign() ? Countries.taxNumber(p.country(), v.taxNumber()) : TaxIds.clean(v.pan()));
+        }
+
+        /** The number that tells which business this is, or null when no paper shows it. */
+        private String ownNumber() {
+            if (p.foreign()) return p.code(REGISTRATION_FORM, "taxNumber");
             String pan = p.code(REGISTRATION_FORM, "pan"), gstin = p.code(REGISTRATION_FORM, "gstin");
-            if (pan == null) pan = TaxIds.isGstinShape(gstin) ? TaxIds.panInside(gstin) : p.code(PAN_CARD, "pan");
-            return pan != null && pan.equals(TaxIds.clean(v.pan()));
+            return pan != null ? pan : TaxIds.isGstinShape(gstin) ? TaxIds.panInside(gstin) : p.code(PAN_CARD, "pan");
         }
 
         /** A value as a check would use it. The other papers are gone through until one of them has it. */

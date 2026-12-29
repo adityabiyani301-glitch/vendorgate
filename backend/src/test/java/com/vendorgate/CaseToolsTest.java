@@ -15,6 +15,7 @@ import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.Scenario;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,8 +96,12 @@ class CaseToolsTest {
     void noBankAccountAndNoLinkOfAVendorLeavesTheServer() throws Exception {
         for (String code : List.of("EDGE-02", "EDGE-03", "EDGE-08", "EDGE-09", "EDGE-10", "EDGE-11", "EDGE-12", "EDGE-13")) web.post().uri("/api/try-samples/" + code).exchange();
         web.post().uri("/api/try-samples/batch").exchange();
-        for (Scenario s : Scenario.values()) if (!s.name().contains("SCAN")) cases.submit(List.of(new Upload(s.name().toLowerCase() + ".pdf", PacketFactory.build(s, 1))), null, false, null, "Test");
+        Map<Scenario, UUID> made = new EnumMap<>(Scenario.class);
+        for (Scenario s : Scenario.values()) if (!s.name().contains("SCAN")) made.put(s, cases.submit(List.of(new Upload(s.name().toLowerCase() + ".pdf", PacketFactory.build(s, 1))), null, false, null, "Test").id());
         settle();
+        // No paper of this one shows a PAN or a GSTIN any more. Its bank account still leads to another vendor.
+        UUID noNumber = made.get(Scenario.SHARED_ACCOUNT);
+        db.sql("update runs set read_result = replace(replace(read_result::text, '\"pan\"', '\"none\"'), '\"gstin\"', '\"none as well\"')::jsonb where case_id = :c").param("c", noNumber).update();
         Set<String> accounts = new TreeSet<>();
         for (String from : List.of("vendors", "applicant_records", "fraud_vendors", "bank_registry", "bank_registry_abroad")) accounts.addAll(db.sql("select account_number from " + from + " where account_number is not null").query(String.class).list());
         accounts.addAll(db.sql("select value from blocklist where kind = 'ACCOUNT'").query(String.class).list());
@@ -129,6 +134,8 @@ class CaseToolsTest {
             seen.append(json.writeValueAsString(c.sources().stream().map(CaseTools.Source::label).toList()));
             String text = seen.toString().toUpperCase().replaceAll("[\\s-]", "");
             String ref = db.sql("select ref from cases where id = :c").param("c", id).query(String.class).single();
+            // Without a number of its own, nobody can say that the other one is different.
+            if (id.equals(noNumber)) assertThat(seen.toString()).contains("unclear, because one of the two has no PAN").doesNotContain("it has another PAN");
             for (String a : bare) assertThat(text.contains(a)).as("account %s in %s", a, ref).isFalse();
             for (String t : tokens) assertThat(seen.toString()).doesNotContain(t);
             assertThat(seen.toString()).doesNotContain("/respond/", "vendorMessage", "noreply");
@@ -229,6 +236,7 @@ class CaseToolsTest {
         JsonNode r = told(c, "check_registers");
         assertThat(r.path("answers").get(0).path("askedFor").asString()).startsWith("Tax number ");
         assertThat(r.path("answers").get(0).path("answer").asString()).isEqualTo("found");
+        assertThat(told(c, "compare_details").path("notTheSame").findValuesAsString("detail")).doesNotContain("Tax number");
         r = told(c, "search_records", "field", "TAX_NUMBER", "document", "REGISTRATION_FORM");
         assertThat(r.path("found").asInt()).isEqualTo(1);
         assertThat(told(c, "read_document", "document", "REGISTRATION_FORM").path("papers").get(0).path("values").size()).isGreaterThan(8);
