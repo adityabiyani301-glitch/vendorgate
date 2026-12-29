@@ -43,6 +43,24 @@ export interface CompareRow {
 export type OriginalState = 'SAME' | 'DIFFERENT' | 'MISSING' | 'NOT_RECORDED' | 'OPTIONAL' | 'UNCLEAR'
 /** A signature or stamp cut out of the form, next to the one in the database. Pictures are data URLs. */
 export interface MarkPair { label: string; state: OriginalState; form: string | null; original: string | null; likeness: number; needed: number }
+/** Something that the Case Investigator has seen, for example a page or another case. Not everything has a place to look at. */
+export interface Source { id: string; kind: 'CHECK' | 'PAGE' | 'VENDOR' | 'RECORD' | 'REGISTER' | 'FRAUD' | 'CASE'; label: string; link: string | null }
+/** One look of the Case Investigator at a case. The report is only there when it has come to an end with one. */
+export interface Investigation {
+  id: string; status: 'QUEUED' | 'RUNNING' | 'DONE' | 'PARTIAL' | 'FAILED'; startedBy: string; model: string | null
+  steps: { number: number; tool: string; title: string; reason: string | null; result: string; sources: string[]; millis: number; ok: boolean }[]
+  sources: Source[]
+  report: {
+    summary: string | null; findings: { kind: 'MATCHES' | 'DOES_NOT_MATCH' | 'UNCLEAR'; text: string; sources: string[] }[]; nextStep: string | null; vendorQuestion: string | null
+    /** Why the question for the vendor is missing. */
+    leftOut: 'TOO_MUCH' | 'NUMBER' | null
+  } | null
+  /** Points that no source supported. */
+  removed: number
+  aiCalls: number; problem: string | null; createdAt: string; startedAt: string | null; finishedAt: string | null
+  /** False when the case was checked again since then. */
+  newest: boolean
+}
 /** The answer of the "Fetch original details" button. */
 export interface Original {
   found: boolean; fetchedAt: string; table?: string; matchedBy?: string; code?: string; legalName?: string

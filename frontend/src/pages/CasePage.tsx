@@ -7,6 +7,7 @@ import { call, duration, post, seconds, useLoad, when, type CaseDetail, type Com
 import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sizeProblem, StatusBadge, useReviewer, vendorMail, WaitingFor } from '../ui'
 import { AllDetails, Counts } from './AllDetails'
 import { FraudMatch, listed } from './FraudMatch'
+import { Investigation } from './Investigation'
 import { Lines, problems, Problems, Technical, type Place } from './Problems'
 import { Shared } from './Shared'
 
@@ -80,6 +81,7 @@ export default function CasePage() {
                   {sheet.data?.docs && sheet.data.docs.length > 0 && <div className="row"><Counts sheet={sheet.data} /><button onClick={() => onPage(null)}><ScanSearch size={16} aria-hidden />Show every detail on the page</button></div>}
                 </details>)}
               <details className="more"><summary>Technical details</summary><Technical run={run} /></details>
+              <Investigation key={`investigation ${run.id} ${c.status} ${c.owner}`} c={c} />
               {open && <div ref={actions} tabIndex={-1} className="act"><Actions key={`actions ${run.id}`} c={c} onDone={reload} onEdit={() => { show('Compare details'); setEditing(true) }}
                 several={has('SEVERAL_VENDORS')} call={run.findings.find((f) => f.code === 'BANK_DETAILS_CHANGED' || f.code === 'CONTACT_DETAILS_CHANGED')} manual={has('MANUAL_READ_NEEDED')} blocked={run.findings.find((f) => f.outcome === 'VENDOR_ACTION')} alike={matches.map((f) => listed(f)!)} /></div>}
             </div>)}

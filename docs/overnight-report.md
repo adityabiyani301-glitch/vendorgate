@@ -16,3 +16,4 @@
 - Part 4, the loop with a made-up Gemini (`GeminiAgent`, `Investigator`): done.
 - Part 5, the two addresses: done. `InvestigatorTest` has 19 tests for parts 4 and 5 and passes.
 - A fix in the tools: "compare_details" now also compares with our original details when the business is not a vendor yet. Before, it said "all the same" for a form whose email address differs from our record.
+- Part 6, the panel on the page of a case: done. Tried in Chrome with a made-up Gemini: light at 1536 and 320 pixels, dark at 390 pixels, started with the keyboard, also stopped halfway, failed, changed and decided cases. Nothing is wider than the screen, the lowest contrast is 5.15 to 1.

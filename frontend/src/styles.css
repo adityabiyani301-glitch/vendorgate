@@ -326,6 +326,27 @@ svg.link { color: var(--link); }
 .shared details > * + * { margin-top: 10px; }
 .shared .versus .SAME > td, .shared .versus .ALMOST > td { background: var(--quiet); }
 .shared .versus b { color: var(--ink); }
+/* The Case Investigator */
+.agent { display: grid; gap: 12px; justify-items: start; margin: 8px 0 20px; }
+.agent > * { max-width: 100%; }
+.agent h2, .agent h3 { display: flex; align-items: center; gap: 8px; }
+.agent h2 svg { color: var(--link); }
+.agent p { max-width: 82ch; overflow-wrap: anywhere; }
+.agent .notice, .agent .error { margin: 0; }
+.agent .sum { font-size: 16px; }
+.agent details { width: 100%; }
+.agent details > * + * { margin-top: 10px; }
+.agent .old { border-top: 1px solid var(--line); padding-top: 10px; }
+.agent .old > summary { font-weight: 400; }
+.kind { display: grid; gap: 6px; justify-items: start; }
+.kind button { margin-top: 4px; }
+.kind ul, .steps { list-style: none; margin: 0; padding: 0; }
+.kind li { max-width: 82ch; padding: 6px 0 6px 25px; overflow-wrap: anywhere; }
+.from { display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--soft); }
+.steps li { display: flex; gap: 11px; padding: 7px 0; }
+.steps li svg { display: block; margin-top: 2px; }
+.steps li > div { min-width: 0; }
+.steps b { font-weight: 600; }
 .act { padding-top: 20px; }
 .act:focus-visible { outline-offset: 6px; }
 /* Like a vendor on the fraud list: both sides next to each other */
