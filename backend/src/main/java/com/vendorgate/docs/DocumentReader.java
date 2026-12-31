@@ -174,6 +174,7 @@ public class DocumentReader {
         }
         // Not on a page where something is hidden, because that could be the hyphen.
         if (seen != null && !invisible) seen = withPrintedEmail(seen, f.content(), p -> p > hidden.size() || hidden.get(p - 1).runs().isEmpty());
+        if (seen != null) seen = seen.stream().map(BothAnswers::judged).toList();
         if (inspecting != null) {
             Look look = new Look(f.name(), List.of(), List.of(), ai.name());
             boolean answered = false;
@@ -186,10 +187,11 @@ public class DocumentReader {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+            if (seen != null) look = BothAnswers.readable(look, seen);
             boolean listed = !look.details().isEmpty(), ready = answered;
             if (seen != null) {
-                look = Readings.owned(look, seen);
-                BothAnswers.Agreed both = BothAnswers.agreed(BothAnswers.together(withoutCustomer(seen, look), look, printed), look, printed, pageCount, p -> ready ? alone(f, p, all.notes) : List.of());
+                look = BothAnswers.ticked(Readings.owned(look, seen), printed);
+                BothAnswers.Agreed both = BothAnswers.agreed(seen, BothAnswers.together(withoutCustomer(seen, look), look, printed), look, printed, pageCount, p -> ready ? alone(f, p, all.notes) : List.of());
                 seen = both.docs();
                 look = both.look();
             }

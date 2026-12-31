@@ -65,8 +65,9 @@ public class MailService {
                             + "You do not need to do anything else." + taken(findings) + end);
         }
         if (d.status() == Status.REJECTED) {
-            return new Message("REJECTED", to, "Your vendor registration (" + ref + ")", hello
-                    + "We are not able to go ahead with this registration." + rejected(findings, reason) + end);
+            return new Message("REJECTED", to, "Your vendor registration (" + ref + ")", hello + (reason == null && notNeeded(findings)
+                    ? "You do not need this second registration, so we closed it. " + String.join(" ", messages(findings, f -> f.outcome() == Outcome.REJECT))
+                    : "We are not able to go ahead with this registration." + rejected(findings, reason)) + end);
         }
         if (bankChange) {
             return new Message("BANK_CHANGE_ALERT", to, "Please confirm: request to change your bank account (" + ref + ")", hello
@@ -107,6 +108,12 @@ public class MailService {
         List<String> fields = findings.stream().filter(f -> f.code().equals(RuleEngine.TAKEN)).flatMap(f -> f.evidence().stream()).map(Evidence::source).toList();
         return fields.isEmpty() ? "" : "\n\nThese details were blank on your form, so we took them from your documents: " + String.join(", ", fields)
                 + ". If one of them is not right, please call your usual contact in our team.";
+    }
+
+    /** True for a file that came twice, and for a vendor who is registered already. Nothing has to be corrected for that, whatever is missing. */
+    private static boolean notNeeded(List<Finding> findings) {
+        List<String> why = findings.stream().filter(f -> f.outcome() == Outcome.REJECT).map(Finding::code).toList();
+        return !why.isEmpty() && List.of("DUPLICATE_FILE", "ALREADY_ONBOARDED").containsAll(why);
     }
 
     private static String rejected(List<Finding> findings, String reason) {

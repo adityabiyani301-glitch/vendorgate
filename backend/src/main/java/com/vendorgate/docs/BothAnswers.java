@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.IntFunction;
+import java.util.function.IntPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -36,11 +37,36 @@ final class BothAnswers {
             + "|extract|passbook|cheque|check|policy|notice|tax return|price list|offer|proposal|tender|credit note|debit note|business card|visiting card|id card");
     private static final Pattern NUMBERED = Pattern.compile("^\\(?(\\d{1,2})[.):]?\\s.*", Pattern.DOTALL);
 
+    // ------------------------------------------------ pages that nobody can read
+
+    /**
+     * On a page that is too blurred for anybody, the first answer leaves out every value. The second one can still make up
+     * a whole paper, with a name, an email address and a bank account. So the vendor is asked for a better copy.
+     */
+    static DocRead judged(DocRead d) {
+        boolean nothing = COPIED.stream().allMatch(f -> f.equals("date") || d.get(f) == null);
+        return nothing && "poor".equals(d.legibility()) && d.type() != DocType.OTHER
+                ? new DocRead(d.type(), d.fileName(), d.page(), d.fields(), "unreadable", d.note(), d.readBy()) : d;
+    }
+
+    /** The second answer without the pages that cannot be read. */
+    static Look readable(Look look, List<DocRead> docs) {
+        IntPredicate clear = page -> {
+            List<DocRead> there = docs.stream().filter(d -> page >= d.page() && page <= lastPage(d, docs)).toList();
+            return there.isEmpty() || there.stream().anyMatch(d -> !unreadable(d));
+        };
+        return new Look(look.fileName(), look.details().stream().filter(d -> clear.test(d.page())).toList(), look.slips().stream().filter(s -> clear.test(s.page())).toList(), look.by());
+    }
+
+    private static boolean unreadable(DocRead d) {
+        return "unreadable".equals(d.legibility());
+    }
+
     static List<DocRead> together(List<DocRead> seen, Look look, List<String> pageTexts) {
         List<DocRead> out = new ArrayList<>();
         for (DocRead d : joined(seen, look)) {
             Map<String, String> fields = new LinkedHashMap<>(d.fields());
-            if (d.type() == DocType.REGISTRATION_FORM) fill(fields, on(look, d, seen));
+            if (d.type() == DocType.REGISTRATION_FORM && !unreadable(d)) fill(fields, on(look, d, seen));
             settle(fields, on(look, d, seen), text(pageTexts, d.page()));
             out.add(with(d, d.type(), fields, d.note()));
         }
@@ -116,6 +142,18 @@ final class BothAnswers {
         }
     }
 
+    private static final Pattern TICKED = Pattern.compile("(?:[☑☒✅]|\\[ ?[xX✓✔] ?])\\s*([^☐☑☒✅\\[]{3,40})"), KIND = Pattern.compile("(?i)private limited|public limited|llp|partnership|propriet");
+
+    /** "☑ Private Limited ☑ Proprietor ☐ LLP" in one line. Where two boxes are ticked, AI often names only the first one. */
+    static Look ticked(Look look, List<String> pageTexts) {
+        return new Look(look.fileName(), look.details().stream().map(d -> {
+            if (!"entityType".equals(d.field()) || d.value() == null || d.page() < 1 || d.page() > pageTexts.size()) return d;
+            String both = pageTexts.get(d.page() - 1).lines().map(line -> TICKED.matcher(line).results().map(m -> m.group(1).strip()).filter(k -> KIND.matcher(k).find()).distinct().toList())
+                    .filter(kinds -> kinds.size() == 2).map(kinds -> String.join(" + ", kinds)).findFirst().orElse(null);
+            return both == null ? d : new Detail(d.page(), d.label(), d.english(), both, d.field(), d.whose(), d.writing(), d.box());
+        }).toList(), look.slips(), look.by());
+    }
+
     /** The values, and the list of details without what turned out to be a misreading. */
     record Agreed(List<DocRead> docs, Look look) {}
 
@@ -133,10 +171,22 @@ final class BothAnswers {
      * @param alone reads one page, or gives an empty list when that is not possible
      */
     static Agreed agreed(List<DocRead> docs, Look look, List<String> pageTexts, int pages, IntFunction<List<DocRead>> alone) {
+        return agreed(docs, docs, look, pageTexts, pages, alone);
+    }
+
+    /**
+     * @param before what the first look had by itself. A value that was added from the second one is not confirmed by it,
+     *               because it only agrees with itself
+     */
+    static Agreed agreed(List<DocRead> before, List<DocRead> docs, Look look, List<String> pageTexts, int pages, IntFunction<List<DocRead>> alone) {
         List<DocRead> out = new ArrayList<>();
         List<Detail> details = new ArrayList<>(look.details());
         Map<Integer, List<DocRead>> again = new HashMap<>();
         for (DocRead d : docs) {
+            if (unreadable(d)) {
+                out.add(d);
+                continue;
+            }
             Map<String, String> fields = new LinkedHashMap<>(d.fields());
             List<String> once = new ArrayList<>();
             // Also what AI calls somebody else's. Another business has a completely different number.
@@ -147,11 +197,11 @@ final class BothAnswers {
                 List<Detail> said = there.stream().filter(x -> f.equals(x.field()) && x.value() != null && !List.of("crossed out", "unreadable").contains(x.writing())).toList();
                 String other = Readings.other(f, mine, said.stream().map(x -> tidy(f, x.value(), country)).toList()), second = null;
                 Detail differs = other == null ? null : said.stream().filter(x -> tidy(f, x.value(), country).equals(other)).findFirst().orElseThrow();
-                boolean first = printed(pageTexts, d, docs, mine);
+                boolean first = printed(pageTexts, d, docs, mine), added = !hadBefore(before, d, docs, f, mine);
                 // When both looks had the form beside this paper, it proves nothing that they agree.
-                if (!first && differs == null) first = Readings.agrees(f, mine, there) && !(f.equals("accountNumber") && besideTheForm(d, docs, pages));
+                if (!first && differs == null) first = !added && Readings.agrees(f, mine, there) && !(f.equals("accountNumber") && besideTheForm(d, docs, pages));
                 if (!first) {
-                    int page = differs == null ? d.page() : differs.page();
+                    int page = differs != null ? differs.page() : added ? pageOf(said, f, mine, d) : d.page();
                     if (again.size() < PAGES_READ_ALONE) again.computeIfAbsent(page, alone::apply);
                     List<String> third = again.getOrDefault(page, List.of()).stream().map(x -> x.get(f)).filter(Objects::nonNull).toList();
                     first = third.stream().anyMatch(v -> Readings.same(f, v, mine));
@@ -170,9 +220,27 @@ final class BothAnswers {
                 else if (differs != null) details.replaceAll(x -> x == differs ? new Detail(x.page(), x.label(), x.english(), mine, x.field(), x.whose(), x.writing(), x.box()) : x);
             }
             if (!once.isEmpty()) fields.put(Readings.SEEN_ONCE, String.join(",", once));
+            // The letters with the private link of the vendor go there. When the third look sees another address or none, nobody gets them.
+            String email = d.get("email");
+            if (email != null && !hadBefore(before, d, docs, "email", email) && !printed(pageTexts, d, docs, email)) {
+                int page = pageOf(there.stream().filter(x -> "email".equals(x.field()) && x.value() != null).toList(), "email", email, d);
+                if (again.size() < PAGES_READ_ALONE) again.computeIfAbsent(page, alone::apply);
+                List<DocRead> third = again.getOrDefault(page, List.of());
+                if (!third.isEmpty() && third.stream().noneMatch(x -> Readings.same("email", x.get("email"), email))) fields.remove("email");
+            }
             out.add(with(d, d.type(), fields, d.note()));
         }
         return new Agreed(out, new Look(look.fileName(), details, look.slips(), look.by()));
+    }
+
+    /** True when the first look had this value by itself, on one of the pages of this document. */
+    private static boolean hadBefore(List<DocRead> before, DocRead d, List<DocRead> docs, String field, String value) {
+        return before.stream().anyMatch(x -> x.fileName().equals(d.fileName()) && x.page() >= d.page() && x.page() <= lastPage(d, docs) && Readings.same(field, x.get(field), value));
+    }
+
+    /** Where the second look saw this value. */
+    private static int pageOf(List<Detail> said, String field, String value, DocRead d) {
+        return said.stream().filter(x -> Readings.agrees(field, value, List.of(x))).mapToInt(Detail::page).findFirst().orElse(d.page());
     }
 
     /** True when the number is in the text of the file, on one of the pages of this document. */

@@ -530,21 +530,26 @@ public class Pipeline {
             return true;
         }
 
+        private record SentBefore(String ref, String status, String owner) {}
+
         private List<Finding> duplicateFiles(List<StoredFile> files) {
             for (StoredFile f : files) {
                 var earlier = db.sql("""
-                        select c.ref from case_files f join cases c on c.id = f.case_id
+                        select c.ref, c.status, c.owner from case_files f join cases c on c.id = f.case_id
                         where f.sha256 = :sha and c.id <> :id and c.status <> 'REJECTED'
                           and (c.created_at, c.ref) < (select created_at, ref from cases where id = :id)
                           and (cast(:sample as text) is null or c.sample is distinct from :sample)
                         order by c.created_at limit 1""").param("sha", f.sha256()).param("id", c.id())
                         // A sample always sends the same file, and has to give the same result every time.
-                        .param("sample", TrySamples.is(c.sample()) ? c.sample() : null, Types.VARCHAR).query(String.class).optional();
+                        .param("sample", TrySamples.is(c.sample()) ? c.sample() : null, Types.VARCHAR).query(SentBefore.class).optional();
                 if (earlier.isPresent()) {
+                    String ref = earlier.get().ref();
+                    boolean done = earlier.get().status().equals("APPROVED"), asked = "VENDOR".equals(earlier.get().owner());
                     return List.of(new Finding("DUPLICATE_FILE", Group.READING, Outcome.REJECT, "This exact file was already submitted",
-                            "It is identical to the file in case " + earlier.get() + ", which is the one to work on.",
-                            List.of(new Evidence("File", f.fileName()), new Evidence("Earlier case", earlier.get())),
-                            "We already have this submission and are working on it, so you do not need to send it again."));
+                            "It is identical to the file in case " + ref + ", which is " + (done ? "approved already." : "the one to work on."),
+                            List.of(new Evidence("File", f.fileName()), new Evidence("Earlier case", ref)),
+                            "We already have this file as " + ref + (done ? ", and that registration is complete."
+                                    : asked ? ". We are still waiting for what we asked you for in our email about it." : ", and we are working on it.")));
                 }
             }
             return List.of();

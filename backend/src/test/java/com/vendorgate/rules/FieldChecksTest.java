@@ -311,6 +311,12 @@ class FieldChecksTest {
         assertThat(problems(check(packet(indian(), without, List.of(box))))).contains("PIN_CODE_LENGTH");
         assertThat(problems(check(packet(indian(), without, List.of(good))))).doesNotContain("PIN_CODE_LENGTH", "PIN_OTHER_STATE");
         assertThat(problems(check(packet(indian(), without, List.of(far))))).contains("PIN_OTHER_STATE");
+        // The real AI read 41100 in the box, and in the address it wrote the 411001 of the certificate.
+        assertThat(problems(check(packet(indian(), Map.of(), List.of(box))))).contains("PIN_CODE_LENGTH");
+        assertThat(problems(check(packet(indian(), Map.of(), List.of(good))))).doesNotContain("PIN_CODE_LENGTH", "PIN_OTHER_STATE");
+        // With a second box, for example of a branch, nobody knows which one belongs to this address. What a person has typed counts as well.
+        assertThat(problems(check(packet(indian(), Map.of(), List.of(new Look("a.pdf", List.of(seen("PIN of the branch", "560001", null, "VENDOR", "clear"), seen("PIN", "411001", null, "VENDOR", "clear")), List.of(), "Gemini")))))).doesNotContain("PIN_OTHER_STATE");
+        assertThat(problems(check(new Packet(packet(indian(), Map.of(), List.of(box)).read, Map.of("REGISTRATION_FORM.address", "690, Sample Industrial Estate, Pune - 411001"))))).doesNotContain("PIN_CODE_LENGTH");
         assertThat(problems(india("address", "Pune, Maharashtra - 411001"))).contains("ADDRESS_SHORT");
         assertThat(problems(india("phone", "0000031105"))).isEmpty();
     }

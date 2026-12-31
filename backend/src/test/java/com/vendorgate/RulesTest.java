@@ -82,6 +82,12 @@ class RulesTest {
         assertThat(Names.sameAddress("12 High Street", "72 High Street")).isFalse();
         assertThat(Names.sameAddress("21, Sample Estate, Noida, Uttar Pradesh", "21, Sample Estate, Noida", "Uttar Pradesh", null)).isTrue();
         assertThat(Names.sameAddress("21, Sample Estate, Noida, Kerala", "21, Sample Estate, Noida", "Uttar Pradesh", null)).isFalse();
+        // Our record can be without the PIN code. Another PIN code is another place.
+        assertThat(Names.sameAddress("21, Sample Estate, Noida, Uttar Pradesh - 201 301", "21, Sample Estate, Noida", "Uttar Pradesh", "India")).isTrue();
+        assertThat(Names.sameAddress("21, Sample Estate, Noida", "21, Sample Estate, Noida 201301, Uttar Pradesh, India", "Uttar Pradesh", "India")).isTrue();
+        assertThat(Names.sameAddress("21, Sample Estate, Noida - 201301", "22, Sample Estate, Noida", "Uttar Pradesh", "India")).isFalse();
+        assertThat(Names.sameAddress("21, Sample Estate, Noida - 201301", "21, Sample Estate, Noida - 201307", "Uttar Pradesh", "India")).isFalse();
+        assertThat(Names.sameAddress("21, Sample Estate, Noida - 201301", null, "Uttar Pradesh", "India")).isFalse();
         assertThat(Names.samePerson("मीना उदाहरणे", "मीना उदाहरण")).isTrue();
         assertThat(Names.samePerson("Rohan Mehta", "Rahul Mehra")).isFalse();
     }

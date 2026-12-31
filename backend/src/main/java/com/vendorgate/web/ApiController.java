@@ -494,7 +494,7 @@ public class ApiController {
             m.put("description", s.description);
             m.put("expected", s.expected.name());
             m.put("expectedOwner", s.expectedOwner);
-            m.put("scanned", s.scanned);
+            m.put("needsAi", s.scanned || s == Scenario.WRONG_DOCUMENT); // nobody else can say what an electricity bill is
             m.put("variants", World.VARIANTS);
             return m;
         }).toList();

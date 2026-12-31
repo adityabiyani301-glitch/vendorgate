@@ -96,6 +96,18 @@ class BothAnswersTest {
                 .containsOnly(Map.entry("phone", "+91 1"));
     }
 
+    @Test
+    void twoTicksInTheTextAreNotOverlooked() {
+        Look one = look(seen(1, "Type", "Private Limited", "entityType", "VENDOR"), seen(1, "Name", "Zyvora Private Limited", "legalName", "VENDOR"));
+        for (String line : List.of("संगठन / Type ☑ Private Limited   ☑ Proprietor   ☐ LLP", "[x] Private Limited [ ] LLP [X] Proprietor")) {
+            assertThat(BothAnswers.ticked(one, List.of("Name\n" + line + "\n☑ I declare that all details are true")).details()).extracting(Detail::value).containsExactly("Private Limited + Proprietor", "Zyvora Private Limited");
+        }
+        // One tick, a list of what each kind of business has to send, and a picture without text change nothing.
+        for (String text : List.of("☒ Private Limited   ☐ LLP   ☐ Proprietor\n☒ I declare", "☑ Private Limited: certificate of incorporation\n☑ LLP: partnership deed", "")) {
+            assertThat(BothAnswers.ticked(one, List.of(text)).details()).isEqualTo(one.details());
+        }
+    }
+
     private static String settled(String field, String first, String second, String text) {
         return BothAnswers.together(List.of(doc(REGISTRATION_FORM, 1, null, field, first)), look(seen(1, field, second, field, "VENDOR")), List.of(text)).getFirst().get(field);
     }

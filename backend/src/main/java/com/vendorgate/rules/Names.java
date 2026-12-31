@@ -151,9 +151,23 @@ public final class Names {
         return compare(a, b) != Match.DIFFERENT || Math.min(a.length(), b.length()) >= 8 && distance(normalise(a, false), normalise(b, false)) <= 1;
     }
 
-    /** Also the same when only one of them ends with the state or country, which is on file separately. */
+    /** Also the same when only one of them has the PIN code, or ends with the state or country, which is on file separately. */
     public static boolean sameAddress(String a, String b, String... regions) {
-        return sameAddress(a, b) || a != null && b != null && sameAddress(without(a, regions), without(b, regions));
+        if (a == null || b == null) return a == b;
+        String x = without(a, regions), y = without(b, regions), pinA = India.pinIn(x), pinB = India.pinIn(y);
+        return sameAddress(a, b) || sameAddress(x, y)
+                || (pinA == null) != (pinB == null) && sameAddress(without(withoutPin(x, pinA), regions), without(withoutPin(y, pinB), regions));
+    }
+
+    /** "12 MG Road, Pune - 411 001" without " - 411 001". */
+    private static String withoutPin(String address, String pin) {
+        if (pin == null) return address;
+        int at = address.lastIndexOf(pin), end = at + pin.length();
+        if (at < 0 && pin.length() == 6) {
+            at = address.lastIndexOf(pin.substring(0, 3) + " " + pin.substring(3));
+            end = at + 7;
+        }
+        return at < 0 ? address : address.substring(0, endOf(address, at, " ,-–:")) + address.substring(end);
     }
 
     private static String without(String address, String... regions) {

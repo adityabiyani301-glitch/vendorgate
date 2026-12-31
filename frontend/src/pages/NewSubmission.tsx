@@ -4,7 +4,7 @@ import { CircleCheck, CircleDashed, Download, Play } from 'lucide-react'
 import { call, callAgain, Failed, useLoad, type AppStatus, type Recognised, type Sample, type TrySample } from '../api'
 import { useChosen, type Chosen, type Mode } from '../chosen'
 import { FileList } from '../FileList'
-import { DropZone, ErrorNote, StatusBadge, folderOf, isAccepted, isTooLarge, pathOf, remember, remembered, sizeProblem } from '../ui'
+import { DropZone, ErrorNote, StatusBadge, folderOf, inOneGo, isAccepted, isTooLarge, load, pathOf, remember, remembered, unreadable } from '../ui'
 
 interface Refused { fileName: string; reason: string }
 const HINTS: Record<Mode, string | undefined> = {
@@ -15,16 +15,7 @@ const HINTS: Record<Mode, string | undefined> = {
 const NEEDED = [['REGISTRATION_FORM', 'Vendor registration form'], ['GST_CERTIFICATE', 'GST registration certificate'], ['PAN_CARD', 'PAN record'], ['BANK_PROOF', 'Cancelled cheque or bank letter']] as const
 const MAX_BYTES = 45 * 1024 * 1024
 
-/** Reads the file first. A file that the browser cannot open, or an empty one from a dropped folder, would stop the whole upload. */
-const load = async (f: File) => {
-  try {
-    return new File([await f.arrayBuffer()], f.name, { type: f.type })
-  } catch {
-    return null
-  }
-}
 const some = (files: File[]) => files.slice(0, 3).map(pathOf).join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '')
-const unreadable = (f: File) => `${pathOf(f)} cannot be opened on your computer. It may have been moved, or it is open in another program`
 
 /** What the server recognised in a file that is not sent yet, or why it cannot be used. */
 const known = new WeakMap<File, Recognised & { problem?: string }>()
@@ -101,18 +92,11 @@ export default function NewSubmission() {
   }
 
   const submit = async () => {
-    const tooLarge = bulk ? null : sizeProblem(files)
-    setError(tooLarge)
-    if (tooLarge) return
+    setError(null)
     setSent(0)
     try {
       if (!bulk) {
-        const body = new FormData()
-        for (const f of files) {
-          const file = await load(f)
-          if (!file) throw new Error(`${unreadable(f)}. Remove it from the list or choose it again.`)
-          body.append('files', file)
-        }
+        const body = await inOneGo(files, 'Remove it from the list or choose it again.')
         body.set('deepRead', String(deep))
         body.set('stepMode', String(slow))
         const { id } = await call<{ id: string }>('/api/cases', { method: 'POST', body })
@@ -268,7 +252,7 @@ function SampleCard({ s, aiReady, slow }: { s: Sample; aiReady: boolean; slow: b
       <h3>{s.title}</h3>
       <p>{s.description}</p>
       <p className="expect"><span className="soft">Expected</span><StatusBadge status={s.expected} owner={s.expectedOwner} /></p>
-      {s.scanned && !aiReady && <p className="soft small">AI reading is off, so this one will go to a person instead.</p>}
+      {s.needsAi && !aiReady && <p className="soft small">AI reading is off, so this one will go to a person instead.</p>}
       <ErrorNote>{error}</ErrorNote>
       <footer>
         <button onClick={run} disabled={busy}><Play size={16} aria-hidden />{busy ? 'Starting' : 'Run'}</button>

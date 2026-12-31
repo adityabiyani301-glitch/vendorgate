@@ -4,7 +4,7 @@ import {
   AlertTriangle, Check, Circle, CircleCheck, CircleMinus, CircleX, Database, Download, Info, Loader, Pencil, RotateCw, ScanSearch, Split,
 } from 'lucide-react'
 import { call, duration, post, seconds, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Run, type Sheet, type Stage } from '../api'
-import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sizeProblem, StatusBadge, useReviewer, vendorMail, WaitingFor } from '../ui'
+import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, inOneGo, RemindButton, StatusBadge, useReviewer, vendorMail, WaitingFor } from '../ui'
 import { AllDetails, Counts } from './AllDetails'
 import { FraudMatch, listed } from './FraudMatch'
 import { Investigation } from './Investigation'
@@ -185,13 +185,7 @@ function Actions({ c, onDone, onEdit, several, call: toCall, manual, blocked, al
         <button disabled={busy} onClick={() => act(() => post(`/api/cases/${c.id}/rerun`, { reviewer: name || 'Reviewer' }))}><RotateCw size={16} aria-hidden />Run again</button>
       </div>
       <details><summary>Add new files from the vendor</summary>
-        <DropZone hint="A newer document replaces the old one of the same kind. Everything else is kept." onFiles={(files) => act(() => {
-          const tooLarge = sizeProblem(files)
-          if (tooLarge) throw new Error(tooLarge)
-          const body = new FormData()
-          files.forEach((f) => body.append('files', f))
-          return call(`/api/cases/${c.id}/files`, { method: 'POST', body })
-        })} />
+        <DropZone hint="A newer document replaces the old one of the same kind. Everything else is kept." onFiles={(files) => act(async () => call(`/api/cases/${c.id}/files`, { method: 'POST', body: await inOneGo(files) }))} />
         {c.sampleVariant !== null && !['BANK_CHANGE', 'DUPLICATE_VENDOR'].includes(c.sample ?? '') && (
           <p className="small">For this sample, you can <a href={`/api/samples/${c.sample}/pdf?variant=${c.sampleVariant}&corrected=true`}>download a corrected file</a> to send back.</p>)}
       </details>

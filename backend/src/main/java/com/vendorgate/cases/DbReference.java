@@ -111,10 +111,14 @@ public class DbReference implements ReferenceData {
             if (vendor.isPresent() || applicant.isPresent()) return vendor.flatMap(v -> find("tax number", "vendor_code", v.vendorCode(), caseId))
                     .or(() -> applicant.flatMap(v -> find("tax number", "vendor_code", v.vendorCode(), caseId)));
         }
+        // Many people have the same name. With another PAN, the name of an owner does not say that it is the same business.
+        boolean owner = TaxIds.isPerson(pan != null ? pan : TaxIds.gstinChecksumOk(gstin) ? TaxIds.panInside(gstin) : null);
+        String trade = p.about("tradeName");
         return find("PAN", "pan", pan, caseId)
                 .or(() -> find("GSTIN", "gstin", theGstin, caseId))
                 .or(() -> find("bank account", "account_number", theAccount, caseId))
-                .or(() -> find("name", "legal_name", p.about("legalName"), caseId));
+                .or(() -> find("name", "legal_name", p.about("legalName"), caseId)
+                        .filter(o -> !owner || trade != null && o.vendor().tradeName() != null && Names.compare(trade, o.vendor().tradeName()) == Names.Match.SAME));
     }
 
     /** For a person who looks a vendor up by hand, for example while reading a scan. */

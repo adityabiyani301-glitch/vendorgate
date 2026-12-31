@@ -116,7 +116,7 @@ export interface AppStatus {
   reminderMinutes: number; aiReady: boolean; aiModel: string; aiUsedToday: number; aiDailyLimit: number; emailReady: boolean; resetNeedsPin: boolean; maxFiles: number
 }
 export interface Sample {
-  id: string; title: string; description: string; expected: Status; expectedOwner: Owner; scanned: boolean; variants: number
+  id: string; title: string; description: string; expected: Status; expectedOwner: Owner; needsAi: boolean; variants: number
 }
 /** One button under "Try a sample". The result is not in here, so it cannot be shown by mistake. */
 export interface TrySample { code: string; group: 'NUMBERED' | 'BATCH' | 'EDGE'; title: string; description: string; files: number }

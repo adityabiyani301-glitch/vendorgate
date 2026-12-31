@@ -103,6 +103,29 @@ export function sizeProblem(files: File[]): string | null {
   return files.reduce((n, f) => n + f.size, 0) > 58 * MB ? 'These files are too large to be sent in one go. Together they can have up to 58 MB.' : null
 }
 
+/** Reads the file first. A file that the browser cannot open, or an empty one from a dropped folder, would stop the whole upload. */
+export const load = async (f: File) => {
+  try {
+    return new File([await f.arrayBuffer()], f.name, { type: f.type })
+  } catch {
+    return null
+  }
+}
+export const unreadable = (f: File) => `${pathOf(f)} cannot be opened on your computer. It may have been moved, or it is open in another program`
+
+/** All files in one request. Without a look at them first, a file that has been moved meanwhile seems to be a server that does not answer. */
+export async function inOneGo(files: File[], what = 'Please choose it again.') {
+  const tooLarge = sizeProblem(files)
+  if (tooLarge) throw new Error(tooLarge)
+  const body = new FormData()
+  for (const f of files) {
+    const file = await load(f)
+    if (!file) throw new Error(`${unreadable(f)}. ${what}`)
+    body.append('files', file)
+  }
+  return body
+}
+
 /** Files that the computer puts into folders by itself. */
 const isOwnFile = (f: File) => !/^(\.|~\$|thumbs\.db$|desktop\.ini$)/i.test(f.name)
 

@@ -18,14 +18,22 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
+import java.util.function.ToLongFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -146,6 +154,10 @@ public class GeminiReader implements AiReader {
     private static final long PATIENCE = 150_000;
     /** While Gemini says nothing at all, one file waits this long, and that goes on for so long after a file that waited in vain. */
     private static final long SHORT_PATIENCE = 30_000, SILENCE = 120_000;
+    /** How long Google counts as busy after it has refused a call or let one hang. */
+    private static final long BUSY = 120_000;
+    /** For one question, all models together. */
+    private static final int MOST_CALLS = 6;
     /** Many times the longest real answer. It only stops an answer without end. */
     private static final long LONGEST = 2L << 20;
     /** More than any 15 pages hold. A list that is longer is a mistake, and working on it would take minutes. */
@@ -157,9 +169,14 @@ public class GeminiReader implements AiReader {
     private final JsonMapper json;
     /** Models that asked for a pause, and until when. Shared by all files that are being read at the same time. */
     private final Map<String, Long> pausedUntil = new ConcurrentHashMap<>();
-    /** When the last answer of any kind came, and until when nobody waits long for the next one. */
-    private volatile long lastAnswer, silentUntil;
+    /** When the last answer of any kind came, until when nobody waits long for the next one, and until when Google is probably busy. */
+    private volatile long lastAnswer, silentUntil, busyUntil;
     long retryPauseMillis = 6000;
+    /**
+     * Nobody waits longer than this for one model alone. While Google is busy, half of all calls are refused, and even that
+     * takes ten seconds each. So two models are asked almost at once then.
+     */
+    long slowMillis = 12_000, slowWhenBusyMillis = 2000;
     /** The questions as they are asked now, see {@link #fingerprint}. */
     private final String reading = fingerprint(request(new byte[0], ""), ToPdf.SEEN_DPI), listing = fingerprint(detailsRequest(List.of(), ""), LIST_DPI),
             marking = fingerprint(marksRequest(new byte[0], ""), 0);
@@ -373,8 +390,11 @@ public class GeminiReader implements AiReader {
             List<Future<Look>> asked = new ArrayList<>();
             for (int[] part : parts(pages)) {
                 int from = part[0], to = part[1];
-                asked.add(pool.submit(() -> ask(config.models(), null, "every detail on pages " + from + " to " + to + " " + listing, sha, 100_000, saved -> saved.has("details"),
-                        model -> detailsRequest(pages(pdf, from, to), model), (result, model) -> details(fileName, result, from, to, name(model)))));
+                List<Object> shown = new ArrayList<>();
+                asked.add(pool.submit(() -> ask(config.models(), null, "every detail on pages " + from + " to " + to + " " + listing, sha, 100_000, saved -> saved.has("details"), model -> {
+                    if (shown.isEmpty()) shown.addAll(pages(pdf, from, to));
+                    return detailsRequest(shown, model);
+                }, (result, model) -> details(fileName, result, from, to, name(model)))));
             }
             for (Future<Look> f : asked) parts.add(f.get());
         } catch (ExecutionException e) {
@@ -492,89 +512,163 @@ public class GeminiReader implements AiReader {
             if (usable.test(saved)) return answer.from(saved, model);
         }
 
-        String problem = "";
-        Map<String, Integer> tries = new LinkedHashMap<>();
         // Otherwise every file in the queue would wait for minutes, one after the other, while Gemini or the internet is gone.
         long begun = System.currentTimeMillis();
         boolean silent = begun < silentUntil;
         long giveUp = begun + (silent ? Math.min(patience, SHORT_PATIENCE) : patience);
-        for (int attempt = 1; attempt <= 4 && System.currentTimeMillis() < giveUp; attempt++) {
-            List<String> left = models.stream().filter(m -> usedToday(m) < config.dailyLimit()).toList();
-            if (left.isEmpty()) {
-                throw new Unavailable("The daily AI limit of " + config.dailyLimit() + " calls "
-                        + (models.size() > 1 ? "for each of " + models.size() + " models " : "") + "is used up");
-            }
-            // Google also limits the calls per minute. Then another model is asked, or the file waits for its turn.
-            long now = System.currentTimeMillis(), free = left.stream().mapToLong(m -> pausedUntil.getOrDefault(m, 0L)).min().orElse(0);
-            if (free > giveUp) {
-                throw new Unavailable(free - now > 600_000 ? "Google's free AI calls for today are used up"
-                        : "Too many files were read in the last minute. Press \"Run again\" in a minute");
-            }
-            if (free > now) {
-                pause(free - now);
-                now = Math.max(free, System.currentTimeMillis());
-            }
-            long ready = now;
-            // The first model that is ready and was tried the least. This is how a backup model takes over.
-            String model = left.stream().filter(m -> pausedUntil.getOrDefault(m, 0L) <= ready)
-                    .min(Comparator.comparingInt(m -> tries.getOrDefault(m, 0))).orElse(null);
-            if (model == null) {
-                // Another file was asked to wait at this very moment, so this one waits as well.
-                attempt--;
-                continue;
-            }
-            int before = tries.merge(model, 1, Integer::sum) - 1;
-            if (before > 0) pause(retryPauseMillis * before);
-            // A request sometimes hangs. The next one, to another model, is usually answered at once.
-            Duration most = Duration.ofMillis(Math.min(config.timeoutSeconds() * 1000L, silent ? Math.min(patience, SHORT_PATIENCE) : patience / (patience > 60_000 ? 3 : 2)));
-            try {
-                HttpResponse<String> response = Calls.send(HttpRequest.newBuilder(URI.create(config.baseUrl() + "/v1beta/interactions"))
-                        .timeout(most)
-                        .header("Content-Type", "application/json")
-                        .header("x-goog-api-key", config.apiKey())
-                        .header("Api-Revision", "2026-05-20")
-                        .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(request.to(model)))).build(), most, LONGEST);
-                lastAnswer = System.currentTimeMillis();
-                silentUntil = 0;
-                int status = response.statusCode();
-                long wait = status == 429 ? askedToWait(response.body()) : 0;
-                if (wait > 0) {
-                    log.info("{} asked to wait {} ms", model, wait);
-                    pausedUntil.merge(model, System.currentTimeMillis() + wait + 500, Math::max);
-                    // Refused before it was read, so this was not a try and not a call.
-                    tries.merge(model, -1, Integer::sum);
-                    attempt--;
+        Duration most = Duration.ofMillis(Math.min(config.timeoutSeconds() * 1000L, silent ? Math.min(patience, SHORT_PATIENCE) : patience / (patience > 60_000 ? 3 : 2)));
+        String problem = "Gemini did not answer in time";
+        Map<String, Integer> tries = new HashMap<>();
+        Map<String, Long> notBefore = new HashMap<>();
+        // Mostly one. While that one is slow, another model is asked as well, and the first good answer counts.
+        List<Call> open = new ArrayList<>();
+        try {
+            for (int asked = 0; ; ) {
+                Call c = open.stream().filter(Call::over).findFirst().orElse(null);
+                if (c != null) {
+                    open.remove(c);
+                    try {
+                        HttpResponse<String> response = c.result();
+                        lastAnswer = System.currentTimeMillis();
+                        silentUntil = 0;
+                        int status = response.statusCode();
+                        long wait = status == 429 ? askedToWait(response.body()) : 0;
+                        if (wait > 0) {
+                            log.info("{} asked to wait {} ms", c.model, wait);
+                            pausedUntil.merge(c.model, System.currentTimeMillis() + wait + 500, Math::max);
+                            // Refused before it was read, so this was not a try and not a call.
+                            tries.merge(c.model, -1, Integer::sum);
+                            asked--;
+                            continue;
+                        }
+                        record(c, status == 200, "HTTP " + status);
+                        if (status == 200) {
+                            JsonNode result = tidy(json.readTree(answerText(json.readTree(response.body()))));
+                            T understood = answer.from(result, c.model);
+                            save(sha, question + c.model, result);
+                            return understood;
+                        }
+                        problem = "Gemini answered with error " + status;
+                        log.warn("{} for {}: {}", problem, c.model, shorten(response.body()));
+                        // 404 means this model does not exist any more. Other errors would be the same for every model.
+                        if (status != 404 && status != 429 && status < 500) break;
+                        if (status >= 500) busyUntil = System.currentTimeMillis() + BUSY;
+                    } catch (IOException e) {
+                        record(c, false, e.getClass().getSimpleName());
+                        problem = e instanceof HttpTimeoutException ? "Gemini did not answer in time" : "Gemini could not be reached";
+                        log.warn("{} by {}: {}", problem, c.model, e.toString());
+                        busyUntil = System.currentTimeMillis() + BUSY;
+                    } catch (RuntimeException e) {
+                        problem = "Gemini's answer could not be understood";
+                        log.warn(problem, e);
+                    }
+                    notBefore.put(c.model, System.currentTimeMillis() + retryPauseMillis * tries.get(c.model));
                     continue;
                 }
-                record(model, status == 200, "HTTP " + status);
-                if (status == 200) {
-                    JsonNode result = tidy(json.readTree(answerText(json.readTree(response.body()))));
-                    T understood = answer.from(result, model);
-                    save(sha, question + model, result);
-                    return understood;
+                long now = System.currentTimeMillis();
+                boolean more = asked < MOST_CALLS && now < giveUp;
+                if (open.isEmpty()) {
+                    if (!more) break;
+                    List<String> left = models.stream().filter(m -> usedToday(m) < config.dailyLimit()).toList();
+                    if (left.isEmpty()) {
+                        throw new Unavailable("The daily AI limit of " + config.dailyLimit() + " calls "
+                                + (models.size() > 1 ? "for each of " + models.size() + " models " : "") + "is used up");
+                    }
+                    // Google also limits the calls per minute. Then another model is asked, or the file waits for its turn.
+                    long free = left.stream().mapToLong(m -> pausedUntil.getOrDefault(m, 0L)).min().orElse(0);
+                    if (free > giveUp) {
+                        throw new Unavailable(free - now > 600_000 ? "Google's free AI calls for today are used up"
+                                : "Too many files were read in the last minute. Press \"Run again\" in a minute");
+                    }
+                    if (free > now) {
+                        pause(free - now);
+                        continue;
+                    }
+                    // The first model that is ready and was tried the least. This is how a backup model takes over.
+                    String model = left.stream().filter(m -> pausedUntil.getOrDefault(m, 0L) <= now).min(Comparator.comparingInt(m -> tries.getOrDefault(m, 0))).orElse(null);
+                    // Another file was asked to wait at this very moment, so this one waits as well.
+                    if (model == null) continue;
+                    if (notBefore.getOrDefault(model, 0L) > now) pause(notBefore.get(model) - now);
+                    open.add(call(model, request, most));
+                    tries.merge(model, 1, Integer::sum);
+                    asked++;
+                    continue;
                 }
-                problem = "Gemini answered with error " + status;
-                log.warn("{} for {}: {}", problem, model, shorten(response.body()));
-                // 404 means this model does not exist any more. Other errors would be the same for every model.
-                if (status != 404 && status != 429 && status < 500) break;
-            } catch (IOException e) {
-                record(model, false, e.getClass().getSimpleName());
-                problem = e instanceof HttpTimeoutException ? "Gemini did not answer in time" : "Gemini could not be reached";
-                log.warn("{} by {}: {}", problem, model, e.toString());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new Unavailable("Stopped while waiting for Gemini");
-            } catch (Limits.Unreadable | Limits.Busy e) {
-                // It would take just as long for every model.
-                throw new Unavailable(NOT_DRAWN);
-            } catch (RuntimeException e) {
-                problem = "Gemini's answer could not be understood";
-                log.warn(problem, e);
+                // Alone on its way, and slow. The second half of the calls of a day is kept for files that nobody has read yet.
+                long hurry = more && open.size() == 1 ? open.getFirst().since + (now < busyUntil ? slowWhenBusyMillis : slowMillis) : Long.MAX_VALUE;
+                if (hurry <= now) {
+                    List<String> others = models.stream().filter(m -> !m.equals(open.getFirst().model) && usedToday(m) < config.dailyLimit() / 2)
+                            .sorted(Comparator.comparingInt(m -> tries.getOrDefault(m, 0))).toList();
+                    ToLongFunction<String> ready = m -> Math.max(pausedUntil.getOrDefault(m, 0L), notBefore.getOrDefault(m, 0L));
+                    String other = others.stream().filter(m -> ready.applyAsLong(m) <= now).findFirst().orElse(null);
+                    if (other != null) {
+                        open.add(call(other, request, most));
+                        tries.merge(other, 1, Integer::sum);
+                        asked++;
+                        continue;
+                    }
+                    hurry = others.stream().mapToLong(ready).min().orElse(Long.MAX_VALUE);
+                }
+                Call.waitFor(open, Math.min(hurry, open.stream().mapToLong(o -> o.until).min().orElseThrow()) - now);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Unavailable("Stopped while waiting for Gemini");
+        } finally {
+            for (Call c : open) {
+                c.answer.cancel(true);
+                record(c, false, "Not needed any more");
             }
         }
         // Not when another question was answered meanwhile. Then only this one was too hard.
         if (!silent && lastAnswer < begun) silentUntil = System.currentTimeMillis() + SILENCE;
         throw new Unavailable(problem);
+    }
+
+    /** One request that is on its way. */
+    private record Call(String model, CompletableFuture<HttpResponse<String>> answer, long since, long until) {
+        /** True when there is something to look at: an answer, a mistake, or the end of its time. */
+        boolean over() {
+            return answer.isDone() || System.currentTimeMillis() >= until;
+        }
+
+        HttpResponse<String> result() throws IOException {
+            if (!answer.isDone()) {
+                answer.cancel(true);
+                throw new HttpTimeoutException("No complete answer after " + (until - since) / 1000 + " seconds");
+            }
+            try {
+                return answer.join();
+            } catch (CompletionException | CancellationException e) {
+                throw e.getCause() instanceof IOException io ? io : new IOException(e);
+            }
+        }
+
+        static void waitFor(List<Call> open, long millis) throws InterruptedException {
+            try {
+                CompletableFuture.anyOf(open.stream().map(Call::answer).toArray(CompletableFuture[]::new)).get(Math.max(1, millis), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException | ExecutionException e) {
+                // Whoever waits looks at them one by one.
+            }
+        }
+    }
+
+    private Call call(String model, Request request, Duration most) throws Unavailable {
+        byte[] body;
+        try {
+            body = json.writeValueAsBytes(request.to(model));
+        } catch (IOException | Limits.Unreadable | Limits.Busy e) {
+            // It would be the same for every model.
+            log.warn("{}: {}", NOT_DRAWN, e.toString());
+            throw new Unavailable(NOT_DRAWN);
+        }
+        long now = System.currentTimeMillis();
+        return new Call(model, Calls.start(HttpRequest.newBuilder(URI.create(config.baseUrl() + "/v1beta/interactions"))
+                .timeout(most)
+                .header("Content-Type", "application/json")
+                .header("x-goog-api-key", config.apiKey())
+                .header("Api-Revision", "2026-05-20")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build(), LONGEST), now, now + most.toMillis());
     }
 
     /** An answer that cannot be saved is still an answer. It would only have to be paid for again. */
@@ -703,9 +797,14 @@ public class GeminiReader implements AiReader {
         return Orders.add(docs, fileName, orders(result), name(model));
     }
 
-    private void record(String model, boolean ok, String detail) {
-        db.sql("insert into ai_calls (model, ok, detail) values (:m, :ok, :d)")
-                .param("m", model).param("ok", ok).param("d", detail).update();
+    /** Every call counts, and how long it took is there for somebody who wonders why a file was slow. An answer is still an answer when this cannot be saved. */
+    private void record(Call c, boolean ok, String detail) {
+        try {
+            db.sql("insert into ai_calls (model, ok, detail) values (:m, :ok, :d)").param("m", c.model).param("ok", ok)
+                    .param("d", String.format(Locale.ROOT, "%s after %.1f s", detail, (System.currentTimeMillis() - c.since) / 1e3)).update();
+        } catch (DataAccessException e) {
+            log.warn("A call to {} could not be counted", c.model, e);
+        }
     }
 
     private static void pause(long millis) throws Unavailable {

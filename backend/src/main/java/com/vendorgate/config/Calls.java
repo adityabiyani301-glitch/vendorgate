@@ -35,11 +35,17 @@ public final class Calls {
     }
 
     /**
-     * @param most    time for the whole answer
+     * For somebody who has something else to do meanwhile. Whoever does not want the answer any more has to cancel it.
+     *
      * @param longest bytes that are taken at most, so a broken service cannot fill the memory
      */
+    public static CompletableFuture<HttpResponse<String>> start(HttpRequest request, long longest) {
+        return working().sendAsync(request, HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofString(), longest));
+    }
+
+    /** @param most time for the whole answer */
     public static HttpResponse<String> send(HttpRequest request, Duration most, long longest) throws IOException, InterruptedException {
-        CompletableFuture<HttpResponse<String>> answer = working().sendAsync(request, HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofString(), longest));
+        CompletableFuture<HttpResponse<String>> answer = start(request, longest);
         try {
             return answer.get(most.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {

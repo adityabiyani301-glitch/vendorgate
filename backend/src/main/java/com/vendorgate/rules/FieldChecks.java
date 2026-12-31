@@ -135,14 +135,11 @@ final class FieldChecks {
         }
         if (p.foreign()) return;
         String pin = India.pinIn(address), here = India.state(state), box = null;
-        if (pin == null && p.doc(REGISTRATION_FORM) != null) {
-            // Many forms have a box of its own for it.
-            for (Detail d : p.details(p.doc(REGISTRATION_FORM))) {
-                String digits = d.value() == null ? "" : d.value().replaceAll("\\s", "");
-                if (pin != null || !isPinBox(d) || !digits.matches("\\d{1,8}")) continue;
-                pin = digits;
-                box = box(p, d);
-            }
+        // Many forms have a box of its own for it. It counts more than the address, because AI likes to add the number of the certificate there.
+        List<Detail> boxes = p.doc(REGISTRATION_FORM) == null ? List.of() : p.details(p.doc(REGISTRATION_FORM)).stream().filter(d -> isPinBox(d) && digits(d).matches("\\d{1,8}")).toList();
+        if (!boxes.isEmpty() && (pin == null || boxes.size() == 1 && !p.corrected(REGISTRATION_FORM, "address") && !digits(boxes.getFirst()).equals(pin))) {
+            pin = digits(boxes.getFirst());
+            box = box(p, boxes.getFirst());
         }
         if (pin == null) return;
         checked.add("PIN code");
@@ -163,6 +160,10 @@ final class FieldChecks {
     }
 
     private static final Pattern PIN_BOX = Pattern.compile("(?i)\\bpin( ?code)?\\b|postal code|post ?code|\\bzip\\b|पिन");
+
+    private static String digits(Detail d) {
+        return d.value() == null ? "" : d.value().replaceAll("\\s", "");
+    }
 
     static boolean isPinBox(Detail d) {
         return d.whose().equals("VENDOR") && PIN_BOX.matcher(d.label() + " " + (d.english() == null ? "" : d.english())).find();

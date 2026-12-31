@@ -464,6 +464,78 @@ class CaseFlowTest {
         assertThat(codes(wrong)).contains("NEW_BUSINESS", "PHONE_FORMAT");
     }
 
+    /**
+     * What a person has to judge here is not looked at again before the approval: who else is in the same upload, and the
+     * signature. So the site took "New business" for something new, and said "Run again" for ever.
+     */
+    @Test
+    void aNewBusinessWithSomethingElseToJudgeCanBeApproved() throws Exception {
+        Vendor a = TestPacket.unknown(2), b = TestPacket.unknown(3);
+        for (var same : Map.of("accountNumber", a.accountNumber(), "ifsc", a.ifsc(), "bankName", a.bankName()).entrySet()) b = TestPacket.with(b, same.getKey(), same.getValue());
+        UUID first = cases.submit(List.of(new Upload("a.pdf", TestPacket.draw(a, a, a, "")), new Upload("b.pdf", TestPacket.draw(b, b, b, ""))), null, false, null, "Uploader").id();
+        settle(first);
+        List<UUID> both = db.sql("select id from cases where batch_id = (select batch_id from cases where id = :c) order by ref").param("c", first).query(UUID.class).list();
+        both.forEach(this::settle);
+        assertThat(both).hasSize(2).allSatisfy(id -> assertThat(codes(id)).contains("ACCOUNT_SHARED_IN_UPLOAD", "NEW_BUSINESS"));
+        cases.decide(both.getFirst(), true, "Reviewer", "One group of companies", false, true);
+        assertThat(status(both.getFirst())).isEqualTo("APPROVED");
+        // Now one of our vendors has this account, and that is really new.
+        assertThatThrownBy(() -> cases.decide(both.getLast(), true, "Reviewer", "One group of companies", false, true)).hasMessageContaining("records have changed").hasMessageContaining("already belongs to another vendor");
+        cases.rerun(both.getLast(), "Reviewer");
+        settle(both.getLast());
+        cases.decide(both.getLast(), true, "Reviewer", "One group of companies", false, true);
+        assertThat(status(both.getLast())).isEqualTo("APPROVED");
+
+        // A company with the same name is on file, with another PAN and another signature.
+        Vendor v = TestPacket.unknown(0);
+        assertThat(v.legalName()).endsWith("Private Limited");
+        renamed(v.legalName(), null, "C", () -> {
+            UUID id = submitted("signed.pdf", TestPacket.draw(v, v, v, ""));
+            assertThat(codes(id)).contains("SIGNATURE_DIFFERS", "NEW_BUSINESS");
+            cases.decide(id, true, "Reviewer", "Looked it up, it is another company", false, true);
+            assertThat(status(id)).isEqualTo("APPROVED");
+        });
+    }
+
+    /** Two people can have the same name. Then the other one's record and signature say nothing about this business. */
+    @Test
+    void anOwnerWithTheNameOfAnotherOwnerIsSomebodyElse() throws Exception {
+        Vendor who = TestPacket.unknown(3);
+        assertThat(who.pan().charAt(3)).isEqualTo('P');
+        for (String f : List.of("legalName", "accountHolder", "contactName")) who = TestPacket.with(who, f, "Rukmini Samplewala");
+        Vendor v = who;
+        renamed(v.legalName(), "Quite Another Shop", "P", () -> {
+            UUID id = submitted("owner.pdf", TestPacket.draw(v, v, v, ""));
+            assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
+            assertThat(codes(id)).contains("NEW_BUSINESS", "SIGNATURE_NOT_ON_FILE").doesNotContain("SIGNATURE_DIFFERS", "STAMP_DIFFERS");
+            assertThat(db.sql("select summary from cases where id = :c").param("c", id).query(String.class).single()).contains("New business");
+            assertThat(get("/api/cases/" + id + "/original").path("found").asBoolean()).isFalse();
+        });
+        demo.reset();
+        renamed(v.legalName(), v.tradeName(), "P", () -> {
+            UUID id = submitted("owner.pdf", TestPacket.draw(v, v, v, ""));
+            assertThat(get("/api/cases/" + id + "/original").path("matchedBy").asString()).as("the same shop, with another PAN").isEqualTo("name");
+            assertThat(codes(id)).contains("SIGNATURE_DIFFERS");
+        });
+    }
+
+    private interface Step {
+        void run() throws Exception;
+    }
+
+    /** Gives a business in our records, whose signature is on file, another name for a while. */
+    private void renamed(String legal, String trade, String letter, Step step) throws Exception {
+        var old = db.sql("select pan, legal_name, trade_name from applicant_records where pan like '___' || :l || '%' and pan in (select pan from specimens where kind = 'SIGNATURE') order by pan limit 1")
+                .param("l", letter).query().singleRow();
+        String change = "update applicant_records set legal_name = :n, trade_name = :t where pan = :p";
+        db.sql(change).param("n", legal).param("t", trade).param("p", old.get("pan")).update();
+        try {
+            step.run();
+        } finally {
+            db.sql(change).param("n", old.get("legal_name")).param("t", old.get("trade_name")).param("p", old.get("pan")).update();
+        }
+    }
+
     @Test
     void aReviewerCannotApproveWhileSomethingIsMissing() {
         UUID id = submit(Scenario.UNSIGNED, 0);
@@ -526,6 +598,14 @@ class CaseFlowTest {
         assertThat(status(id)).as(codes(id).toString()).isEqualTo("APPROVED");
     }
 
+    private String ref(UUID id) {
+        return db.sql("select ref from cases where id = :c").param("c", id).query(String.class).single();
+    }
+
+    private String onlyMail(UUID id) {
+        return db.sql("select body from emails where case_id = :c").param("c", id).query(String.class).single();
+    }
+
     @Test
     void theSameFileTwiceIsRejectedAndTheSameVendorTwiceIsNotAddedTwice() {
         UUID first = submit(Scenario.UNSIGNED, 2);
@@ -533,6 +613,15 @@ class CaseFlowTest {
         assertThat(status(first)).isEqualTo("PENDING:VENDOR");
         assertThat(codes(second)).contains("DUPLICATE_FILE");
         assertThat(status(second)).isEqualTo("REJECTED");
+        // What has to be corrected was said about the first one.
+        assertThat(onlyMail(second)).contains("You do not need this second registration", ref(first), "still waiting").doesNotContain("sign the form", "apply again", "not able");
+        UUID done = submit(Scenario.CLEAN, 6);
+        assertThat(status(done)).isEqualTo("APPROVED");
+        assertThat(onlyMail(submit(Scenario.CLEAN, 6))).contains(ref(done) + ", and that registration is complete", "nothing more is needed").doesNotContain("working on it", "apply again");
+        // A vendor we have sends only the form again. Nothing has changed, so the other papers are not asked for.
+        UUID known = submitted("form.pdf", TestPacket.pages(World.existing(9), "FORM"));
+        assertThat(codes(known)).contains("ALREADY_ONBOARDED", "MISSING_DOCUMENT");
+        assertThat(onlyMail(known)).contains("already registered with us").doesNotContain("Please send", "apply again");
 
         // Two different files for one vendor, sent at the same moment.
         byte[] a = PacketFactory.build(Scenario.CLEAN, 4), b = PacketFactory.buildCorrected(Scenario.CLEAN, 4);
@@ -903,6 +992,101 @@ class CaseFlowTest {
             next.read("o.pdf", ToPdfTest.textPdf("day two"));
             assertThat(asked).containsExactly("first", "second", "second");
             daily.stop(0);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void times(GeminiReader reader, Map<String, Long> millis) throws ReflectiveOperationException {
+        for (var time : millis.entrySet()) {
+            var field = GeminiReader.class.getDeclaredField(time.getKey());
+            field.setAccessible(true);
+            field.set(reader, time.getValue());
+        }
+    }
+
+    /** Google can be so busy that a model says nothing for a minute, or only after ten seconds that it has no time. Then another one is asked as well. */
+    @Test
+    void aSlowModelIsNotWaitedForAlone() throws Exception {
+        List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Map<String, Integer> millis = new java.util.concurrent.ConcurrentHashMap<>(), status = new java.util.concurrent.ConcurrentHashMap<>();
+        String answer = json.writeValueAsString(Map.of("steps", List.of(Map.of("type", "model_output", "content", List.of(Map.of("type", "text", "text",
+                "{\"documents\":[{\"type\":\"PAN_CARD\",\"page\":1,\"legibility\":\"good\",\"note\":null,\"pan\":\"ABCPK1234L\"}]}"))))));
+        // Says nothing before this other model is asked too.
+        Map<String, String> waitsFor = new java.util.concurrent.ConcurrentHashMap<>();
+        HttpServer server = answering(x -> {
+            String model = json.readTree(x).path("model").asString();
+            asked.add(model);
+            try {
+                for (int i = 0; i < 1500 && waitsFor.containsKey(model) && !asked.contains(waitsFor.get(model)); i++) Thread.sleep(10);
+                Thread.sleep(millis.getOrDefault(model, 0));
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+            return Map.entry(status.getOrDefault(model, 200), answer);
+        });
+        try {
+            db.sql("delete from ai_calls").update();
+            GeminiReader reader = new GeminiReader(new AppProperties("", "", "", 1, 15, 25,
+                    new AppProperties.Ai("test-key", "first", List.of("second"), url(server), 14, 30), null, null), db, json);
+            times(reader, Map.of("slowMillis", 300L, "slowWhenBusyMillis", 100L, "retryPauseMillis", 60_000L));
+            // The first one hangs.
+            waitsFor.put("second", "first");
+            millis.put("first", 15_000);
+            long begun = System.nanoTime();
+            assertThat(reader.read("a.pdf", ToPdfTest.textPdf("slow a")).getFirst().readBy()).isEqualTo("Gemini (second)");
+            assertThat(java.time.Duration.ofNanos(System.nanoTime() - begun).toSeconds()).isLessThan(10);
+            assertThat(asked).containsExactlyInAnyOrder("first", "second");
+            // Both count, because Google has seen both. How long they took is written down.
+            assertThat(db.sql("select string_agg(model || ' ' || ok || ' ' || regexp_replace(detail, '[0-9.]+ s', 'N s'), ', ' order by model) from ai_calls").query(String.class).single())
+                    .isEqualTo("first false Not needed any more after N s, second true HTTP 200 after N s");
+
+            // The first one is slow, but still faster than the other one.
+            asked.clear();
+            waitsFor.clear();
+            waitsFor.put("first", "second");
+            millis.putAll(Map.of("first", 200, "second", 15_000));
+            assertThat(reader.read("b.pdf", ToPdfTest.textPdf("slow b")).getFirst().readBy()).isEqualTo("Gemini (first)");
+            assertThat(asked).containsExactlyInAnyOrder("first", "second");
+
+            // The usual case: a quick answer, and nobody else is asked.
+            asked.clear();
+            waitsFor.clear();
+            millis.clear();
+            times(reader, Map.of("slowMillis", 30_000L));
+            reader.read("c.pdf", ToPdfTest.textPdf("slow c"));
+            assertThat(asked).containsExactly("first");
+
+            // The first one takes long to say that it has no time. The other one is on its way already, and its answer is not lost.
+            asked.clear();
+            times(reader, Map.of("slowMillis", 300L));
+            waitsFor.put("first", "second");
+            millis.put("second", 400);
+            status.put("first", 503);
+            begun = System.nanoTime();
+            assertThat(reader.read("d.pdf", ToPdfTest.textPdf("slow d")).getFirst().readBy()).isEqualTo("Gemini (second)");
+            assertThat(java.time.Duration.ofNanos(System.nanoTime() - begun).toSeconds()).isLessThan(10);
+            assertThat(asked).containsExactlyInAnyOrder("first", "second");
+
+            // Google is busy now. So the next file asks both almost at once.
+            asked.clear();
+            times(reader, Map.of("slowMillis", 30_000L));
+            waitsFor.clear();
+            waitsFor.put("second", "first");
+            status.clear();
+            millis.putAll(Map.of("first", 15_000, "second", 0));
+            begun = System.nanoTime();
+            assertThat(reader.read("e.pdf", ToPdfTest.textPdf("slow e")).getFirst().readBy()).isEqualTo("Gemini (second)");
+            assertThat(java.time.Duration.ofNanos(System.nanoTime() - begun).toSeconds()).isLessThan(10);
+            assertThat(asked).containsExactlyInAnyOrder("first", "second");
+
+            // Half of the day's calls are left for files that nobody has read yet.
+            db.sql("insert into ai_calls (model, ok) select 'second', true from generate_series(1, 7)").update();
+            asked.clear();
+            times(reader, Map.of("slowMillis", 300L));
+            millis.put("first", 1000);
+            assertThat(reader.read("f.pdf", ToPdfTest.textPdf("slow f")).getFirst().readBy()).isEqualTo("Gemini (first)");
+            assertThat(asked).containsExactly("first");
         } finally {
             server.stop(0);
         }

@@ -386,8 +386,10 @@ public class CaseService {
      */
     private Optional<Finding> newInRecords(Packet p, List<Finding> seen) {
         List<String> known = seen.stream().map(CaseService::what).toList();
+        // The marks and the other vendors of the same upload are not looked at again here. Without them it seems that nothing else speaks against a new business.
+        boolean held = !RuleEngine.stops(seen).isEmpty();
         return Stream.concat(FraudCheck.added(rules.fraud(p, reference.fraudList(), Map.of()), seen).stream(),
-                RuleEngine.stops(rules.database(p, reference, List.of())).stream().filter(f -> !known.contains(what(f)))).findFirst();
+                RuleEngine.stops(rules.database(p, reference, List.of())).stream().filter(f -> !known.contains(what(f)) && !(held && RuleEngine.NOTHING_ELSE.contains(f.code())))).findFirst();
     }
 
     private static String what(Finding f) {

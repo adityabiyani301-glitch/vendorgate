@@ -296,6 +296,108 @@ class TwoLooksTest {
         assertThat(asked).isEmpty();
     }
 
+    /** A reader with fixed answers. */
+    private record Fixed(List<DocRead> first, Look second, List<DocRead> third, List<Integer> alone) implements AiReader {
+        @Override
+        public boolean available() {
+            return true;
+        }
+
+        @Override
+        public String name() {
+            return "AI";
+        }
+
+        @Override
+        public List<DocRead> read(String fileName, byte[] pdf) {
+            return first;
+        }
+
+        @Override
+        public Look inspect(String fileName, byte[] pdf, int pages) {
+            return second;
+        }
+
+        @Override
+        public List<DocRead> readAlone(String fileName, byte[] pdf, int page) throws Unavailable {
+            alone.add(page);
+            if (third == null) throw new Unavailable("Gemini did not answer in time");
+            return third.stream().filter(d -> d.page() == page).toList();
+        }
+
+        ReadResult read() throws IOException {
+            return new DocumentReader(this).read(List.of(new InputFile("a.pdf", scan, false)), false);
+        }
+    }
+
+    private static DocRead paper(DocType type, int page, String legibility, Map<String, String> fields) {
+        return new DocRead(type, "a.pdf", page, fields, legibility, null, "AI");
+    }
+
+    private static Detail said(int page, String field, String value) {
+        return new Detail(page, field, null, value, field, "VENDOR", "clear", null);
+    }
+
+    /**
+     * Four pages that were too blurred for anybody. The real AI read nothing on them, but its list had whole companies with
+     * an email address and a bank account, and the letter with the private link went to that address.
+     */
+    @Test
+    void nothingIsMadeUpAboutPagesThatNobodyCanRead() throws IOException {
+        Map<String, String> nothing = Map.of("signed", "no", "language", "English");
+        List<DocRead> blurred = java.util.stream.IntStream.rangeClosed(1, 4).mapToObj(p -> paper(REGISTRATION_FORM, p, "poor", nothing)).toList();
+        Look madeUp = look(said(1, "tradeName", "Froggy Frog Pty Ltd"), said(1, "email", "sales@froggyfrog.example"), said(1, "accountNumber", "987654321"), said(2, "taxNumber", "TX-9081726"), said(3, "accountHolder", "Apex Logistics Inc."),
+                said(4, "contactName", "Jane Smith"), said(4, "email", "jsmith@apex.example"));
+        Fixed ai = new Fixed(blurred, madeUp, List.of(), new ArrayList<>());
+        ReadResult r = ai.read();
+        assertThat(ai.alone).as("there is nothing to ask about").isEmpty();
+        assertThat(r.docs()).hasSize(4).allMatch(d -> d.legibility().equals("unreadable")).allMatch(d -> d.fields().equals(nothing));
+        assertThat(r.looks()).allMatch(l -> l.details().isEmpty());
+        Packet p = new Packet(r, Map.of());
+        assertThat(p.about("email")).as("nobody gets a letter").isNull();
+        assertThat(RuleEngine.stops(RULES.reading(p))).extracting(Finding::title).containsExactly("Vendor registration form is not readable");
+        assertThat(RuleEngine.stops(RULES.completeness(p))).extracting(Finding::code).as("what cannot be read is not called unsigned").doesNotContain("NOT_SIGNED", "FIELDS_NOT_READABLE", "MISSING_FIELDS");
+
+        // One such page takes nothing away from the others, and an empty form is not a blurred one.
+        List<DocRead> mixed = List.of(papers.getFirst(), paper(BANK_PROOF, 4, "poor", Map.of()));
+        assertThat(BothAnswers.readable(look(said(1, "email", "a@b.example"), said(3, "legalName", "On the second page of the form"), said(4, "accountNumber", "987654321")), mixed.stream().map(BothAnswers::judged).toList()).details())
+                .extracting(Detail::page).containsExactly(1, 3);
+        assertThat(BothAnswers.judged(paper(REGISTRATION_FORM, 1, "good", nothing)).legibility()).isEqualTo("good");
+        assertThat(BothAnswers.judged(paper(REGISTRATION_FORM, 1, "poor", Map.of("legalName", "Zyvora Ceramics LLP"))).legibility()).isEqualTo("poor");
+        assertThat(BothAnswers.judged(paper(DocType.OTHER, 1, "poor", Map.of())).legibility()).as("a photo of something else").isEqualTo("poor");
+    }
+
+    /** The first look was not certain and left it out. That the list agrees with itself proves nothing. */
+    @Test
+    void whatOnlyTheListHasNeedsAThirdLook() throws IOException {
+        Map<String, String> without = new LinkedHashMap<>(papers.getFirst().fields());
+        String email = without.remove("email");
+        without.remove("accountNumber");
+        List<DocRead> first = new ArrayList<>(papers);
+        first.set(0, paper(REGISTRATION_FORM, 1, "poor", without));
+        List<Detail> all = new ArrayList<>(TestPacket.sameAgain("a.pdf", papers).details());
+        all.add(said(1, "email", email));
+        Look list = look(all.toArray(Detail[]::new));
+
+        Fixed same = new Fixed(first, list, List.of(papers.getFirst()), new ArrayList<>());
+        ReadResult r = same.read();
+        assertThat(same.alone).as("one question for both").containsExactly(1);
+        assertThat(account(r.docs(), REGISTRATION_FORM)).isEqualTo(ON_THE_FORM);
+        assertThat(r.docs().getFirst().get("email")).isEqualTo(email);
+        assertThat(found(r)).doesNotContainKeys(Readings.UNCONFIRMED, "READ_TWO_WAYS");
+
+        // It is not certain either, so a person looks at the number, and no letter goes to an address that may be wrong.
+        r = new Fixed(first, list, List.of(first.getFirst()), new ArrayList<>()).read();
+        assertThat(account(r.docs(), REGISTRATION_FORM)).isEqualTo(ON_THE_FORM);
+        assertThat(found(r)).containsEntry(Readings.UNCONFIRMED, Outcome.REVIEW);
+        assertThat(r.docs().getFirst().get("email")).isNull();
+
+        // Without a third look the address stays, because the letter is all that the vendor gets.
+        r = new Fixed(first, list, null, new ArrayList<>()).read();
+        assertThat(r.docs().getFirst().get("email")).isEqualTo(email);
+        assertThat(found(r)).containsEntry(Readings.UNCONFIRMED, Outcome.REVIEW);
+    }
+
     private static Look look(Detail... details) {
         return new Look("a.pdf", List.of(details), List.of(), "AI");
     }

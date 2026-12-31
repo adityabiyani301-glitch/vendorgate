@@ -188,7 +188,7 @@ public class ToPdfTest {
     @Test
     void otherFilesAreRefusedWithAReason() throws Exception {
         assertThatThrownBy(() -> ToPdf.kind("hello there".getBytes())).hasMessageContaining("is not a PDF file");
-        assertThatThrownBy(() -> ToPdf.kind(new byte[0])).hasMessageContaining("is not a PDF file");
+        assertThatThrownBy(() -> ToPdf.kind(new byte[0])).hasMessageContaining("is empty").hasMessageContaining("is not a PDF file");
         assertThatThrownBy(() -> ToPdf.kind(new byte[] {(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, 1})).hasMessageContaining(".docx");
         byte[] jpg = picture("jpg", 300, 300), png = picture("png", 300, 300);
         assertThatThrownBy(() -> ToPdf.convert(Arrays.copyOf(jpg, 30), Kind.JPEG, 15)).hasMessageContaining("damaged");

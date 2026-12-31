@@ -733,7 +733,7 @@ public class RuleEngine {
         // Nothing here proves a business that the registers do not know.
         boolean onlyThis = before.isEmpty() && name == null;
         if (foreign && !confirmedAbroad && onlyThis) {
-            out.add(finding("FOREIGN_NOT_CONFIRMED", Group.DATABASE, Outcome.REVIEW, "A person has to confirm this foreign business",
+            out.add(finding(FOREIGN_NOT_CONFIRMED, Group.DATABASE, Outcome.REVIEW, "A person has to confirm this foreign business",
                     "The registers do not have this tax number and bank account. Check both in " + p.country() + " before you approve.", null, ev("Tax number", p.get(REGISTRATION_FORM, "taxNumber")),
                     ev("Account", account), ev("Bank code", p.get(REGISTRATION_FORM, "bankCode"))));
         }
@@ -768,7 +768,9 @@ public class RuleEngine {
     }
 
     /** A business that neither our own records nor the tax register nor the banks know. */
-    public static final String NEW_BUSINESS = "NEW_BUSINESS";
+    public static final String NEW_BUSINESS = "NEW_BUSINESS", FOREIGN_NOT_CONFIRMED = "FOREIGN_NOT_CONFIRMED";
+    /** These hold a case only when nothing else does. A person who looks at it for another reason learns nothing new from them. */
+    public static final Set<String> NOTHING_ELSE = Set.of(NEW_BUSINESS, FOREIGN_NOT_CONFIRMED);
 
     /** False when any record knows it, and also when there is no usable number to look it up with. */
     private static boolean nobodyKnows(ReferenceData ref, String pan, String gstin, String account, String ifsc) {

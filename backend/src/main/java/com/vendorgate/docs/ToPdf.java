@@ -63,6 +63,7 @@ public final class ToPdf {
 
     /** Looks at the content, because the name of a file can be wrong. */
     public static Kind kind(byte[] b) throws Refused {
+        if (b.length == 0) throw new Refused("is empty, so it is not a PDF file. Please save or download it again");
         if (starts(b, '%', 'P', 'D', 'F')) return Kind.PDF;
         if (starts(b, 0xFF, 0xD8, 0xFF)) return Kind.JPEG;
         if (starts(b, 0x89, 'P', 'N', 'G')) return Kind.PNG;

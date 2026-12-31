@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Loader } from 'lucide-react'
 import { call, useLoad, type Status } from '../api'
-import { DropZone, ErrorNote, Logo, sizeProblem, StatusIcon, ThemeButton } from '../ui'
+import { DropZone, ErrorNote, inOneGo, Logo, StatusIcon, ThemeButton } from '../ui'
 
 interface Info { ref: string; vendorName: string | null; status: Status; needed: string[] }
 
@@ -25,13 +25,9 @@ export default function Respond() {
     return () => clearInterval(timer)
   }, [waiting, token])
   const send = async (files: File[]) => {
-    const tooLarge = sizeProblem(files)
-    if (tooLarge) return setProblem(tooLarge)
     setBusy(true)
     setProblem(null)
-    const body = new FormData()
-    files.forEach((f) => body.append('files', f))
-    try { await call(`/api/respond/${token}`, { method: 'POST', body }); setSent(true); reload() } catch (e) { setProblem((e as Error).message) }
+    try { await call(`/api/respond/${token}`, { method: 'POST', body: await inOneGo(files) }); setSent(true); reload() } catch (e) { setProblem((e as Error).message) }
     setBusy(false)
   }
   return (
