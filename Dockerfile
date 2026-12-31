@@ -25,8 +25,10 @@ WORKDIR /home/app
 COPY --from=build /app/backend/target/app/ ./
 # Sized for a free server with 512 MB of memory. On its one processor Java would answer all visitors one after the other. With
 # four at a time, a long answer such as a report does not hold up the health check. Render restarts an app that misses it.
+# The sweeper setting is for the first minutes after a start. Java would clean its whole memory each time it has compiled some
+# more of the program, and everybody has to wait for that. All of the program needs less than half of the room for it.
 ENV WORKERS=1
-ENV JAVA_TOOL_OPTIONS="-Djdk.virtualThreadScheduler.parallelism=4 -Xmx230m -Xss512k -XX:+UseSerialGC -XX:MaxMetaspaceSize=130m -XX:ReservedCodeCacheSize=48m -XX:TieredStopAtLevel=1 -Djava.awt.headless=true"
+ENV JAVA_TOOL_OPTIONS="-Djdk.virtualThreadScheduler.parallelism=4 -Xmx230m -Xss512k -XX:+UseSerialGC -XX:MaxMetaspaceSize=130m -XX:ReservedCodeCacheSize=48m -XX:SweeperThreshold=100 -XX:TieredStopAtLevel=1 -Djava.awt.headless=true"
 # Otherwise memory that is free again can stay spread over many places and count as used.
 ENV MALLOC_ARENA_MAX=2
 
