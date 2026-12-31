@@ -552,6 +552,53 @@ class HardTimesTest {
         assertThat(db.sql("select count(*) from cases").query(Long.class).single()).isZero();
     }
 
+    /** Like Neon, which says in this setting how much fits into its database. Only for the transaction that it is called in. */
+    private void roomFor(String most) {
+        db.sql("select set_config('neon.max_cluster_size', :m, true)").param("m", most).query(String.class).single();
+    }
+
+    /** A free online database takes 1 GB and then refuses everything. So new files stop a little earlier, and people can finish what is there. */
+    @Test
+    void newFilesAreRefusedBeforeTheDatabaseIsFull() {
+        Vendor v = TestPacket.unknown(13);
+        UUID id = submitted("a.pdf", TestPacket.draw(v, v, v, ""));
+        byte[] pdf = PacketFactory.build(Scenario.CLEAN, 4);
+        List<Upload> file = List.of(new Upload("b.pdf", pdf));
+        tx.executeWithoutResult(t -> {
+            roomFor("1MB");
+            assertThatThrownBy(() -> cases.submit(file, null, false, null, "Test")).isInstanceOf(Problem.class).hasMessageContaining("almost full");
+            assertThatThrownBy(() -> cases.resubmit(id, file, "Uploader")).isInstanceOf(Problem.class).hasMessageContaining("almost full");
+            assertThatThrownBy(() -> intake.add(UUID.randomUUID(), file, null, false)).isInstanceOf(Problem.class).hasMessageContaining("almost full");
+            for (String url : List.of("/api/cases", "/api/uploads/" + UUID.randomUUID() + "/files")) {
+                assertThat(web.post().uri(url).multipart().file(new MockMultipartFile("files", "b.pdf", "application/pdf", pdf))).as(url).hasStatus(507).bodyText().contains("almost full");
+            }
+            cases.decide(id, true, "Rita", "Checked", false, true);
+        });
+        assertThat(status(id)).isEqualTo("APPROVED");
+        assertThat(db.sql("select count(*) from cases").query(Long.class).single()).isEqualTo(1);
+        // Enough room, no end at all, or something that nobody understands
+        for (String most : List.of("100GB", "900 TB", "-1", "0", "1024", "a lot", "")) {
+            tx.executeWithoutResult(t -> {
+                roomFor(most);
+                assertThat(intake.add(UUID.randomUUID(), file, null, false)).as(most).isEmpty();
+            });
+        }
+    }
+
+    /** Somebody who sends a file then hears what is wrong, and nothing is saved in part. */
+    @Test
+    void aFullDatabaseIsSaidInWords() {
+        db.sql("create or replace function no_room() returns trigger language plpgsql as $$ begin raise exception 'could not extend file' using errcode = 'disk_full'; end $$").update();
+        db.sql("create trigger no_room before insert on case_files for each row execute function no_room()").update();
+        try {
+            assertThat(web.post().uri("/api/cases").multipart().file(new MockMultipartFile("files", "a.pdf", "application/pdf", PacketFactory.build(Scenario.CLEAN, 4))))
+                    .hasStatus(507).bodyText().contains("almost full");
+        } finally {
+            db.sql("drop trigger no_room on case_files").update();
+        }
+        assertThat(db.sql("select count(*) from cases").query(Long.class).single()).isZero();
+    }
+
     // ----------------------------------------------------------------- requests
 
     private int post(String url, String body) {

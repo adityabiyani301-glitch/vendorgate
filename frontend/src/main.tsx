@@ -21,7 +21,7 @@ import './styles.css'
  * Returns true while the server takes long to answer even this, so it is asleep or very busy.
  */
 function useFreshSite() {
-  const { data, late } = useLoad<{ started: string }>('/api/version', () => 10000)
+  const { data, late } = useLoad<{ started: string }>('/api/version', () => 10000, true)
   const first = useRef<string | null>(null)
   const { pathname } = useLocation()
   useEffect(() => {

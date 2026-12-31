@@ -23,9 +23,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -64,7 +64,7 @@ public class Intake {
     private final CaseService cases;
     private final Pipeline pipeline;
     private final DocumentReader reader;
-    private final ExecutorService workers;
+    private final ThreadPoolExecutor workers;
 
     public Intake(JdbcClient db, TransactionTemplate tx, JsonMapper json, CaseService cases, Pipeline pipeline, DocumentReader reader, AppProperties props) {
         this.db = db;
@@ -73,8 +73,8 @@ public class Intake {
         this.cases = cases;
         this.pipeline = pipeline;
         this.reader = reader;
-        int n = Math.max(props.workers(), Math.min(6, Runtime.getRuntime().availableProcessors() / 2));
-        this.workers = Executors.newFixedThreadPool(Math.max(1, n), Thread.ofPlatform().name("sorting-", 1).factory());
+        int n = Math.max(1, Math.max(props.workers(), Math.min(6, Runtime.getRuntime().availableProcessors() / 2)));
+        this.workers = new ThreadPoolExecutor(n, n, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), Thread.ofPlatform().name("sorting-", 1).factory());
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -113,6 +113,7 @@ public class Intake {
         if (files.size() + db.sql("select count(*) from upload_files where upload_id = :id").param("id", upload).query(Long.class).single() > MOST_FILES) {
             throw new Problem(400, "One upload can have up to " + MOST_FILES + " files. Send the rest as another upload");
         }
+        cases.requireRoom();
         List<Refused> refused = new ArrayList<>();
         for (int i = 0; i < files.size(); i++) {
             Upload f = files.get(i);
@@ -169,6 +170,11 @@ public class Intake {
             log.error("Upload {} could not be sorted", upload, e);
             later(upload);
         }
+    }
+
+    /** True while files are read and sorted, or wait for their turn or for the database. */
+    boolean busy() {
+        return workers.getActiveCount() > 0 || !workers.getQueue().isEmpty() || !waiting.isEmpty();
     }
 
     /** Uploads that stopped because the database was gone, and how often. */

@@ -2,6 +2,7 @@ package com.vendorgate.cases;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.sun.net.httpserver.HttpServer;
 import com.vendorgate.TestDb;
 import com.vendorgate.cases.CaseService.Upload;
 import com.vendorgate.docs.AiReader;
@@ -11,11 +12,16 @@ import com.vendorgate.model.Model.Look;
 import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.Scenario;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -91,8 +97,15 @@ class SleepingDatabaseTest {
     @Autowired Pipeline pipeline;
     @Autowired Intake intake;
     @Autowired Reminders reminders;
+    @Autowired Awake awake;
     @Autowired JdbcClient db;
+    @Autowired DemoData demo;
     @Autowired ScheduledAnnotationBeanPostProcessor scheduled;
+
+    @BeforeEach
+    void startClean() {
+        demo.reset();
+    }
 
     private static int queries(Runnable work) {
         int before = queries.get();
@@ -125,11 +138,52 @@ class SleepingDatabaseTest {
     @Test
     void whatElseRunsByItselfAsksNothingWhenNothingWaits() {
         assertThat(scheduled.getScheduledTasks()).as("a new one needs a check here").extracting(t -> t.toString().replaceAll(".*\\.(\\w+\\.\\w+)$", "$1"))
-                .containsExactlyInAnyOrder("Sheets.catchUp", "Pipeline.goOn", "Intake.goOn", "Reminders.check");
+                .containsExactlyInAnyOrder("Sheets.catchUp", "Pipeline.goOn", "Intake.goOn", "Reminders.check", "Awake.stay");
         assertThat(queries(pipeline::goOn)).isZero();
         assertThat(queries(intake::goOn)).isZero();
+        assertThat(queries(awake::stay)).isZero();
         // Online it looks every half an hour, and the database can sleep in between.
         reminders.check();
         assertThat(queries(reminders::check)).isZero();
+    }
+
+    /** The server itself falls asleep as well, after 15 minutes without a visitor. */
+    @Test
+    void theServerOpensItsOwnWebsiteOnlyWhileItHasWork() throws Exception {
+        List<String> opened = new CopyOnWriteArrayList<>();
+        HttpServer site = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        site.createContext("/", x -> {
+            opened.add(x.getRequestURI().toString());
+            x.sendResponseHeaders(200, -1);
+            x.close();
+        });
+        site.start();
+        String address = "http://localhost:" + site.getAddress().getPort();
+        try {
+            Awake here = new Awake(pipeline, intake, address);
+            here.stay();
+            assertThat(opened).as("nothing to do").isEmpty();
+
+            // With a pause at each step, so there is time to look.
+            cases.submit(List.of(new Upload("a.pdf", PDF)), null, false, null, "Test", true);
+            assertThat(pipeline.busy()).isTrue();
+            here.stay();
+            assertThat(opened).as("while a case is checked").containsExactly("/api/version");
+            new Awake(pipeline, intake, "").stay(); // on your own computer
+            TestDb.waitFor("the run", 60, () -> !pipeline.busy());
+
+            UUID upload = UUID.randomUUID();
+            intake.add(upload, List.of(new Upload("b.pdf", PDF), new Upload("c.pdf", PacketFactory.build(Scenario.CLEAN, 5))), null, false);
+            assertThat(intake.busy()).as("before the last part has arrived").isFalse();
+            intake.start(upload);
+            assertThat(intake.busy() || pipeline.busy()).as("while files are sorted").isTrue();
+            TestDb.waitFor("the upload", 60, () -> !intake.busy() && !pipeline.busy());
+            here.stay();
+            assertThat(opened).as("all done").hasSize(1);
+        } finally {
+            site.stop(0);
+        }
+        // Nobody answers. Then there is one line in the log, and nothing else.
+        new Awake(() -> true, address).stay();
     }
 }

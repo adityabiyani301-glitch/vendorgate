@@ -84,6 +84,10 @@ public final class WebSupport {
                 log.warn("The database cannot be reached: {}", e.toString());
                 return later("The database cannot be reached at the moment. Try again in a minute");
             }
+            if (DatabaseConfig.full(e)) {
+                log.error("The database is full", e);
+                return answer(507, DatabaseConfig.FULL);
+            }
             log.error("Unexpected error", e);
             return answer(500, "Something went wrong on our side. Try again");
         }

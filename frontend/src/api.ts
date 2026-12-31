@@ -199,10 +199,32 @@ export const post = <T = unknown>(url: string, body: unknown) =>
   call<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
 /**
+ * A forgotten tab would keep the online database awake for days, and that has only so many free hours a month. So a page
+ * rests while it is hidden, or when nobody has touched it for half an hour, and goes on as soon as somebody is back.
+ */
+let touched = Date.now()
+const BACK = 'somebody-is-back'
+const leftAlone = () => Date.now() - touched > 30 * 60 * 1000
+const touch = () => {
+  const back = leftAlone()
+  touched = Date.now()
+  if (back) window.dispatchEvent(new Event(BACK))
+}
+for (const sign of ['pointerdown', 'keydown', 'wheel', 'touchmove']) window.addEventListener(sign, touch, { capture: true, passive: true })
+// The browser also reports a move when only the page moves under a mouse that lies still.
+window.addEventListener('pointermove', (e) => (e.movementX || e.movementY) && touch(), { capture: true, passive: true })
+document.addEventListener('visibilitychange', () => document.hidden || touch())
+
+/** Pages ask more often than this while they show work that is going on. They follow it to its end. */
+const NOTHING_GOES_ON = 4000
+
+/**
  * Loads data and, while `every` returns a number, loads it again after that many milliseconds. While the server starts or is
  * busy, it asks until there is an answer. `late` is true when one takes so long that a visitor begins to wonder.
+ *
+ * @param light for a request that the database has nothing to do with. It goes on while nobody touches the page
  */
-export function useLoad<T>(url: string | null, every?: (data: T) => number | null) {
+export function useLoad<T>(url: string | null, every?: (data: T) => number | null, light = false) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [late, setLate] = useState(false)
@@ -231,21 +253,22 @@ export function useLoad<T>(url: string | null, every?: (data: T) => number | nul
       }
       window.clearTimeout(patience)
       setLate(false)
-      if (wait) timer = window.setTimeout(() => (document.hidden ? (resting = true) : load()), wait)
+      if (wait) timer = window.setTimeout(() => (document.hidden || (!light && wait >= NOTHING_GOES_ON && leftAlone()) ? (resting = true) : load()), wait)
     }
-    // A forgotten tab would keep the online database awake for days. It rests until somebody looks at it again.
     const wake = () => {
       if (document.hidden || !resting) return
       resting = false
       load()
     }
     document.addEventListener('visibilitychange', wake)
+    window.addEventListener(BACK, wake)
     load()
     return () => {
       stopped = true
       window.clearTimeout(timer)
       window.clearTimeout(patience)
       document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener(BACK, wake)
     }
   }, [url, turn])
 

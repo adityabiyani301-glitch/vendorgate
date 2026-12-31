@@ -1,6 +1,7 @@
 package com.vendorgate.cases;
 
 import com.vendorgate.config.AppProperties;
+import com.vendorgate.config.DatabaseConfig;
 import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.Hashes;
 import com.vendorgate.docs.Kept;
@@ -32,6 +33,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -41,6 +45,8 @@ import tools.jackson.databind.json.JsonMapper;
 /** Everything a person can do with a case: submit, resubmit, correct, decide. */
 @Service
 public class CaseService {
+    private static final Logger log = LoggerFactory.getLogger(CaseService.class);
+
     public record Upload(String name, byte[] content) {}
 
     public record Accepted(UUID id, String ref, String fileName) {}
@@ -198,8 +204,24 @@ public class CaseService {
         }
     }
 
+    /**
+     * A free online database that is full refuses everything, also a decision and an email. So new files are refused a
+     * little earlier, and the rest goes on working. Neon says how much fits into it, and on your own computer nobody does.
+     */
+    void requireRoom() {
+        try {
+            if (db.sql("""
+                    select coalesce(case when most ~ '^[1-9][0-9]* ?[MGT]B$' then pg_database_size(current_database()) > 0.9 * pg_size_bytes(most) end, false)
+                    from (select current_setting('neon.max_cluster_size', true) as most) neon""").query(Boolean.class).single()) throw new Problem(507, DatabaseConfig.FULL);
+        } catch (DataAccessException e) {
+            if (DatabaseConfig.gone(e)) throw e;
+            log.warn("It is not known how full the database is: {}", e.toString());
+        }
+    }
+
     private List<Checked> checkAll(List<Upload> files) {
         if (files.isEmpty()) throw new Problem(400, "Choose at least one file");
+        requireRoom();
         return files.stream().map(this::check).toList();
     }
 

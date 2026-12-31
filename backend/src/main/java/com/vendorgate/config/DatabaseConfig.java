@@ -49,6 +49,14 @@ public class DatabaseConfig {
         return any(e, s -> s instanceof SQLTransientConnectionException || state(s).startsWith("08") || state(s).startsWith("57P"));
     }
 
+    /** For somebody who sends files, and that can also be a vendor. */
+    public static final String FULL = "Our database is almost full, so it cannot take new files at the moment";
+
+    /** True when nothing more fits into the database, or on the disk that it is on. */
+    public static boolean full(Throwable e) {
+        return any(e, s -> state(s).equals("53100"));
+    }
+
     /** True for text that a database cannot hold, such as a zero character in the middle of a word. */
     public static boolean badLetters(Throwable e) {
         return any(e, s -> state(s).equals("22021") || state(s).equals("22P05"));

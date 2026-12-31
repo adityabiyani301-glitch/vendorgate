@@ -246,6 +246,11 @@ public class Pipeline {
         return lastFinished;
     }
 
+    /** True while a case is checked, or waits for its turn or for the database. */
+    boolean busy() {
+        return !active.isEmpty() || !waiting.isEmpty();
+    }
+
     public void submit(UUID runId) {
         if (!active.add(runId)) return;
         try {

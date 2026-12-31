@@ -148,7 +148,8 @@ When a case needs a person, its page has the button **Investigate this case**. A
 - AI can misread bad handwriting or put a typing mistake right without saying so. An account number, bank code, PAN or tax number on a picture only counts when two looks agree on it. Where they differ, or one of them fails, AI looks at that page once more. If that does not settle it, a person has to.
 - The place of a box comes from the text of a PDF and is exact. On photos and scans AI estimates it, so a box can sit a little beside the word.
 - There is no login. Anyone with the address can use the app, so use it only with made-up data. Pages that AI reads and the values of an investigation go to Google.
-- On the free plan of Render the app falls asleep after 15 minutes without a visitor, and the next one waits about a minute. While it sleeps, no reminders and no copies of emails go out. What was waiting follows when it is awake again.
+- On the free plan of Render the app falls asleep after 15 minutes without a visitor, and the next one waits about a minute. While it sleeps, no reminders and no copies of emails go out. What was waiting follows when it is awake again. It stays awake while it still has files to check.
+- A free database at Neon holds 1 GB and can be awake for 400 hours a month. When it is almost full, the app takes no new files and says so, and everything else goes on working. "Reset demo data" makes room again. A page that nobody has touched for half an hour stops asking for news, so that the database can sleep.
 - "Reset demo data" on the page **About** clears everything, including the audit trail and what you added to the fraud list. It exists for rehearsing demos.
 
 ## Folders
