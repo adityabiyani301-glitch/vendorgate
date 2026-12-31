@@ -6,6 +6,7 @@ import static com.vendorgate.model.Model.DocType.PAN_CARD;
 import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
 import static com.vendorgate.model.Model.DocType.TAX_DOCUMENT;
 
+import com.vendorgate.docs.BothAnswers;
 import com.vendorgate.model.Model.Detail;
 import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.DocType;
@@ -104,6 +105,14 @@ public final class Packet {
         return has(type) && (typed(type) || !"unreadable".equals(byType.get(type).legibility()));
     }
 
+    /**
+     * True when nobody can read this paper and nothing was copied from it. What AI still says about it, such as the country,
+     * is a guess. That is good enough to ask for the right papers, but it is not a detail of this one.
+     */
+    public static boolean guessed(DocRead d) {
+        return "unreadable".equals(d.legibility()) && BothAnswers.nothingRead(d);
+    }
+
     /** True when a person has typed in what is on this document. With a newer copy from the vendor these values are dropped. */
     public boolean typed(DocType type) {
         return manuallyRead || overrides.keySet().stream().anyMatch(k -> k.startsWith(type.name() + "."));
@@ -159,7 +168,7 @@ public final class Packet {
         String c = written(REGISTRATION_FORM, "country");
         if (c == null) c = written(TAX_DOCUMENT, "country");
         String state = written(REGISTRATION_FORM, "state");
-        if (c == null && (state == null || TaxIds.STATES.values().stream().noneMatch(state::equalsIgnoreCase))) c = any("country");
+        if (c == null && (state == null || TaxIds.STATES.values().stream().noneMatch(state::equalsIgnoreCase))) c = any("country", true);
         return TaxIds.country(c);
     }
 
@@ -173,12 +182,13 @@ public final class Packet {
 
     /** What the submission says about the vendor: the form, or any other document while there is no form. */
     public String about(String field) {
-        return has(REGISTRATION_FORM) ? get(REGISTRATION_FORM, field) : any(field);
+        return has(REGISTRATION_FORM) ? get(REGISTRATION_FORM, field) : any(field, false);
     }
 
-    private String any(String field) {
-        for (DocType t : DocType.values()) if (written(t, field) != null) return written(t, field);
-        return others.stream().map(d -> d.get(field)).filter(v -> v != null && !placeholder(v)).findFirst().orElse(null);
+    /** @param guesses also what was only guessed about a paper that nobody can read */
+    private String any(String field, boolean guesses) {
+        for (DocType t : DocType.values()) if (written(t, field) != null && (guesses || typed(t) || !guessed(byType.get(t)))) return written(t, field);
+        return others.stream().filter(d -> guesses || !guessed(d)).map(d -> d.get(field)).filter(v -> v != null && !placeholder(v)).findFirst().orElse(null);
     }
 
     private static final List<String> TICKS = List.of("signed", "stamped", "declaration", "msme", "requestType", "language", "legibility");

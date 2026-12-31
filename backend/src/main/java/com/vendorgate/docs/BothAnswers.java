@@ -49,9 +49,13 @@ public final class BothAnswers {
      * a whole paper, with a name, an email address and a bank account. So the vendor is asked for a better copy.
      */
     static DocRead judged(DocRead d) {
-        boolean nothing = COPIED.stream().allMatch(f -> f.equals("date") || d.get(f) == null);
-        return nothing && "poor".equals(d.legibility()) && (d.type() != DocType.OTHER || d.note() == null || d.note().isBlank() || NOTHING_SEEN.matcher(d.note()).find())
+        return nothingRead(d) && "poor".equals(d.legibility()) && (d.type() != DocType.OTHER || d.note() == null || d.note().isBlank() || NOTHING_SEEN.matcher(d.note()).find())
                 ? new DocRead(d.type(), d.fileName(), d.page(), d.fields(), "unreadable", d.note(), d.readBy()) : d;
+    }
+
+    /** True when nothing was copied from this paper. AI can still say something about it, such as the country or a date. */
+    public static boolean nothingRead(DocRead d) {
+        return COPIED.stream().allMatch(f -> f.equals("date") || d.get(f) == null);
     }
 
     /** @param docs what the first answer found in this file */

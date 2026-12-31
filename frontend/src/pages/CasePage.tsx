@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import {
   AlertTriangle, Check, Circle, CircleCheck, CircleMinus, CircleX, Database, Download, Info, Loader, Pencil, RotateCw, ScanSearch, Split,
 } from 'lucide-react'
-import { call, duration, post, seconds, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Run, type Sheet, type Stage } from '../api'
+import { call, duration, post, save, seconds, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Run, type Sheet, type Stage } from '../api'
 import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sendMore, StatusBadge, useReviewer, vendorMail, WaitingFor } from '../ui'
 import { AllDetails, Counts } from './AllDetails'
 import { FraudMatch, listed } from './FraudMatch'
@@ -25,6 +25,8 @@ export default function CasePage() {
   const tabs = useRef<HTMLDivElement>(null), actions = useRef<HTMLDivElement>(null)
   // A detail that was clicked under "Checks", to be shown on its page.
   const [place, setPlace] = useState<Place | null>(null)
+  const [preparing, setPreparing] = useState(false)
+  const [noReport, setNoReport] = useState<string | null>(null)
   // How often "Review this case" was pressed
   const [reviews, setReviews] = useState(0)
   useEffect(() => {
@@ -53,6 +55,12 @@ export default function CasePage() {
   const show = (t: (typeof TABS)[number]) => { setTab(t); setPlace(null) }
   const onPage = (p: Place | null) => { setTab('All details'); setPlace(p); requestAnimationFrame(() => jump(tabs.current)) }
   const review = () => { show('Checks'); setReviews((n) => n + 1) }
+  const report = async () => {
+    setPreparing(true)
+    setNoReport(null)
+    try { await save(`/api/cases/${c.id}/report.pdf`, `${c.ref}-report.pdf`) } catch (e) { setNoReport((e as Error).message) }
+    setPreparing(false)
+  }
 
   return (
     <>
@@ -63,11 +71,12 @@ export default function CasePage() {
           <p className="says"><StatusBadge status={c.status} owner={c.owner} />{c.status !== 'PROCESSING' && <FraudBadge c={c} />}<span>{c.summary}</span></p>
         </div>
         <div className="row">
-          <a className="button" href={`/api/cases/${c.id}/report.pdf`}>Download report</a>
+          <button disabled={preparing} onClick={report}>{preparing ? 'Preparing report' : 'Download report'}</button>
           {open && <button className="primary" onClick={review}>Review this case</button>}
         </div>
       </header>
       {error && <ErrorNote>{error} This page goes on by itself as soon as there is an answer.</ErrorNote>}
+      {noReport && <ErrorNote>The report was not made. {noReport}</ErrorNote>}
       {c.status !== 'PROCESSING' && <Standing c={c} reload={reload} />}
 
       {sorted && (
@@ -89,7 +98,7 @@ export default function CasePage() {
               <Shared key={`shared ${run.id}`} id={c.id} run={run.id} />
               {/* What an approval does not wait for, but a person may want to know. */}
               {notes.length > 0 && <details className="more" open={held.length === 0 && matches.length === 0}><summary>{notes.length} note{notes.length === 1 ? '' : 's'}</summary><Lines list={notes} /></details>}
-              {(passed.length > 0 || sheet.data?.docs) && (
+              {(passed.length > 0 || fine > 0) && (
                 <details className="more"><summary>{fine > 0 ? `${fine} ${held.length > 0 ? 'other ' : ''}detail${fine === 1 ? '' : 's'} had no problem` : `${passed.length} check${passed.length === 1 ? '' : 's'} passed`}</summary>
                   <Lines list={passed} />
                   {sheet.data?.docs && sheet.data.docs.length > 0 && <div className="row"><Counts sheet={sheet.data} /><button onClick={() => onPage(null)}><ScanSearch size={16} aria-hidden />Show every detail on the page</button></div>}
@@ -107,7 +116,7 @@ export default function CasePage() {
         : <Compare key={`compare ${run.id}`} c={c} editing={editing && open} setEditing={setEditing} canEdit={open} onDone={() => { setEditing(false); reload() }} />)}
       {tab === 'Emails' && <Emails c={c} />}
       {tab === 'Audit trail' && (
-        <section className="scroll"><table className="stack"><thead><tr><th>Time</th><th>Who</th><th>What</th><th>Detail</th></tr></thead>
+        <section className="scroll"><table className="stack trail"><thead><tr><th>Time</th><th>Who</th><th>What</th><th>Detail</th></tr></thead>
           <tbody>{c.audit.map((a) => <tr key={a.id}><td className="nowrap">{new Date(a.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td><td data-label="Who">{a.actor}</td>
             <td data-label="What">{sentence(a.action)}</td><td>{a.detail}</td></tr>)}</tbody></table></section>)}
     </>
@@ -288,7 +297,7 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
       <section className="card pad">
         <form className="toolbar" onSubmit={(e) => { e.preventDefault(); fetchOriginal() }}>
           <button className="primary" disabled={fetching}><Database size={16} aria-hidden />{fetching ? 'Fetching' : original ? 'Fetch again' : 'Fetch original details'}</button>
-          <input className="lookup" value={lookUp} onChange={(e) => setLookUp(e.target.value)} placeholder="Optional: PAN, GSTIN, tax number or name" aria-label="Look up another vendor" />
+          <input className="lookup" value={lookUp} onChange={(e) => setLookUp(e.target.value)} placeholder="Optional: PAN, GSTIN or name" aria-label="Look up another vendor" />
           {original && <button type="button" onClick={() => setOriginal(null)}>Hide</button>}
           {!editing && <label className="tick"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} />Only show differences</label>}
           <span className="grow" />
@@ -320,17 +329,17 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
         ) : (
           <>
             {rows.length === 0 ? <p className="soft">No differences.</p> : (
-              <div className="scroll"><table className="diff">
+              <div className="scroll"><table className="diff stack">
                 <thead><tr><th>Detail</th><th>Form from the vendor</th>{original?.found && <th>Original details</th>}<th>Other documents</th></tr></thead>
                 <tbody>{rows.map((r) => (
                   <tr key={r.field}>
                     <th scope="row">{r.label}</th>
-                    <td><span className={state(r.field) === 'DIFFERENT' ? 'mark changed' : state(r.field) === 'MISSING' ? 'mark missing' : ''}>{marks?.[r.field] ? 'yes' : r.form ?? r.taken?.value ?? <i>{noForm ? 'No form' : c.blurredForm ? 'Not readable' : 'Blank'}</i>}</span>
+                    <td data-label="Form from the vendor"><span className={state(r.field) === 'DIFFERENT' ? 'mark changed' : state(r.field) === 'MISSING' ? 'mark missing' : ''}>{marks?.[r.field] ? 'yes' : r.form ?? r.taken?.value ?? <i>{noForm ? 'No form' : c.blurredForm ? 'Not readable' : 'Blank'}</i>}</span>
                       {r.taken && <small>Blank on the form, taken from the {r.taken.label}</small>}
                       {marks?.[r.field] && <img className="onform" src={marks[r.field]} alt={`${r.label} as it is on the form`} />}
                       {!marks && !noMarks && (r.field === 'signed' || r.field === 'stamped') && r.form === 'yes' && <small>Getting the picture</small>}
                       {state(r.field) === 'DIFFERENT' && <em>Different</em>}{state(r.field) === 'MISSING' && <em>Missing</em>}{r.corrected && <em className="typed">Typed by reviewer</em>}</td>
-                    {original?.found && <td>{original.fields?.[r.field]?.value ?? <i className="soft">{r.field === 'signed' || r.field === 'stamped' ? 'None in the database' : 'Not recorded'}</i>}</td>}
+                    {original?.found && <td data-label="Original details">{original.fields?.[r.field]?.value ?? <i className="soft">{r.field === 'signed' || r.field === 'stamped' ? 'None in the database' : 'Not recorded'}</i>}</td>}
                     <td>{r.documents.map((d) => (
                       <div key={d.type}><span className={d.match === 'DIFFERENT' ? 'mark different' : ''}>{d.value}</span>
                         <small>{d.label}{d.match === 'DIFFERENT' ? ': different' : d.match === 'CLOSE' ? ': spelled differently' : d.match === 'OTHER_SCRIPT' ? ': another alphabet, please compare' : ''}{d.corrected && ', typed by reviewer'}</small></div>))}</td>

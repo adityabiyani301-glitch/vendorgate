@@ -1061,7 +1061,7 @@ public class RuleEngine {
             return;
         }
         List<Evidence> evidence = new ArrayList<>();
-        changed.forEach(f -> evidence.add(ev(label(f), onFile(v, f) + "  ->  " + p.get(REGISTRATION_FORM, f))));
+        changed.forEach(f -> evidence.add(change(p, v, f)));
         out.add(new Finding("ORIGINAL_DIFFERS", Group.DATABASE, Outcome.REVIEW, "Details differ from the original record",
                 "Record " + v.vendorCode() + " in our database has other values. Fetch the original details and check the highlighted boxes.",
                 evidence, "These details " + (changed.stream().allMatch(f -> p.takenFrom(f) == null) ? "on your form" : "in your documents")
@@ -1128,14 +1128,13 @@ public class RuleEngine {
                     "Existing vendor wants to be paid into a new account",
                     "This is a well-known way to steal payments. " + call
                             + (contact ? " The contact details were changed in the same request, which raises the risk." : ""),
-                    null, ev("Account on file", v.accountNumber() + " / " + onFile(v, code)),
-                    ev("Account requested", p.code(REGISTRATION_FORM, "accountNumber") + " / "
-                            + p.code(REGISTRATION_FORM, code)), number));
+                    null, ev("Account on file", both(v.accountNumber(), onFile(v, code))),
+                    ev("Account requested", both(p.code(REGISTRATION_FORM, "accountNumber"), p.code(REGISTRATION_FORM, code))), number));
         }
         List<String> rest = changed.stream().filter(f -> !List.of("accountNumber", "ifsc", "bankCode").contains(f)).toList();
         if (!rest.isEmpty()) {
             List<Evidence> evidence = new ArrayList<>();
-            rest.forEach(f -> evidence.add(ev(label(f), onFile(v, f) + "  ->  " + p.get(REGISTRATION_FORM, f))));
+            rest.forEach(f -> evidence.add(change(p, v, f)));
             out.add(new Finding("VENDOR_DETAILS_CHANGED", Group.DATABASE, Outcome.REVIEW,
                     "Details differ from our records",
                     "Vendor " + v.vendorCode() + " is already onboarded. Confirm the changes before updating the record.",
@@ -1145,6 +1144,17 @@ public class RuleEngine {
             out.add(finding("CONTACT_DETAILS_CHANGED", Group.DATABASE, Outcome.REVIEW, "Existing vendor wants another phone number or email address",
                     "Whoever gets our calls and emails can ask for another bank account later, and confirm it as well. " + call, null, number));
         }
+    }
+
+    /** One detail in our records and on the form. A record can be without it, such as without a trading name. */
+    private static Evidence change(Packet p, Vendor v, String field) {
+        String old = onFile(v, field);
+        return ev(label(field), (old == null ? "Not recorded" : old) + "  ->  " + p.get(REGISTRATION_FORM, field));
+    }
+
+    /** An account number and its bank code, or the one of them that is there. */
+    private static String both(String account, String code) {
+        return account == null ? code : code == null ? account : account + " / " + code;
     }
 
     /** Fields on the form that differ from what we already hold for this vendor. */

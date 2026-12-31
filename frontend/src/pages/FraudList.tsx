@@ -16,7 +16,7 @@ export default function FraudList() {
     <>
       <header className="page"><h1>Fraud list</h1>{data && <span className="soft">{data.length} shown</span>}
         <label className="search"><Search size={18} aria-hidden />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, person, PAN, account, phone" aria-label="Search the fraud list" /></label></header>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, PAN, account or phone" aria-label="Search the fraud list" /></label></header>
       <p className="intro">Vendors who cheated somebody or did not pay what they owed. Every submission is compared with all of them, detail by detail, and flagged when something is the same or nearly the same. All of them are made up.</p>
       <ErrorNote>{error}</ErrorNote>
       <section>
@@ -27,7 +27,7 @@ export default function FraudList() {
               <td><button className="text left" onClick={() => setOpen(v)}>{v.legalName}</button><small className="block soft">{[v.code, v.tradeName && `trades as ${v.tradeName}`, v.contactName].filter(Boolean).join(', ')}</small></td>
               <td className="reason">{kind(v)}<small className="block">{v.reason}</small></td>
               <td data-label={v.taxNumber ? undefined : 'PAN and GSTIN'}>{v.taxNumber ?? v.pan}<small className="block soft">{v.taxNumber ? `Tax number, ${v.country}` : v.gstin}</small></td>
-              <td data-label="Bank account">{v.accountNumber}<small className="block soft">{[v.bankName, v.ifsc ?? v.bankCode].filter(Boolean).join(', ')}</small></td>
+              <td className="digits" data-label="Bank account">{v.accountNumber}<small className="block soft">{[v.bankName, v.ifsc ?? v.bankCode].filter(Boolean).join(', ')}</small></td>
               <td className="nowrap" data-label="Flagged">{flagged(v)}</td>
             </tr>))}</tbody>
         </table></div>

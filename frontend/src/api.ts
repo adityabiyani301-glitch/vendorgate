@@ -169,6 +169,10 @@ export async function call<T = unknown>(url: string, init?: RequestInit): Promis
   } catch {
     throw new Failed(NOBODY_THERE, true)
   }
+  return understand(r, text) as T
+}
+
+function understand(r: Response, text: string): unknown {
   let body: unknown = null, understood = true
   try {
     body = text ? JSON.parse(text) : null
@@ -178,7 +182,24 @@ export async function call<T = unknown>(url: string, init?: RequestInit): Promis
   }
   const again = !understood || [502, 503, 504].includes(r.status)
   if (!r.ok || !understood) throw new Failed((body as { message?: string } | null)?.message ?? (again ? NOBODY_THERE : 'Something went wrong. Try again.'), again)
-  return body as T
+  return body
+}
+
+/** Saves a PDF that the server has to make first. With a plain link nothing would move until then, and a mistake would take the place of the page. */
+export async function save(url: string, name: string) {
+  let r: Response, file: Blob
+  try {
+    r = await fetch(url)
+    file = await r.blob()
+  } catch {
+    throw new Failed(NOBODY_THERE, true)
+  }
+  if (!r.ok || file.type !== 'application/pdf') understand(r, await file.text())
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(file)
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
 }
 
 /** Seconds before each new try. Together they are longer than a server that was asleep needs to start. */

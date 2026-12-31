@@ -300,14 +300,14 @@ class StrangeLayoutsTest {
 
     /**
      * On pages of pure noise the real AI listed "Acme Inc., 123 Main Street", and the page showed all of it after a click
-     * on the button. It also called every box empty that nobody can read.
+     * on the button. It also called every box empty that nobody can read, and said that two of the papers are from India.
      */
     @Test
     void nothingIsListedFromPagesThatNobodyCanRead() throws Exception {
         String blurred = "blurred.pdf", half = "half-blurred.pdf";
         byte[] pdf = PacketFactory.build(Scenario.CLEAN, 4), scan = ToPdf.asSeen(pdf);
         List<DocRead> right = TextReader.read(half, pdf).docs().stream().map(d -> new DocRead(d.type(), half, d.page(), d.fields(), "good", null, "Recorded answers")).toList();
-        made.put(blurred, right.stream().map(d -> new DocRead(d.type(), blurred, d.page(), Map.of("signed", "no"), "poor", null, "Recorded answers")).toList());
+        made.put(blurred, right.stream().map(d -> new DocRead(d.type(), blurred, d.page(), Map.of("signed", "no", "country", "India", "language", "English"), "poor", null, "Recorded answers")).toList());
         listed.put(blurred, List.of(new Detail(1, "Company", null, "Acme Inc.", "legalName", "VENDOR", "clear", null), new Detail(4, "Address", null, "123 Main Street, Anytown", "address", "VENDOR", "clear", null)));
         UUID id = send(blurred, scan);
         finish();
@@ -326,11 +326,11 @@ class StrangeLayoutsTest {
         assertThat(get("/api/cases/" + id + "/sheet").toString()).doesNotContain("Acme");
         JsonNode detail = get("/api/cases/" + id);
         assertThat(detail.path("blurredForm").asBoolean()).isTrue();
-        assertThat(detail.path("comparison")).as("nobody can say that it is not signed").isNotEmpty().allMatch(r -> r.path("form").isNull());
+        assertThat(detail.path("comparison")).as("nobody can say that it is not signed").isNotEmpty().allMatch(r -> r.path("form").isNull() && r.path("documents").isEmpty());
         var report = web.get().uri("/api/cases/" + id + "/report.pdf").exchange();
         assertThat(report).hasStatusOk();
         try (var file = Loader.loadPDF(report.getResponse().getContentAsByteArray())) {
-            assertThat(new org.apache.pdfbox.text.PDFTextStripper().getText(file)).contains("Too blurred or noisy to read.", "Form: (not readable)").doesNotContain("(blank)", "Acme");
+            assertThat(new org.apache.pdfbox.text.PDFTextStripper().getText(file)).contains("Too blurred or noisy to read.", "Form: (not readable)").doesNotContain("(blank)", "Acme", "India");
         }
         // A person who can read the form types it in. From then on it is a form like any other.
         cases.correct(id, Map.of("REGISTRATION_FORM.legalName", right.getFirst().get("legalName")), "Reviewer", null);

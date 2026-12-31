@@ -440,7 +440,7 @@ class CaseFlowTest {
     }
 
     @Test
-    void bankChangeNeedsAPhoneCallAndKeepsHistory() {
+    void bankChangeNeedsAPhoneCallAndKeepsHistory() throws Exception {
         Vendor before = World.existing(2);
         UUID id = submit(Scenario.BANK_CHANGE, 2);
         assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
@@ -458,6 +458,10 @@ class CaseFlowTest {
                 .isNotEqualTo(before.accountNumber());
         assertThat(db.sql("select old_value from vendor_history where field = 'accountNumber'").query(String.class).single())
                 .isEqualTo(before.accountNumber());
+        // The page of the vendors called it "accountNumber" as well.
+        JsonNode changes = get("/api/vendors/" + db.sql("select id from vendors where pan = :p").param("p", before.pan()).query(Long.class).single() + "/history");
+        assertThat(changes).isNotEmpty().allMatch(h -> h.path("actor").asString().equals("Reviewer"));
+        assertThat(changes.valueStream().map(h -> h.path("field").asString()).toList()).contains("Account number").allMatch(f -> f.matches("[A-Z][a-zA-Z]*( [a-z]+)*"));
     }
 
     /** Nobody knows this business. Its mistake goes back to the vendor. Without one, a person confirms it, and from then on it is known. */
@@ -941,9 +945,11 @@ class CaseFlowTest {
         assertThat(db.sql("select vendor_name from cases where id = :c").param("c", certificate).query(String.class).single()).isEqualTo(w.legalName());
     }
 
-    /** The bar on top says how the case stands, in the colour that this has everywhere on the website. */
+    /** The bar on top says how the case stands, in the colour that this has everywhere on the website. Nobody has decided a case that is still open. */
     @Test
     void theReportHasTheColoursOfTheWebsite() throws Exception {
+        var decided = Map.of(Scenario.CLEAN, "Decided by the fixed rules.", Scenario.GST_CANCELLED, "Decided by the fixed rules.", Scenario.ACCOUNT_OTHER_BUSINESS, "Not decided yet. A person has to look at it, and the vendor was asked for something as well.",
+                Scenario.UNSIGNED, "Not decided yet. The fixed rules asked the vendor.");
         var colours = Map.of(Scenario.CLEAN, "1C7046", Scenario.GST_CANCELLED, "A93027", Scenario.ACCOUNT_OTHER_BUSINESS, "96540A", Scenario.UNSIGNED, "2C5AA8");
         for (var e : colours.entrySet()) {
             var report = web.get().uri("/api/cases/" + submitted("a.pdf", PacketFactory.build(e.getKey(), 2)) + "/report.pdf").exchange();
@@ -952,6 +958,7 @@ class CaseFlowTest {
                 var page = new PDFRenderer(pdf).renderImageWithDPI(0, 72);
                 List<String> seen = IntStream.range(0, page.getHeight()).mapToObj(y -> String.format("%06X", page.getRGB(200, y) & 0xFFFFFF)).filter(colours::containsValue).distinct().toList();
                 assertThat(seen).as(e.getKey().name()).containsExactly(e.getValue());
+                assertThat(new PDFTextStripper().getText(pdf).lines().filter(l -> l.contains("ecided")).findFirst()).as(e.getKey().name()).contains(decided.get(e.getKey()));
             }
         }
     }

@@ -17,7 +17,7 @@ const PAGE = 25
 
 /** True on a screen where the reasons fit beside the table. */
 function useWide() {
-  const [query] = useState(() => matchMedia('(min-width: 1181px)'))
+  const [query] = useState(() => matchMedia('(min-width: 1277px)'))
   const [wide, setWide] = useState(query.matches)
   useEffect(() => {
     const change = () => setWide(query.matches)
@@ -134,8 +134,8 @@ export default function Dashboard() {
                   <td><Link className="plain" to={`/cases/${r.id}`} onClick={(e) => e.stopPropagation()}>{r.vendorName ?? r.fileName ?? r.ref}</Link><small className="block soft">{r.ref}<span className="got">, received {when(r.createdAt)}</span></small></td>
                   <td><StatusBadge status={r.status} owner={r.owner} />
                     {r.waitingSince && <div className="held"><WaitingFor c={r} /><RemindButton c={r} onSent={list.reload} /></div>}</td>
-                  <td className="reason">{r.summary}<Shares r={r} /><Fraud r={r} /></td>
-                  <td className="nowrap" data-label="Decided by"><Decided r={r} /></td>
+                  <td className="reason"><span className="brief">{r.summary}</span><Shares r={r} /><Fraud r={r} /></td>
+                  <td className="by" data-label="Decided by"><Decided r={r} /></td>
                 </tr>))}
               </tbody>
             </table></div>

@@ -158,7 +158,7 @@ final class ReportPdf implements AutoCloseable {
                 ? "PENDING - " + ("VENDOR".equals(owner) ? "waiting for the vendor" : "needs a person to decide") : status);
         y -= 34;
         paragraph(regular, 10.5f, INK, LEFT, or(d.get("summary"), ""));
-        paragraph(regular, 9.5f, SOFT, LEFT, "Decided by: " + or(d.get("decidedBy"), "not decided yet"));
+        paragraph(regular, 9.5f, SOFT, LEFT, decided(d, status, owner));
 
         List<Map<String, Object>> runs = (List<Map<String, Object>>) d.get("runs");
         Map<String, Object> run = runs.getFirst();
@@ -375,6 +375,16 @@ final class ReportPdf implements AutoCloseable {
                 .replace('\u201c', '"').replace('\u201d', '"').replaceAll("\\s+", " ").codePoints()
                 .map(cp -> basic(cp) || cp == 0x200C || cp == 0x200D || AnyScript.canWrite(cp) ? cp : '?')
                 .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
+    }
+
+    /** The same words as on the page of the case. */
+    private static String decided(Map<String, Object> d, String status, String owner) {
+        if (status.equals("APPROVED") || status.equals("REJECTED")) {
+            String who = or(d.get("decidedBy"), "Rules");
+            return "Decided by " + (who.equals("Rules") ? "the fixed rules" : who) + ".";
+        }
+        return "Not decided yet." + (status.equals("PROCESSING") ? "" : "VENDOR".equals(owner) ? " The fixed rules asked the vendor."
+                : " A person has to look at it" + (d.get("reminders") == null ? "." : ", and the vendor was asked for something as well."));
     }
 
     private static String str(Object o) {

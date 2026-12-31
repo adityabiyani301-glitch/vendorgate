@@ -46,7 +46,7 @@ Every colour has a name at the top of `frontend/src/styles.css`, with one value 
 - The menu only has the pages, how much of the AI is used today, and the switch.
 - What needs a person comes first. Passed checks, notes and technical details, such as the name of the AI model, are in sections that open on a click.
 - Files are named after their vendor. No name of a sample says what is wrong in it.
-- On a phone, a wide table becomes a list (`stack` in `styles.css`). Nothing has to be pushed sideways.
+- Below 1024 pixels a wide table becomes a list (`stack` in `styles.css`). On no screen has anything to be pushed sideways, also with long texts without a space.
 
 ## Case Investigator
 

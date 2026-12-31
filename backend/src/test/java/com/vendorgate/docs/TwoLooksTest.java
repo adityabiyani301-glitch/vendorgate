@@ -2,6 +2,7 @@ package com.vendorgate.docs;
 
 import static com.vendorgate.model.Model.DocType.BANK_PROOF;
 import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
+import static com.vendorgate.model.Model.DocType.TAX_DOCUMENT;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.vendorgate.docs.DocumentReader.InputFile;
@@ -16,6 +17,7 @@ import com.vendorgate.model.Model.Vendor;
 import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.Readings;
 import com.vendorgate.rules.RuleEngine;
+import com.vendorgate.rules.Sheet;
 import com.vendorgate.synth.TestPacket;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -380,6 +382,41 @@ class TwoLooksTest {
         assertThat(BothAnswers.judged(paper(REGISTRATION_FORM, 1, "good", nothing)).legibility()).isEqualTo("good");
         assertThat(BothAnswers.judged(paper(REGISTRATION_FORM, 1, "poor", Map.of("legalName", "Zyvora Ceramics LLP"))).legibility()).isEqualTo("poor");
         for (String note : List.of("a photo of a shop", "electricity bill", "handwritten note")) assertThat(BothAnswers.judged(noted(1, "poor", note)).legibility()).as(note).isEqualTo("poor");
+    }
+
+    /** The real AI answered "India" about papers on which it had read nothing. The site listed that as a detail that is right. */
+    @Test
+    void theCountryOfAPageThatNobodyCanReadIsAGuess() {
+        Map<String, String> guess = Map.of("country", "Germany", "state", "Berlin", "entityType", "GmbH", "language", "German", "signed", "yes");
+        List<DocRead> scan = List.of(paper(REGISTRATION_FORM, 1, "unreadable", guess), paper(TAX_DOCUMENT, 2, "unreadable", guess), new DocRead(DocType.OTHER, "a.pdf", 3, guess, "unreadable", "blurred", "AI"));
+        Packet p = new Packet(new ReadResult(scan, List.of(), List.of(), List.of(), "AI"), Map.of());
+        assertThat(p.foreign()).as("good enough to ask for the right papers").isTrue();
+        assertThat(RuleEngine.documentsFor(p)).containsExactly(REGISTRATION_FORM, TAX_DOCUMENT, BANK_PROOF);
+        assertThat(listed(p, 0)).as("a signature can be seen on a blurred page").containsExactly("signed");
+        assertThat(listed(p, 1)).isEmpty();
+        assertThat(listed(p, 2)).isEmpty();
+
+        // The same for a copy that was replaced by a better one.
+        List<DocRead> twice = List.of(paper(REGISTRATION_FORM, 1, "unreadable", guess), new DocRead(REGISTRATION_FORM, "b.pdf", 1, papers.getFirst().fields(), "good", null, "AI"));
+        assertThat(listed(new Packet(new ReadResult(twice, List.of(), List.of(), List.of(), "AI"), Map.of()), 4)).containsExactly("signed");
+
+        // Without a form, its list says what the other papers show.
+        Packet noForm = new Packet(new ReadResult(scan.subList(1, 3), List.of(), List.of(), List.of(), "AI"), Map.of());
+        assertThat(noForm.foreign()).isTrue();
+        assertThat(Sheet.of(noForm, List.of(), null)).filteredOn(d -> d.type() == REGISTRATION_FORM).singleElement()
+                .satisfies(d -> assertThat(d.boxes()).filteredOn(b -> b.field().equals("country")).singleElement().satisfies(b -> assertThat(b.notes()).containsExactly("No document shows it.")));
+
+        // With anything read on it, the country can follow from that.
+        Map<String, String> more = new HashMap<>(guess);
+        more.put("legalName", "Zyvora Keramik GmbH");
+        Packet some = new Packet(new ReadResult(List.of(paper(REGISTRATION_FORM, 1, "unreadable", more)), List.of(), List.of(), List.of(), "AI"), Map.of());
+        assertThat(listed(some, 0)).contains("legalName", "country", "state", "entityType");
+        // The same when a person has typed something in.
+        assertThat(listed(new Packet(p.read, Map.of("REGISTRATION_FORM.legalName", "Zyvora Keramik GmbH")), 0)).contains("legalName", "country", "state", "entityType");
+    }
+
+    private static List<String> listed(Packet p, int doc) {
+        return Sheet.of(p, List.of(), null).get(doc).boxes().stream().map(Sheet.Box::field).toList();
     }
 
     private static DocRead noted(int page, String legibility, String note) {

@@ -6,7 +6,7 @@
 
 - **60 weak spots were found and fixed.** 30 of them were serious. Money could have gone to the wrong account, for example, or the whole site could have been stopped.
 - **The second round fixed 13 more, on the site that is online now.** Most of them made it slow, or left an empty page after a restart. On a small server it is about three times faster. See part 10.
-- **The third round sent every test paper through the site like a person would, and fixed 22 more.** Every paper now gets the answer in its checklist. See part 11.
+- **The third round sent every test paper through the site like a person would, and fixed 29 more.** Every paper now gets the answer in its checklist. See part 11.
 - **Regression test: all 186 automatic tests pass on the final version.** 98 of them are from before the stress test. The other 88 are new, and most of them repeat the attacks.
 - **The 320 cases on the running site are unchanged.**
 - **A server with 512 MB of memory is enough.** That is the $7 plan of Render. The free plan has the same memory, but it is slower and falls asleep.
@@ -307,7 +307,7 @@ Part 10 was about speed. This round was about right answers. A script sent every
 
 The first pass did not look like this. It found the mistakes below. The table shows the results after the repairs.
 
-### Weak spots 74 to 95
+### Weak spots 74 to 102
 
 | No. | What went wrong | How bad | How it was fixed |
 |---|---|---|---|
@@ -333,6 +333,13 @@ The first pass did not look like this. It found the mistakes below. The table sh
 | 93 | When a case needs a person and also something from the vendor, its page did not say that the vendor was asked. After the last reminder it said that a person takes over, although one had the case already | Small | The page says both. After the last reminder it says that no more go out |
 | 94 | With the repair of no. 84, a slow internet line looked like a slow model. At home, where a heavy scan needs 20 seconds to be sent, it was sent to a second model as well, and most of the calls ran out of time. One scan took 156 seconds | Medium | The time only counts once the scan has been sent. The same scan takes 38 seconds |
 | 95 | While the AI was not available, a folder inside the chosen folder with up to eight whole scans became one single case. A person had to split it later | Small | When every file has more than two pages, each gets a case of its own |
+| 96 | After a click on "Download report" nothing moved until the server had made the PDF. When the server was busy, raw text took the place of the page | Small | The button says "Preparing report". When something goes wrong, the page stays and says what it is |
+| 97 | On pages that nobody can read, the country that the AI had guessed stood in the list of details, marked as right. Below it was an empty section "0 checks passed" | Small | The guess only decides which papers the vendor is asked for. It is not listed any more, and the empty section is gone |
+| 98 | On a phone, a tablet and a small laptop some tables had to be pushed sideways, above all the comparison with the original details. A few labels and hints were cut off | Medium | Every table fits, from 320 pixels up. Below 1024 pixels the wide ones become lists |
+| 99 | A long text without a space, typed in as the reason for a decision, made the page of the case 13,000 pixels wide | Medium | Such a text is broken into lines. The dashboard shows its first seven lines |
+| 100 | The list of changes of a vendor called a detail "accountNumber" | Small | It says "Account number" |
+| 101 | When our record of a vendor had no trading name and the form had one, the problem read "null -> Zyvora Tiles". An account without its bank code read "990010000027 / null" | Small | It says "Not recorded". A new test leaves out every detail in turn, on the papers and in the records, and looks for the word in every reason, detail and email |
+| 102 | The PDF report of a case that is still open said "Decided by: Rules" | Small | It says "Not decided yet", and who has to act, in the same words as the website |
 
 ### The real site
 
@@ -345,4 +352,4 @@ Five new cases went through the real site, VO-2026-0078 to VO-2026-0082:
 
 All five ended as planned, their audit trails are complete, and all 8 emails arrived. The 77 cases from before are the same, apart from the reminders that went out on time.
 
-All 319 automatic tests pass on this version, 1 January, 02:26.
+All 322 automatic tests pass on this version, 1 January, 04:35.

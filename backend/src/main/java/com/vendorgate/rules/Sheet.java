@@ -132,7 +132,7 @@ public final class Sheet {
             // An address already says the country, so an empty box for it only matters when it is needed.
             if (value == null && f.equals("country") && !(form && p.foreign())) continue;
             if (!form && d.type() != OTHER && value == null && !CORE.getOrDefault(d.type(), Set.of()).contains(f)) continue;
-            if (blurred && (value == null || TICKS.contains(f) && !"yes".equalsIgnoreCase(raw)) && !about.containsKey(key + "." + f)) continue;
+            if (blurred && (value == null || !seenAnyway(d, f)) && !about.containsKey(key + "." + f)) continue;
             Detail seen = seen(look, d.page(), last, f, raw);
             if (seen != null) placed.add(seen);
             List<Finding> said = new ArrayList<>(about.getOrDefault(key + "." + f, List.of()));
@@ -151,6 +151,11 @@ public final class Sheet {
         return new Doc(key, d.type(), title, d, true, blurred, last, boxes);
     }
 
+    /** On a page that nobody can read, a signature can still be seen, but nobody can say that there is none. */
+    private static boolean seenAnyway(DocRead d, String field) {
+        return TICKS.contains(field) ? "yes".equalsIgnoreCase(d.get(field)) : !Packet.guessed(d);
+    }
+
     /** Names a copy that was replaced, inside {@link Finding#fields()}. */
     static String oldKey(DocRead d) {
         return "OLD " + d.page() + " " + d.fileName();
@@ -159,7 +164,7 @@ public final class Sheet {
     private static Doc old(Packet p, DocRead d, Map<String, List<Finding>> about) {
         List<Box> boxes = new ArrayList<>();
         d.fields().forEach((f, v) -> {
-            if (d.get(f) == null || NOT_SHOWN.contains(f)) return;
+            if (d.get(f) == null || NOT_SHOWN.contains(f) || "unreadable".equals(d.legibility()) && !seenAnyway(d, f)) return;
             // Nothing is checked on an old copy, but a vendor on the fraud list does not disappear with a newer one.
             List<String> notes = about.getOrDefault(oldKey(d) + "." + f, List.of()).stream().map(x -> said(x, RuleEngine.label(f), v, null)).toList();
             boxes.add(new Box(oldKey(d) + "." + f, f, RuleEngine.label(f), null, null, shown(f, v), notes.isEmpty() ? State.READ : State.FRAUD, notes, null));

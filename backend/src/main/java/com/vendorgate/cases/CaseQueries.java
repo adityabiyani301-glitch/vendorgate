@@ -44,7 +44,7 @@ public class CaseQueries {
             "pan", "gstin", "contactName", "email", "phone", "bankName", "accountHolder", "accountNumber", "ifsc", "signed",
             "stamped", "declaration");
     private static final List<String> CODES = List.of("pan", "gstin", "accountNumber", "ifsc", "taxNumber", "bankCode");
-    private static final List<String> ONLY_INDIA = List.of("pan", "gstin", "ifsc"), ONLY_ABROAD = List.of("taxNumber", "bankCode");
+    private static final List<String> ONLY_INDIA = List.of("pan", "gstin", "ifsc"), ONLY_ABROAD = List.of("taxNumber", "bankCode"), MARKS = List.of("signed", "stamped", "declaration");
 
     /** The country is always there, so a person can set it when a form does not say it. */
     private static List<String> fields(Packet p) {
@@ -314,18 +314,18 @@ public class CaseQueries {
         for (String f : fields(p)) {
             String used = p.get(REGISTRATION_FORM, f), written = p.written(REGISTRATION_FORM, f);
             // On a page that nobody can read, nobody can say that a signature is missing.
-            String form = blurred && "no".equals(written) ? null : written;
+            String form = blurred && (MARKS.contains(f) ? "no".equals(written) : Packet.guessed(p.doc(REGISTRATION_FORM))) ? null : written;
             DocType from = p.takenFrom(f);
             List<Map<String, Object>> documents = new ArrayList<>();
             for (DocType t : List.of(GST_CERTIFICATE, PAN_CARD, TAX_DOCUMENT, BANK_PROOF)) {
                 String v = p.get(t, f);
-                if (v != null) {
+                if (v != null && (p.typed(t) || !Packet.guessed(p.doc(t)))) {
                     documents.add(Map.of("type", t.name(), "label", t.label, "value", v, "match", noForm || blurred && form == null || t == from ? "NONE" : same(p, t, f, used, v),
                             "corrected", overrides.containsKey(t.name() + "." + f)));
                 }
             }
             for (DocRead d : p.others()) {
-                if (d.get(f) == null || List.of("signed", "stamped", "declaration").contains(f)) continue;
+                if (d.get(f) == null || MARKS.contains(f) || Packet.guessed(d)) continue;
                 // Not a document we accept, so its values are shown but never judged.
                 documents.add(Map.of("type", "OTHER", "label", "Page " + d.page() + ", " + RuleEngine.describe(d), "value", d.get(f), "match", "NONE", "corrected", false));
             }

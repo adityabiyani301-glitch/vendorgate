@@ -83,7 +83,7 @@ export function FileList({ items, turn, onChange, sent }: { items: Chosen[]; tur
                       <form onSubmit={(e) => { e.preventDefault(); rename(i, new FormData(e.currentTarget).get('name') as string) }}>
                         <input name="name" autoFocus defaultValue={i.file.name.slice(0, i.file.name.length - ending(i.file.name).length)} aria-label="New name"
                           onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === 'Escape') { setRenaming(null); setError(null) } }} />{ending(i.file.name)}
-                        <button className="primary">Save</button><button type="button" onClick={() => { setRenaming(null); setError(null) }}>Cancel</button></form>
+                        <span><button className="primary">Save</button><button type="button" onClick={() => { setRenaming(null); setError(null) }}>Cancel</button></span></form>
                     ) : (
                       <button className="text" onClick={() => setViewing(i.id)}><Icon size={16} aria-hidden /><span>{place && <span className="soft">{place}</span>}{i.file.name}</span></button>)}
                       {turn > 1 && i.turn === turn && <span className="new">Just added</span>}</td>

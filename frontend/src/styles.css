@@ -60,7 +60,8 @@
 :root:not([data-theme='dark']) .for-dark, :root[data-theme='dark'] .for-light { display: none !important; }
 
 * { box-sizing: border-box; }
-body { margin: 0; }
+/* Somebody can type a hundred letters without a space. They may never make a page wider. */
+body { margin: 0; overflow-wrap: break-word; }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -0.012em; text-wrap: balance; overflow-wrap: anywhere; }
 h2 { font-size: 16px; font-weight: 650; }
@@ -175,7 +176,9 @@ tbody > tr > * { border-top: 1px solid var(--line); }
 tbody > tr:hover { background: var(--hover); }
 tr.link { cursor: pointer; }
 .below { margin-top: 14px; }
-.reason { min-width: 220px; }
+.reason { min-width: 170px; }
+/* A long account number may break when there is no other way. */
+@media (max-width: 1100px) { .digits { min-width: 170px; overflow-wrap: anywhere; } }
 /* Beside a case that waits for the vendor */
 .held { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin-top: 8px; }
 .waiting { font-size: 13.5px; font-weight: 600; color: var(--vendor); white-space: nowrap; }
@@ -199,7 +202,13 @@ td .held { flex-direction: column; align-items: flex-start; }
 .beside { display: grid; grid-template-columns: minmax(0, 1fr) 286px; gap: 34px; align-items: start; }
 .beside > section > .toolbar { padding: 14px 0 4px; }
 .cases th:first-child { width: 36%; }
-.cases td:first-child { min-width: 190px; }
+.cases td { overflow-wrap: anywhere; }
+.cases td:first-child { min-width: 150px; }
+.cases .by { min-width: 138px; }
+.cases .by small { white-space: nowrap; }
+/* The reason of a person can be very long. All of it is on the page of the case. The reasons of the rules always fit into seven lines. */
+.brief { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden; }
+.trail td { overflow-wrap: anywhere; min-width: 150px; }
 /* Only where it fits into the line. The page of the case has it as well. */
 @media (min-width: 761px) and (max-width: 1480px) { .got { display: none; } }
 .plain { color: inherit; text-decoration: none; }
@@ -224,7 +233,7 @@ progress { accent-color: var(--link); width: 220px; height: 10px; }
 /* Cells with thin lines between them, in one box */
 .sam { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr)); overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
 .sam.wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); }
-.sam article { display: flex; flex-direction: column; gap: 5px; margin: -1px 0 0 -1px; padding: 16px; border: solid var(--line); border-width: 1px 0 0 1px; }
+.sam article { display: flex; flex-direction: column; gap: 5px; margin: 0 -1px -1px 0; padding: 16px; border: solid var(--line); border-width: 0 1px 1px 0; }
 .sam article > p:first-of-type { margin-bottom: 10px; color: var(--soft); font-size: 14.5px; }
 .sam footer { display: flex; align-items: center; gap: 8px; margin-top: auto; }
 .sam footer > * { min-height: 34px; padding: 3px 12px; }
@@ -266,6 +275,7 @@ details.fold > .sam, details.fold > ul { margin-top: 12px; }
 .crumb { font-size: 14px; }
 .casehead h1 { margin-top: 4px; }
 .casehead .says { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; color: var(--ink); max-width: none; }
+.casehead .says > span { overflow-wrap: anywhere; }
 .standing { margin-bottom: 18px; }
 .standing > p { max-width: 110ch; }
 .case { display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: 36px; margin-top: 22px; align-items: start; }
@@ -371,7 +381,20 @@ svg.link { color: var(--link); }
 mark { background: var(--hit); color: inherit; border-bottom: 2px solid var(--hit-line); padding: 0 1px; font-weight: 700; }
 .alarm.cleared .versus .SAME > td, .alarm.cleared .versus .ALMOST > td { background: var(--hover); }
 .onform { display: block; max-width: 190px; max-height: 84px; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
-.entry { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 24px; margin-bottom: 0; }
+/* In a table with little room the picture gets smaller, not the table wider. */
+.versus .onform { width: 190px; max-width: 100%; object-fit: contain; }
+.scroll:has(> .versus) { container-type: inline-size; }
+@container (max-width: 640px) { .versus tbody th { white-space: normal; } }
+/* Both sides of a comparison have to be in sight, so in a narrow place every detail becomes a small block. */
+@container (max-width: 490px) {
+  .versus, .versus tbody, .versus tr, .versus td, .versus th { display: block; }
+  .versus thead { display: none; }
+  .versus tr { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .versus tr + tr { margin-top: 8px; }
+  .versus td, .versus tbody th { border: 0; padding: 5px 12px; }
+  .versus td[data-side]::before { content: attr(data-side); display: block; font-size: 13.5px; color: var(--soft); }
+}
+.entry { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 10px 24px; margin-bottom: 0; }
 .entry dt { font-size: 13.5px; color: var(--soft); }
 .entry dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .actions { display: grid; gap: 14px; }
@@ -428,12 +451,13 @@ legend + * { clear: both; }
 .marks figure { margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 .marks figure.DIFFERENT, .marks figure.UNCLEAR { background: var(--person-bg); border-color: var(--hit-line); }
 .marks figure.MISSING { background: var(--bad-bg); border-color: var(--bad); }
-.marks figcaption { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.marks figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; }
+.marks .badge { white-space: normal; }
 .marks figure > div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 6px; }
 .marks span > small { display: block; }
 .marks img, .marks i { display: grid; place-items: center; width: 100%; height: 76px; object-fit: contain; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
 .marks img { background: #fff; }
-.lookup { width: 230px; }
+.lookup { width: 250px; max-width: 100%; }
 .off input { background: var(--hit); border-color: var(--hit-line); }
 .off small { font-weight: 400; color: var(--person); }
 .diff em { font-style: normal; display: inline-block; white-space: nowrap; font-size: 13.5px; font-weight: 600; color: var(--person); margin-left: 6px; }
@@ -456,18 +480,18 @@ form > .row, form > label { margin-top: 16px; }
 .chosen .fold svg { transition: transform 0.15s; }
 .chosen .fold[aria-expanded='false'] svg { transform: rotate(-90deg); }
 .chosen .fold .soft { font-weight: 400; }
-.scroller { max-height: min(460px, 60vh); overflow: auto; border-top: 1px solid var(--line); }
+.scroller { max-height: min(460px, 60vh); overflow: auto; border-top: 1px solid var(--line); container-type: inline-size; }
 .scroller thead th { position: sticky; top: 0; background: var(--card); z-index: 1; box-shadow: 0 1px 0 var(--line); }
 .scroller th, .scroller td { padding: 7px 14px; vertical-align: middle; }
 .scroller th:first-child, .scroller td:first-child { width: 44px; padding-right: 0; }
 .scroller input[type='checkbox'] { margin: 0; display: block; }
 .scroller tr.picked { background: var(--quiet); }
-.scroller .name { overflow-wrap: anywhere; min-width: 220px; }
+.scroller .name { overflow-wrap: anywhere; min-width: 180px; }
 .scroller .name > .text { color: var(--ink); text-align: left; white-space: normal; text-decoration: none; justify-content: start; }
 .scroller .name > .text:hover { text-decoration: underline; }
 .scroller .name > .text svg { color: var(--soft); }
-.scroller .name form { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.scroller .name form input { max-width: 420px; }
+.scroller .name form, .scroller .name form > :last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; white-space: nowrap; }
+.scroller .name form input { flex: 1 1 150px; min-width: 0; max-width: 420px; }
 .new { margin-left: 8px; font-size: 13px; font-weight: 600; color: var(--link); background: var(--quiet); border-radius: 5px; padding: 2px 8px; white-space: nowrap; }
 .tools { white-space: nowrap; text-align: right; }
 .tools > span { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; }
@@ -475,6 +499,21 @@ form > .row, form > label { margin-top: 16px; }
 .tools .icon + .icon { margin-left: 4px; }
 .tools .icon:hover { background: var(--quiet); }
 .tools .icon.delete { color: var(--bad); }
+/* In a narrow place every file is a block of two lines: its name, and its size and what can be done with it. */
+@container (max-width: 510px) {
+  .scroller table, .scroller thead, .scroller tbody { display: block; }
+  .scroller tr { display: grid; grid-template-columns: 31px auto minmax(0, 1fr); align-items: center; gap: 2px 0; padding: 8px 14px; }
+  .scroller thead { position: sticky; top: 0; z-index: 1; background: var(--card); box-shadow: 0 1px 0 var(--line); }
+  .scroller thead th { position: static; box-shadow: none; }
+  .scroller thead th:nth-child(n + 3) { display: none; }
+  .scroller tbody tr + tr { border-top: 1px solid var(--line); }
+  .scroller th, .scroller td, .scroller th:first-child, .scroller td:first-child { width: auto; min-width: 0; padding: 0; border: 0; }
+  .scroller td:nth-child(2) { grid-column: 2 / -1; }
+  .scroller td:nth-child(3) { display: none; }
+  .scroller td:nth-child(4) { grid-column: 2; color: var(--soft); }
+  .scroller td[colspan] { grid-column: 1 / -1; }
+  .scroller .name form input { flex: 1 1 60%; }
+}
 dialog.wide { width: min(1100px, calc(100vw - 32px)); }
 dialog.wide h2 { overflow-wrap: anywhere; }
 .look { height: 72vh; display: grid; place-items: center; background: var(--quiet); border-radius: 6px; overflow: auto; }
@@ -489,7 +528,7 @@ dialog.wide h2 { overflow-wrap: anywhere; }
 .docs button { justify-content: start; text-align: left; gap: 12px; padding: 8px 12px; white-space: normal; max-width: 330px; }
 .docs button[aria-pressed='true'] { border-color: var(--link); background: var(--quiet); }
 .docs small { display: block; font-weight: 400; color: var(--soft); overflow-wrap: anywhere; }
-.docs b { border-radius: 5px; min-width: 24px; padding: 1px 8px; text-align: center; color: #fff; font-size: 13px; white-space: nowrap; }
+.docs b { flex: none; border-radius: 5px; min-width: 24px; padding: 1px 8px; text-align: center; color: #fff; font-size: 13px; white-space: nowrap; }
 .docs b.fraud { background: var(--fraud-full); }
 .docs b.bad { background: var(--bad-full); }
 .docs b.miss { background: var(--miss-full); }
@@ -581,13 +620,33 @@ dialog.wide h2 { overflow-wrap: anywhere; }
   .compare.editing { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: start; }
   .editing .viewer { position: sticky; top: 12px; }
 }
-@media (max-width: 1180px) {
+/* Dashboard.tsx has the same limit. */
+@media (max-width: 1276px) {
   .beside, .up { grid-template-columns: minmax(0, 1fr); }
   .beside { gap: 0; }
   .beside > .why { order: -1; }
   .up > aside { border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (max-width: 1180px) {
   .case { grid-template-columns: minmax(0, 1fr); gap: 28px; }
   .stages { position: static; }
+  .mail { grid-template-columns: minmax(0, 1fr); }
+  .mail > :last-child { border-left: 0; padding-left: 0; margin: 20px 0 0; }
+  .inbox { margin-bottom: 0; }
+  .boxes { position: static; max-height: 236px; border-bottom: 1px solid var(--line); padding: 6px 0; }
+}
+@media (max-width: 1023px) {
+  /* A table that would be wider than its place becomes a list. Every row is a block, and what a value means stands before it. */
+  .stack, .stack tbody, .stack tr, .stack td, .stack tbody th { display: block; }
+  .stack thead { display: none; }
+  .scroll:has(> .stack) { overflow: visible; }
+  .stack tr { border-top: 1px solid var(--line); padding: 12px 0; }
+  .stack tr > td, .stack tr > th { border: 0; padding: 0; min-width: 0; }
+  .stack tr > * + td { margin-top: 7px; }
+  .stack td:empty { display: none; }
+  .stack td[data-label]::before { content: attr(data-label) ' '; font-size: 13.5px; color: var(--soft); margin-right: 6px; }
+  .stack tr.body { border-top: 0; padding-top: 0; }
+  .diff tbody th { font-weight: 600; color: var(--ink); }
 }
 @media (max-width: 1000px) {
   .details, .facts > * { grid-template-columns: minmax(0, 1fr); }
@@ -603,7 +662,7 @@ dialog.wide h2 { overflow-wrap: anywhere; }
   .drawer.open { display: flex; }
   .drawer nav a, .theme { padding: 11px 10px; }
   .shell > main { padding: 20px 16px 44px; }
-  .two, .mail { grid-template-columns: minmax(0, 1fr); }
+  .two { grid-template-columns: minmax(0, 1fr); }
   .tabs { flex-wrap: wrap; overflow: visible; }
   .tabs .search { width: 100%; margin: 6px 0 9px; }
   .search { margin-left: 0; width: 100%; }
@@ -612,23 +671,4 @@ dialog.wide h2 { overflow-wrap: anywhere; }
   .prob > div:first-child, .shared article { padding: 16px; }
   .technical > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .page .button { white-space: normal; }
-  .mail > :last-child { border-left: 0; padding-left: 0; margin: 20px 0 0; }
-  .inbox { margin-bottom: 0; }
-  .boxes { position: static; max-height: 236px; border-bottom: 1px solid var(--line); padding: 6px 0; }
-  /* A table that would be wider than the screen becomes a list. Every row is a block, and what a value means stands before it. */
-  .stack, .stack tbody, .stack tr, .stack td { display: block; }
-  .stack thead { display: none; }
-  .scroll:has(> .stack) { overflow: visible; }
-  .stack tr { border-top: 1px solid var(--line); padding: 12px 0; }
-  .stack tr > td { border: 0; padding: 0; min-width: 0; }
-  .stack td + td { margin-top: 7px; }
-  .stack td[data-label]::before { content: attr(data-label) ' '; font-size: 13.5px; color: var(--soft); margin-right: 6px; }
-  .stack tr.body { border-top: 0; padding-top: 0; }
-  /* Both sides of a comparison have to be in sight, so every detail becomes a small block. */
-  .versus, .versus tbody, .versus tr, .versus td, .versus th { display: block; }
-  .versus thead { display: none; }
-  .versus tr { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-  .versus tr + tr { margin-top: 8px; }
-  .versus td, .versus tbody th { border: 0; padding: 5px 12px; }
-  .versus td[data-side]::before { content: attr(data-side); display: block; font-size: 13.5px; color: var(--soft); }
 }

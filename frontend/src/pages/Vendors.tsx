@@ -33,7 +33,7 @@ export default function Vendors() {
           <tbody>{data?.map((v) => (
             <tr key={v.id}>
               <td>{v.legalName}<small className="block soft">{v.vendorCode}{v.tradeName && `, trades as ${v.tradeName}`}</small></td>
-              <td className="nowrap" data-label="Country">{v.country ?? 'India'}</td>
+              <td data-label="Country">{v.country ?? 'India'}</td>
               <td data-label="Tax ID">{v.taxNumber ?? v.pan}<small className="block soft">{v.taxNumber ? 'Tax number' : 'PAN'}</small></td>
               <td data-label="GSTIN">{v.gstin ?? <span className="soft">Not used</span>}</td>
               <td data-label="Bank account"><Account v={v} /></td>
@@ -65,7 +65,7 @@ function Changes({ v, onClose }: { v: VendorRow; onClose: () => void }) {
   return (
     <Dialog title={`Changes to ${v.legalName}`} onClose={onClose}>
       <div className="scroll"><table className="stack"><thead><tr><th>When</th><th>Detail</th><th>Before</th><th>After</th><th>Approved by</th></tr></thead>
-        <tbody>{data?.map((h, i) => <tr key={i}><td className="nowrap">{when(h.changedAt)}</td><td data-label="Detail">{h.field}</td><td data-label="Before">{h.oldValue}</td>
+        <tbody>{data?.map((h, i) => <tr key={i}><td className="nowrap">{when(h.changedAt)}</td><td data-label="Detail">{h.field}</td><td data-label="Before">{h.oldValue ?? <span className="soft">Not recorded</span>}</td>
           <td data-label="After">{h.newValue}</td><td data-label="Approved by">{h.caseId ? <Link to={`/cases/${h.caseId}`}>{h.actor}</Link> : h.actor}</td></tr>)}</tbody></table></div>
     </Dialog>
   )

@@ -20,6 +20,7 @@ import com.vendorgate.docs.GeminiReader;
 import com.vendorgate.docs.Kept;
 import com.vendorgate.docs.Marks;
 import com.vendorgate.docs.PagePictures;
+import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.synth.ForeignPack;
 import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.Scenario;
@@ -389,9 +390,11 @@ public class ApiController {
 
     @GetMapping("/vendors/{id}/history")
     List<Map<String, Object>> history(@PathVariable long id) {
-        return db.sql("""
+        List<Map<String, Object>> changes = db.sql("""
                 select changed_at as "changedAt", field, old_value as "oldValue", new_value as "newValue", actor, case_id as "caseId"
                 from vendor_history where vendor_id = :id order by id desc""").param("id", id).query().listOfRows();
+        changes.forEach(c -> c.put("field", RuleEngine.label((String) c.get("field"))));
+        return changes;
     }
 
     // ------------------------------------------------------------- fraud list
