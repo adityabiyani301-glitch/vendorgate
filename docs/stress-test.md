@@ -1,13 +1,14 @@
 # Sentinel: stress test report
 
-27 December 2026
+27 December 2026, with a second round on 31 December 2026 in part 10
 
 ## 1. The result in short
 
 - **60 weak spots were found and fixed.** 30 of them were serious. Money could have gone to the wrong account, for example, or the whole site could have been stopped.
+- **The second round fixed 13 more, on the site that is online now.** Most of them made it slow, or left an empty page after a restart. On a small server it is about three times faster. See part 10.
 - **Regression test: all 186 automatic tests pass on the final version.** 98 of them are from before the stress test. The other 88 are new, and most of them repeat the attacks.
 - **The 320 cases on the running site are unchanged.**
-- **A server with 512 MB of memory is enough.** That is the $7 plan of Render.
+- **A server with 512 MB of memory is enough.** That is the $7 plan of Render. The free plan has the same memory, but it is slower and falls asleep.
 - Some risks stay open. They are in part 8.
 
 ## 2. What was done
@@ -155,13 +156,13 @@ The 8 adapted tests:
 - One is stricter: when a number can be read in two ways, a person has to look (no. 1).
 - Two got one more check or one more technical detail.
 
-What these tests do not show: the automatic tests use a stand-in for Gemini, so they prove the rules and not how well Gemini reads. The website has no automatic tests of its own, a script clicks through it. Nothing was tried on Render itself yet.
+What these tests do not show: the automatic tests use a stand-in for Gemini, so they prove the rules and not how well Gemini reads. The website has no automatic tests of its own, a script clicks through it. Render itself came later, in the second round.
 
 `test.cmd` runs all of them again. It takes about 6 and a half minutes, uses a database of its own and does not touch any case. Close the site first when the code has changed.
 
 ## 5. Many people at once, and 512 MB
 
-The small server is what Render sells for $7: 512 MB of memory and half a processor. It was measured in the afternoon and again in the evening. In the evening this PC had slowed its processor down by more than a third, so the slower numbers come from there.
+These are the numbers of the first round, part 10 has the newer ones. The small server is what Render sells for $7: 512 MB of memory and half a processor. It was measured in the afternoon and again in the evening. In the evening this PC had slowed its processor down by more than a third, so the slower numbers come from there.
 
 | Test on the small server | Result |
 |---|---|
@@ -205,14 +206,85 @@ The small server is what Render sells for $7: 512 MB of memory and half a proces
 - A name that differs in one letter is only a remark, not a stop.
 - A few very large junk files keep the smallest server busy for a minute each. JPEG 2000 scans take about a minute there.
 - An email can arrive twice if the server dies in the very second in which it is sent.
-- The Docker file for going online has not been tried, because there is no Docker on this PC.
 
 ## 9. What comes next
 
 1. **Save the work on GitHub:** done.
 2. **Login and limits:** a login for reviewers and a limit for each visitor. Samples that also work for the second visitor are there now, under "Try a sample", and the private mail address is hidden.
-3. **Go online:** Render with the $7 plan and a database at Neon. `render.yaml` still names the free plan. The Docker file gets its first real try there.
-4. **A short test on the real address:** upload, decision, mail, and a restart in the middle.
+3. **Go online:** done on 30 December, with Render and a database at Neon.
+4. **A short test on the real address:** done on 31 December, see part 10.
 5. **The demo video.**
 
 After every change `test.cmd` shows whether something old has broken.
+
+## 10. Second round, 31 December: speed, restarts and the real site
+
+By then the site was online at Render, with its database at Neon. This round looked for everything that makes it slow, stops it or leaves a visitor in front of an empty page. The hard tests ran on a copy with the same limits as Render. The real site was read, and visited by a moderate number of made-up visitors.
+
+### Weak spots 61 to 73
+
+| No. | What went wrong | How bad | How it was fixed |
+|---|---|---|---|
+| 61 | With one processor, Java answered all visitors one after the other. A long answer, such as a report, held up everybody, and also the health check of Render, which starts a server again that misses it for a minute | Serious | Four answers at a time |
+| 62 | In the first minutes after a start, Java cleaned its whole memory each time it had compiled some more of the program. Nobody got an answer meanwhile, and on a tenth of a processor that can take seconds | Medium | A setting of Java. The start got faster as well |
+| 63 | The app gave up its start when the database was not awake yet | Serious | It waits for the database for up to 90 seconds |
+| 64 | A database that is full refuses everything, also a decision and an email. The free one at Neon holds 1 GB | Serious | New files are refused a little earlier, in words. Everything else goes on working |
+| 65 | The same page, report or signature was drawn again for every visitor | Medium | It is drawn once and kept for a while, in a limited part of the memory |
+| 66 | Drawing a page or a photo took longer than it had to | Medium | A faster way to the same picture. 360 made-up pictures and 6,306 results from damaged papers are the same as before |
+| 67 | After every start, the first person who downloaded the sample papers waited for more than a minute | Medium | The zip files are made while the site is built |
+| 68 | A page that was open while the server started again kept its gaps: no pictures, no signatures, no investigator | Medium | The missing parts are asked for again until they are there |
+| 69 | A folder upload gave up after 37 seconds without the server. A server that was asleep needs longer | Medium | It goes on for 97 seconds. No file counts twice |
+| 70 | A free server falls asleep after 15 minutes without a visitor, also in the middle of a large upload whose sender does something else | Medium | It opens its own website every 5 minutes, but only while it has files to check |
+| 71 | A forgotten tab kept the online database awake day and night. The free plan has 400 hours a month, and after that the database stops until the next month | Medium | A page rests while it is hidden, and after half an hour without a touch. It goes on as soon as somebody is back |
+| 72 | A start took long on a small processor | Medium | The start is practised while the site is built, and Java keeps what it has learned |
+| 73 | A visitor who woke the server saw an empty page and no word | Small | After 5 seconds the page says that the server is probably starting, and goes on by itself |
+
+### Before and after, on the copy
+
+| | Before | After |
+|---|---|---|
+| **Half a processor, the $7 plan** | | |
+| Answers for 40 visitors in 12 seconds | 423 | 1,260 to 1,758 |
+| PDF report, while they are there | 43 seconds | 0.5 to 3.5 seconds |
+| All details of a case, at the same time | 11 seconds | 0.2 to 0.7 seconds |
+| Picture of a page, at the same time | 10 seconds | 0.02 to 0.1 seconds |
+| Recognise a photo that was just chosen | 4.2 seconds | 0.2 to 0.4 seconds |
+| Start | 6 seconds | 2 seconds |
+| **A tenth of a processor, the free plan** | | |
+| Start | 27 to 31 seconds | About 10 seconds |
+| Slowest health check with 40 visitors | 8 seconds, which counts as three misses | 2.2 seconds |
+| Zip of the sample papers, first download after a start | 52 to 79 seconds | 2 to 4 seconds |
+
+### The real site
+
+The same visits before and after the repairs:
+
+| | Before | After |
+|---|---|---|
+| Answers for 40 visitors in 12 seconds | 402 | 496 |
+| All details of a case, while they are there | 25 seconds | 2.3 seconds |
+| PDF reports, while they are there | 6 were not finished after 60 seconds | All finished, after 15 seconds at most |
+| Recognise a photo, with 8 people adding files | 24 seconds | 4 seconds |
+| One visitor alone | Every page within 0.6 seconds, a report in 2 seconds | Every page within 0.4 seconds, a report in 1 second. The first time after a start it can take 4 seconds |
+
+- No request failed, and the server never started again by itself.
+- After the first update there was a gap of up to 10 seconds while 20 visitors were there and everything was drawn for the first time. The most likely cause is no. 62. In the same test right after the next update, with that repair, the slowest health check took 0.7 seconds.
+- Two updates went online during the test. The site was asked every 15 seconds meanwhile and always answered.
+- All cases, vendors and emails on the site are the same as before the test.
+
+### What held
+
+- 3,600 slow connections and 400 slow readers: other people still got their answer within 0.23 seconds, and the memory stayed at 436 of 512 MB at most.
+- 60 people clicking around for 15 seconds: 6,968 answers, no error. 40 uploads at the same moment: all decided after 65 seconds. 120 files in one bulk upload: decided after 143 seconds.
+- 149 broken requests: no server error.
+- Two servers at once, as during an update, and one of them killed in the middle of its work: 18 cases, each with one decision and one mail.
+- The database arrived 25 seconds after the server, or was gone in the middle of an investigation: everything went on by itself.
+
+### What the free plans mean
+
+- **Render:** a tenth of a processor and 512 MB of memory. The server falls asleep after 15 minutes without a visitor, and the next one waits about a minute. Render may also start it again at any time. While it sleeps, no reminders and no copies of mails go out.
+- **Neon:** 1 GB of data, and 400 hours a month in which the database is awake.
+- Both take 5 GB of traffic a month.
+- Both the $7 plan at Render and a service that opens `/api/version` every 10 minutes keep the server awake. That address does not wake the database.
+
+All 297 automatic tests pass on this version, 31 December, 18:04.
