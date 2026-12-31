@@ -4,7 +4,8 @@ services:
   - type: web
     name: sentinel-vendor-onboarding
     runtime: docker
-    plan: 0.5c-512mb
+    # Falls asleep after 15 minutes without a visitor. "0.5c-512mb" for $7 a month stays awake and is faster.
+    plan: free
     region: singapore
     healthCheckPath: /actuator/health
     envVars:
