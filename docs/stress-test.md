@@ -1,11 +1,12 @@
 # Sentinel: stress test report
 
-27 December 2026, with a second round on 31 December 2026 in part 10
+27 December 2026, with a second round on 31 December 2026 in part 10 and a third one until 1 January 2027 in part 11
 
 ## 1. The result in short
 
 - **60 weak spots were found and fixed.** 30 of them were serious. Money could have gone to the wrong account, for example, or the whole site could have been stopped.
 - **The second round fixed 13 more, on the site that is online now.** Most of them made it slow, or left an empty page after a restart. On a small server it is about three times faster. See part 10.
+- **The third round sent every test paper through the site like a person would, and fixed 22 more.** Every paper now gets the answer in its checklist. See part 11.
 - **Regression test: all 186 automatic tests pass on the final version.** 98 of them are from before the stress test. The other 88 are new, and most of them repeat the attacks.
 - **The 320 cases on the running site are unchanged.**
 - **A server with 512 MB of memory is enough.** That is the $7 plan of Render. The free plan has the same memory, but it is slower and falls asleep.
@@ -288,3 +289,60 @@ The same visits before and after the repairs:
 - Both the $7 plan at Render and a service that opens `/api/version` every 10 minutes keep the server awake. That address does not wake the database.
 
 All 297 automatic tests pass on this version, 31 December, 18:04.
+
+## 11. Third round, 31 December and 1 January: every test paper, from the first click to the last mail
+
+Part 10 was about speed. This round was about right answers. A script sent every test paper through a copy of the site and compared the result, the reason, the email, its copy and the audit trail with the checklist. A real browser did the rest like a person: upload, correct, decide, send a reminder, and answer as the vendor, on a laptop and on a phone.
+
+| What was sent | Result |
+|---|---|
+| The 413 test cases | All as in the checklist. 34 of them need AI and ran with the real Gemini |
+| 98 fresh cases, with vendors that nobody had used before | All as in the checklist |
+| The 58 foreign cases | All as in the checklist. 12 of them ran with the real Gemini, the others with saved answers |
+| 12 papers that attack the AI or the server | All stopped as planned |
+| The 225 samples, and every "Try it" button twice | All as expected, and the same both times |
+| 155 corrected papers, sent back through the private link | 111 approved by the rules, 44 new businesses confirmed by a person |
+| Five reminders in a row, and a mail service that refuses | The mails wait and follow. After the fifth reminder a person takes over |
+| Four of the heaviest files that the site accepts, at the same moment, with an AI that takes 30 seconds | All four were read. At most 105 of 230 MB were in use |
+
+The first pass did not look like this. It found the mistakes below. The table shows the results after the repairs.
+
+### Weak spots 74 to 95
+
+| No. | What went wrong | How bad | How it was fixed |
+|---|---|---|---|
+| 74 | On a page that nobody can read, the AI could make up a whole company. The letter then went to a made-up address | Serious | Nothing is taken from such a page. The vendor is asked for a better copy |
+| 75 | A number that only the second answer of the AI had counted as confirmed, because it was compared with itself | Serious | The AI looks at that page once more. If that does not settle it, a person has to |
+| 76 | Two business types were ticked on a form, and nobody was told | Medium | The second tick is read from the text of the page |
+| 77 | A PIN code with a digit missing was not mentioned when the address also had one | Medium | The box for the PIN code counts first |
+| 78 | Some new businesses could never be approved. The site asked for another run each time | Medium | What a person has already seen on the screen does not stop the approval |
+| 79 | A new business was compared with the record and the signature of somebody else, only because both owners have the same name | Medium | A name alone is not enough for an owner |
+| 80 | An address counted as different when only one of the two had the PIN code | Small | It counts as the same |
+| 81 | The letter about a second registration contradicted itself: "we are working on it" and "we cannot go ahead" | Medium | It says that the second one is not needed, and how far the first one is |
+| 82 | An empty file was only called "not a PDF" | Small | The site says that it is empty |
+| 83 | A file that was moved after it was chosen looked like a server that does not answer | Medium | The site names the file |
+| 84 | While Google was busy, a scan could wait for more than a minute | Medium | A second model is asked at the same time, and the first good answer counts |
+| 85 | When the connection broke before the answer was there, the papers had to be sent again. The second case was then rejected as a duplicate | Medium | The page sends them again by itself, and they count once. The same goes for the papers a vendor sends back |
+| 86 | Right after the vendor had sent the right paper, the page still said for a moment that something is missing | Small | It waits for the new answer |
+| 87 | The sample with the wrong document did not say that it needs AI | Small | It does now |
+| 88 | On a scan that nobody can read, "List every detail" filled the page with made-up details, some of them only the word "null". The page called every field "Missing" or "Blank", and pages of pure noise "the wrong document" | Serious | The page says that the scan is not readable, and nothing is listed from it. The vendor is asked for a clearer copy of exactly these pages. A person who can read them can type the details in |
+| 89 | Such a scan was given to a second model as well, and waited for a list that is thrown away | Small | Neither of them is asked for any more |
+| 90 | A very noisy scan with four pages took 140 MB while the AI looked at it, and part of that stayed in the memory afterwards. Two of them one after the other made a copy of the site start again | Serious | The pages are in the memory once, and they are gone when the answer is there. The same scan takes 50 MB |
+| 91 | When several such files came at the same moment, some of them were given up because the memory was full | Medium | There is only so much room for pages that wait for an answer. The next file waits for its turn |
+| 92 | The button "Send reminder" said "Reminder sent" although no email address of the vendor was known | Small | It says "Not sent", and that no email can reach this vendor |
+| 93 | When a case needs a person and also something from the vendor, its page did not say that the vendor was asked. After the last reminder it said that a person takes over, although one had the case already | Small | The page says both. After the last reminder it says that no more go out |
+| 94 | With the repair of no. 84, a slow internet line looked like a slow model. At home, where a heavy scan needs 20 seconds to be sent, it was sent to a second model as well, and most of the calls ran out of time. One scan took 156 seconds | Medium | The time only counts once the scan has been sent. The same scan takes 38 seconds |
+| 95 | While the AI was not available, a folder inside the chosen folder with up to eight whole scans became one single case. A person had to split it later | Small | When every file has more than two pages, each gets a case of its own |
+
+### The real site
+
+Five new cases went through the real site, VO-2026-0078 to VO-2026-0082:
+
+- One was approved and one was rejected, both from one bulk upload.
+- One vendor got a reminder, sent a corrected paper through the private link and was approved.
+- One vendor from abroad was read by the AI. The Case Investigator looked at the case, and then a person approved it.
+- One scan was read by the AI and approved.
+
+All five ended as planned, their audit trails are complete, and all 8 emails arrived. The 77 cases from before are the same, apart from the reminders that went out on time.
+
+All 319 automatic tests pass on this version, 1 January, 02:26.

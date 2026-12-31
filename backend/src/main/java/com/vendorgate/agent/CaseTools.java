@@ -406,7 +406,8 @@ public class CaseTools {
                 values += v.size();
                 if (type == REGISTRATION_FORM) {
                     List<String> blank = comparison.stream().map(r -> (String) r.get("field")).filter(f -> d.get(f) == null).map(RuleEngine::label).toList();
-                    if (!blank.isEmpty()) o.set("leftBlank", json.valueToTree(blank));
+                    // What nobody can read is not left blank.
+                    if (!blank.isEmpty() && p.formReadable()) o.set("leftBlank", json.valueToTree(blank));
                     if (!p.taken().isEmpty()) {
                         ObjectNode from = o.putObject("blankButOnAnotherPaper");
                         p.taken().forEach((f, t) -> from.put(label(f), p.get(REGISTRATION_FORM, f) + ", from the " + name(t)));

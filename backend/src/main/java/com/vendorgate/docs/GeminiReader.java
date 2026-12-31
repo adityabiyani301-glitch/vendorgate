@@ -30,8 +30,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 import java.util.function.ToLongFunction;
 import java.util.regex.Matcher;
@@ -177,9 +179,16 @@ public class GeminiReader implements AiReader {
      * takes ten seconds each. So two models are asked almost at once then.
      */
     long slowMillis = 12_000, slowWhenBusyMillis = 2000;
+    /** What one question can need, in MB: fifteen pages full of scanner noise. How much it really is, nobody knows before they are drawn. */
+    private static final int MOST_PICTURES = 48;
+    /**
+     * Room for all pictures that wait for an answer, in MB. That can take minutes, and other files come in meanwhile. Without a
+     * limit, a few noisy scans at the same moment would fill the memory.
+     */
+    Semaphore room = new Semaphore((int) Math.max(MOST_PICTURES, Runtime.getRuntime().maxMemory() / 3 >> 20), true);
     /** The questions as they are asked now, see {@link #fingerprint}. */
-    private final String reading = fingerprint(request(new byte[0], ""), ToPdf.SEEN_DPI), listing = fingerprint(detailsRequest(List.of(), ""), LIST_DPI),
-            marking = fingerprint(marksRequest(new byte[0], ""), 0);
+    private final String reading = fingerprint(request(new byte[0]), ToPdf.SEEN_DPI), listing = fingerprint(detailsRequest(List.of()), LIST_DPI),
+            marking = fingerprint(marksRequest(new byte[0]), 0);
 
     public GeminiReader(AppProperties props, JdbcClient db, JsonMapper json) {
         this.config = props.ai();
@@ -258,12 +267,7 @@ public class GeminiReader implements AiReader {
 
     /** @param notBy the reader whose answer is there already, or null */
     private List<DocRead> read(String fileName, String pages, byte[] pdf, int first, int last, List<String> models, String notBy) throws Unavailable {
-        byte[][] shown = new byte[1][];
-        return ask(models, notBy, "reading " + pages + reading, Hashes.sha256(pdf), PATIENCE, saved -> true, model -> {
-            // Drawn only when there is no saved answer, and only once.
-            if (shown[0] == null) shown[0] = ToPdf.asSeen(pdf, first, last);
-            return request(shown[0], model);
-        }, (result, model) -> {
+        return ask(models, notBy, "reading " + pages + reading, Hashes.sha256(pdf), PATIENCE, saved -> true, () -> request(ToPdf.asSeen(pdf, first, last)), (result, model) -> {
             List<DocRead> docs = parse(fileName, result, model);
             if (docs.isEmpty()) throw new Unavailable("Gemini found no documents in the file");
             return docs;
@@ -289,7 +293,7 @@ public class GeminiReader implements AiReader {
         } catch (IOException | Limits.Unreadable | Limits.Busy e) {
             throw new Unavailable(NOT_DRAWN);
         }
-        return ask(config.models(), null, "marks on page " + page + " " + marking, Hashes.sha256(pdf), 40_000, saved -> fitted(saved, picture) != null, model -> marksRequest(Marks.png(picture), model), (result, model) -> {
+        return ask(config.models(), null, "marks on page " + page + " " + marking, Hashes.sha256(pdf), 40_000, saved -> fitted(saved, picture) != null, () -> marksRequest(Marks.png(picture)), (result, model) -> {
             Map<String, double[]> found = fitted(result, picture);
             // Another model is asked then.
             if (found == null) throw new IllegalStateException("It pointed at an empty place");
@@ -297,14 +301,14 @@ public class GeminiReader implements AiReader {
         });
     }
 
-    private static Map<String, Object> marksRequest(byte[] png, String model) {
+    private static Map<String, Object> marksRequest(byte[] png) {
         Map<String, Object> text = Map.of("type", "string"), box = Map.of("type", List.of("array", "null"), "items", Map.of("type", "integer"));
         Map<String, Object> props = new LinkedHashMap<>();
         props.put("signatureSeen", text);
         props.put("signature", box);
         props.put("stampSeen", text);
         props.put("stamp", box);
-        return question(model, MARKS_PROMPT, List.of(Map.of("type", "image", "mime_type", "image/png", "data", png), Map.of("type", "text", "text", "Find both marks on this page.")), props);
+        return question(MARKS_PROMPT, List.of(Map.of("type", "image", "mime_type", "image/png", "data", png), Map.of("type", "text", "text", "Find both marks on this page.")), props);
     }
 
     /** The places after a look at the page itself, or null when one of them is empty. */
@@ -383,6 +387,11 @@ public class GeminiReader implements AiReader {
 
     @Override
     public Look inspect(String fileName, byte[] pdf, int pages) throws Unavailable {
+        return inspect(fileName, pdf, pages, new CompletableFuture<>());
+    }
+
+    @Override
+    public Look inspect(String fileName, byte[] pdf, int pages, CompletableFuture<?> notNeeded) throws Unavailable {
         if (!available() && !knows(pdf)) throw new Unavailable(NO_KEY);
         String sha = Hashes.sha256(pdf);
         List<Look> parts = new ArrayList<>();
@@ -390,11 +399,8 @@ public class GeminiReader implements AiReader {
             List<Future<Look>> asked = new ArrayList<>();
             for (int[] part : parts(pages)) {
                 int from = part[0], to = part[1];
-                List<Object> shown = new ArrayList<>();
-                asked.add(pool.submit(() -> ask(config.models(), null, "every detail on pages " + from + " to " + to + " " + listing, sha, 100_000, saved -> saved.has("details"), model -> {
-                    if (shown.isEmpty()) shown.addAll(pages(pdf, from, to));
-                    return detailsRequest(shown, model);
-                }, (result, model) -> details(fileName, result, from, to, name(model)))));
+                asked.add(pool.submit(() -> ask(config.models(), null, "every detail on pages " + from + " to " + to + " " + listing, sha, 100_000, saved -> saved.has("details"),
+                        () -> detailsRequest(pages(pdf, from, to)), (result, model) -> details(fileName, result, from, to, name(model)), notNeeded)));
             }
             for (Future<Look> f : asked) parts.add(f.get());
         } catch (ExecutionException e) {
@@ -418,7 +424,7 @@ public class GeminiReader implements AiReader {
         return out;
     }
 
-    private static Map<String, Object> detailsRequest(List<Object> pages, String model) {
+    private static Map<String, Object> detailsRequest(List<Object> pages) {
         List<Object> input = new ArrayList<>(pages);
         input.add(Map.of("type", "text", "text", "List every detail on these pages."));
         Map<String, Object> text = Map.of("type", "string"), maybe = Map.of("type", List.of("string", "null")), number = Map.of("type", "integer"), detail = new LinkedHashMap<>();
@@ -437,12 +443,12 @@ public class GeminiReader implements AiReader {
         Map<String, Object> all = new LinkedHashMap<>();
         all.put("details", listOf(detail));
         all.put("misspelt", listOf(slip));
-        return question(model, DETAILS_PROMPT, input, all);
+        return question(DETAILS_PROMPT, input, all);
     }
 
-    /** What to do is said apart from the pages, so that nothing on a page can pass for a part of it. */
-    private static Map<String, Object> question(String model, String todo, List<Object> input, Map<String, Object> answer) {
-        return Map.of("model", model, "system_instruction", todo, "input", input, "response_format", Map.of("type", "text", "mime_type", "application/json", "schema",
+    /** What to do is said apart from the pages, so that nothing on a page can pass for a part of it. The model is filled in when one is asked. */
+    private static Map<String, Object> question(String todo, List<Object> input, Map<String, Object> answer) {
+        return Map.of("model", "", "system_instruction", todo, "input", input, "response_format", Map.of("type", "text", "mime_type", "application/json", "schema",
                 Map.of("type", "object", "required", List.copyOf(answer.keySet()), "properties", answer)));
     }
 
@@ -482,23 +488,33 @@ public class GeminiReader implements AiReader {
         return new Look(fileName, out, slips, by);
     }
 
-    /** One text of the answer, or an empty one. */
+    /** One text of the answer, or an empty one. Now and then AI writes the word "null" instead of leaving a value out. */
     private static String words(JsonNode n, String key, int most) {
-        return Clean.text(n.path(key).asString(""), most).strip();
+        String s = Clean.text(n.path(key).asString(""), most).strip();
+        return s.equalsIgnoreCase("null") ? "" : s;
     }
 
     private interface Request {
-        Map<String, Object> to(String model) throws IOException;
+        Map<String, Object> drawn() throws IOException;
     }
 
     private interface Answer<T> {
         T from(JsonNode result, String model) throws Unavailable;
     }
 
-    private static final String NOT_DRAWN = "The pages could not be drawn", NO_KEY = "No Gemini key is set up";
+    private static final String NOT_DRAWN = "The pages could not be drawn", NO_KEY = "No Gemini key is set up", NOT_NEEDED = "Not needed any more";
 
-    /** One question about one file. Every answer is saved under the kind of question and the model. */
     private <T> T ask(List<String> models, String notBy, String question, String sha, long patience, Predicate<JsonNode> usable, Request request, Answer<T> answer) throws Unavailable {
+        return ask(models, notBy, question, sha, patience, usable, request, answer, new CompletableFuture<>());
+    }
+
+    /**
+     * One question about one file. Every answer is saved under the kind of question and the model.
+     *
+     * @param notNeeded ends the question when it is done, also while the answer is on its way
+     */
+    private <T> T ask(List<String> models, String notBy, String question, String sha, long patience, Predicate<JsonNode> usable, Request request, Answer<T> answer,
+                      CompletableFuture<?> notNeeded) throws Unavailable {
         for (SavedReadings.Answer a : SavedReadings.of(sha, question)) {
             if (!name(a.model()).equals(notBy) && usable.test(a.result())) return answer.from(a.result(), a.model() + SavedReadings.SAVED);
         }
@@ -516,14 +532,20 @@ public class GeminiReader implements AiReader {
         long begun = System.currentTimeMillis();
         boolean silent = begun < silentUntil;
         long giveUp = begun + (silent ? Math.min(patience, SHORT_PATIENCE) : patience);
-        Duration most = Duration.ofMillis(Math.min(config.timeoutSeconds() * 1000L, silent ? Math.min(patience, SHORT_PATIENCE) : patience / (patience > 60_000 ? 3 : 2)));
+        long most = Math.min(config.timeoutSeconds() * 1000L, silent ? Math.min(patience, SHORT_PATIENCE) : patience / (patience > 60_000 ? 3 : 2));
+        // While the question is still on its way, nobody can say that Gemini is silent.
+        long longest = silent ? patience : most;
         String problem = "Gemini did not answer in time";
         Map<String, Integer> tries = new HashMap<>();
         Map<String, Long> notBefore = new HashMap<>();
         // Mostly one. While that one is slow, another model is asked as well, and the first good answer counts.
         List<Call> open = new ArrayList<>();
+        // The same pictures for every model. There is not enough memory for one set each.
+        Question drawn = null;
+        int taken = 0;
         try {
             for (int asked = 0; ; ) {
+                if (notNeeded.isDone()) throw new Unavailable(NOT_NEEDED);
                 Call c = open.stream().filter(Call::over).findFirst().orElse(null);
                 if (c != null) {
                     open.remove(c);
@@ -589,53 +611,77 @@ public class GeminiReader implements AiReader {
                     // Another file was asked to wait at this very moment, so this one waits as well.
                     if (model == null) continue;
                     if (notBefore.getOrDefault(model, 0L) > now) pause(notBefore.get(model) - now);
-                    open.add(call(model, request, most));
+                    if (drawn == null) {
+                        if (!room.tryAcquire(MOST_PICTURES, giveUp - now, TimeUnit.MILLISECONDS)) {
+                            throw new Unavailable("Too many large files are being read at the moment. Press \"Run again\" in a minute");
+                        }
+                        taken = MOST_PICTURES;
+                        drawn = drawn(request);
+                        int needed = Math.min(MOST_PICTURES, drawn.size());
+                        room.release(taken - needed);
+                        taken = needed;
+                        // Until here it was not Google that took so long. And if nobody needs the answer any more, the call would still count.
+                        giveUp += System.currentTimeMillis() - now;
+                        if (notNeeded.isDone()) continue;
+                    }
+                    open.add(call(model, drawn, most, longest, giveUp));
                     tries.merge(model, 1, Integer::sum);
                     asked++;
                     continue;
                 }
                 // Alone on its way, and slow. The second half of the calls of a day is kept for files that nobody has read yet.
-                long hurry = more && open.size() == 1 ? open.getFirst().since + (now < busyUntil ? slowWhenBusyMillis : slowMillis) : Long.MAX_VALUE;
+                long hurry = more && open.size() == 1 ? open.getFirst().moved.get() + (now < busyUntil ? slowWhenBusyMillis : slowMillis) : Long.MAX_VALUE;
                 if (hurry <= now) {
                     List<String> others = models.stream().filter(m -> !m.equals(open.getFirst().model) && usedToday(m) < config.dailyLimit() / 2)
                             .sorted(Comparator.comparingInt(m -> tries.getOrDefault(m, 0))).toList();
                     ToLongFunction<String> ready = m -> Math.max(pausedUntil.getOrDefault(m, 0L), notBefore.getOrDefault(m, 0L));
                     String other = others.stream().filter(m -> ready.applyAsLong(m) <= now).findFirst().orElse(null);
                     if (other != null) {
-                        open.add(call(other, request, most));
+                        open.add(call(other, drawn, most, longest, giveUp));
                         tries.merge(other, 1, Integer::sum);
                         asked++;
                         continue;
                     }
                     hurry = others.stream().mapToLong(ready).min().orElse(Long.MAX_VALUE);
                 }
-                Call.waitFor(open, Math.min(hurry, open.stream().mapToLong(o -> o.until).min().orElseThrow()) - now);
+                Call.waitFor(open, notNeeded, Math.min(hurry, open.stream().mapToLong(Call::until).min().orElseThrow()) - now);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new Unavailable("Stopped while waiting for Gemini");
         } finally {
-            for (Call c : open) {
-                c.answer.cancel(true);
-                record(c, false, "Not needed any more");
-            }
+            open.forEach(c -> c.answer.cancel(true));
+            if (drawn != null) drawn.forget();
+            room.release(taken);
+            open.forEach(c -> record(c, false, NOT_NEEDED));
         }
         // Not when another question was answered meanwhile. Then only this one was too hard.
         if (!silent && lastAnswer < begun) silentUntil = System.currentTimeMillis() + SILENCE;
         throw new Unavailable(problem);
     }
 
-    /** One request that is on its way. */
-    private record Call(String model, CompletableFuture<HttpResponse<String>> answer, long since, long until) {
+    /**
+     * One request that is on its way.
+     *
+     * @param moved when the last piece of the question went out. A slow line at home needs half a minute for a heavy scan, and
+     *              that is not the fault of the model
+     * @param most  time for the answer, counted from then on
+     * @param end   when it is over at the latest
+     */
+    private record Call(String model, CompletableFuture<HttpResponse<String>> answer, long since, AtomicLong moved, long most, long end) {
+        long until() {
+            return Math.min(moved.get() + most, end);
+        }
+
         /** True when there is something to look at: an answer, a mistake, or the end of its time. */
         boolean over() {
-            return answer.isDone() || System.currentTimeMillis() >= until;
+            return answer.isDone() || System.currentTimeMillis() >= until();
         }
 
         HttpResponse<String> result() throws IOException {
             if (!answer.isDone()) {
                 answer.cancel(true);
-                throw new HttpTimeoutException("No complete answer after " + (until - since) / 1000 + " seconds");
+                throw new HttpTimeoutException("No complete answer after " + (System.currentTimeMillis() - since) / 1000 + " seconds");
             }
             try {
                 return answer.join();
@@ -644,31 +690,34 @@ public class GeminiReader implements AiReader {
             }
         }
 
-        static void waitFor(List<Call> open, long millis) throws InterruptedException {
+        static void waitFor(List<Call> open, CompletableFuture<?> notNeeded, long millis) throws InterruptedException {
             try {
-                CompletableFuture.anyOf(open.stream().map(Call::answer).toArray(CompletableFuture[]::new)).get(Math.max(1, millis), TimeUnit.MILLISECONDS);
+                CompletableFuture.anyOf(Stream.concat(open.stream().map(Call::answer), Stream.of(notNeeded)).toArray(CompletableFuture[]::new)).get(Math.max(1, millis), TimeUnit.MILLISECONDS);
             } catch (TimeoutException | ExecutionException e) {
                 // Whoever waits looks at them one by one.
             }
         }
     }
 
-    private Call call(String model, Request request, Duration most) throws Unavailable {
-        byte[] body;
+    private Question drawn(Request request) throws Unavailable {
         try {
-            body = json.writeValueAsBytes(request.to(model));
+            return new Question(request.drawn(), json);
         } catch (IOException | Limits.Unreadable | Limits.Busy e) {
             // It would be the same for every model.
             log.warn("{}: {}", NOT_DRAWN, e.toString());
             throw new Unavailable(NOT_DRAWN);
         }
-        long now = System.currentTimeMillis();
+    }
+
+    private Call call(String model, Question question, long most, long longest, long giveUp) {
+        long now = System.currentTimeMillis(), end = Math.max(giveUp, now + longest);
+        AtomicLong moved = new AtomicLong(now);
         return new Call(model, Calls.start(HttpRequest.newBuilder(URI.create(config.baseUrl() + "/v1beta/interactions"))
-                .timeout(most)
+                .timeout(Duration.ofMillis(end - now))
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", config.apiKey())
                 .header("Api-Revision", "2026-05-20")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build(), LONGEST), now, now + most.toMillis());
+                .POST(question.to(model, () -> moved.set(System.currentTimeMillis()))).build(), LONGEST), now, moved, most, end);
     }
 
     /** An answer that cannot be saved is still an answer. It would only have to be paid for again. */
@@ -710,9 +759,8 @@ public class GeminiReader implements AiReader {
         return (m.group(1) == null ? 0 : Long.parseLong(m.group(1)) * 3_600_000) + (m.group(2) == null ? 0 : Long.parseLong(m.group(2)) * 60_000) + (long) Math.ceil(last);
     }
 
-    private static Map<String, Object> request(byte[] pdf, String model) {
-        return question(model, PROMPT, List.of(
-                // Bytes are written as base64, which needs much less memory than making a text of them first.
+    private static Map<String, Object> request(byte[] pdf) {
+        return question(PROMPT, List.of(
                 // With twice the dots it misread one value in 430 of the scans it was tried on, and eight without.
                 Map.of("type", "document", "mime_type", "application/pdf", "data", pdf, "resolution", "high"),
                 Map.of("type", "text", "text", "Read this file.")), answer());
@@ -799,9 +847,11 @@ public class GeminiReader implements AiReader {
 
     /** Every call counts, and how long it took is there for somebody who wonders why a file was slow. An answer is still an answer when this cannot be saved. */
     private void record(Call c, boolean ok, String detail) {
+        double sent = (c.moved.get() - c.since) / 1e3;
         try {
             db.sql("insert into ai_calls (model, ok, detail) values (:m, :ok, :d)").param("m", c.model).param("ok", ok)
-                    .param("d", String.format(Locale.ROOT, "%s after %.1f s", detail, (System.currentTimeMillis() - c.since) / 1e3)).update();
+                    // Whether the model was slow, or the line to it.
+                    .param("d", String.format(Locale.ROOT, "%s after %.1f s" + (sent > 2 ? ", %.1f s of it to send the question" : ""), detail, (System.currentTimeMillis() - c.since) / 1e3, sent)).update();
         } catch (DataAccessException e) {
             log.warn("A call to {} could not be counted", c.model, e);
         }

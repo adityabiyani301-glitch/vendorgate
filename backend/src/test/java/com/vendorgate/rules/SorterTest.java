@@ -106,6 +106,19 @@ class SorterTest {
         assertThat(Sorter.vendors(List.of(new Item(null, List.of()), new Item(null, List.of())), false)).hasSize(2);
     }
 
+    /** AI was not there, so only the number of pages is known. A vendor who sends single papers also sends some of one page. */
+    @Test
+    void thickFilesThatNobodyCouldReadAreAVendorEach() {
+        Item thick = new Item("one", List.of(), 4), three = new Item("one", List.of(), 3), thin = new Item("one", List.of(), 1);
+        assertThat(Sorter.vendors(List.of(thick, three, thick), false)).containsExactly(List.of(0), List.of(1), List.of(2));
+        assertThat(Sorter.vendors(List.of(thick, three, thin, thin), false)).containsExactly(List.of(0, 1, 2, 3));
+        assertThat(Sorter.vendors(List.of(thin, thin, thin, thin), false)).containsExactly(List.of(0, 1, 2, 3));
+        // One of them could be read, and it is the paper of one vendor.
+        assertThat(Sorter.vendors(List.of(gst("one", A), thick, thick), false)).containsExactly(List.of(0, 1, 2));
+        // The person said that it is one vendor.
+        assertThat(Sorter.vendors(List.of(thick, thick), true)).containsExactly(List.of(0, 1));
+    }
+
     @Test
     void businessesAbroadAreToldApartByTheirTaxNumber() {
         String[] de = {"legalName", "Tannenfink Möbelbau GmbH", "taxNumber", "DE013511138", "country", "Germany"}, es = {"legalName", "Muebles Campoespino S.L.", "taxNumber", "B00022079", "country", "Spain"};

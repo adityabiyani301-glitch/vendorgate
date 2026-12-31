@@ -17,8 +17,8 @@ export interface Alike {
   code: string; vendorCode: string | null; caseId: string | null; name: string | null; ref: string | null; status: Status | null; owner: Owner; createdAt: string | null
   rows: Evidence[]; shared: string[]; checks: string[]
 }
-/** Only while a case waits for the vendor. Otherwise all three are null. */
-export interface Waiting { waitingSince: string | null; remindersSent: number | null; remindedAt: string | null }
+/** Only while a case waits for the vendor. Otherwise all of them are null. Reminders do not arrive when no email can reach the vendor. */
+export interface Waiting { waitingSince: string | null; remindersSent: number | null; remindedAt: string | null; remindersArrived: boolean | null }
 /** LISTED: it is a vendor on the fraud list. SIMILAR: it is like one. CLEARED: a person compared the two, and it is somebody else. */
 export interface Flagged { fraud: 'LISTED' | 'SIMILAR' | 'CLEARED' | null; fraudCode: string | null }
 /** One line of a finding. The last three are only there when it compares a detail with a vendor on the fraud list. */
@@ -76,6 +76,8 @@ export interface CaseDetail extends Waiting, Flagged {
   id: string; ref: string; vendorName: string | null; status: Status; owner: Owner; summary: string | null; decidedBy: string | null
   round: number; batchId: string | null; sample: string | null; sampleVariant: number | null; createdAt: string
   runs: Run[]; comparison: CompareRow[]; missingDocuments: string[]; foreign: boolean
+  /** There is a form, but nobody can read it. */
+  blurredForm: boolean
   reminders: { sent: number; max: number; reached: boolean; nextAt: string } | null; vendorSeenAt: string | null
   onFile: { vendorCode: string; legalName: string; phone: string } | null
   files: { id: string; round: number; fileName: string; size: number; pages: number; uploadedAt: string; originalKind: 'JPEG' | 'PNG' | 'WORD' | null }[]
@@ -102,6 +104,8 @@ export interface SheetBox {
 }
 export interface SheetDoc {
   key: string; type: string; title: string; used: boolean; missing: boolean; fileId: string | null; fileName: string | null
+  /** Nobody can read it. */
+  blurred: boolean
   firstPage: number; lastPage: number; readBy: string | null; boxes: SheetBox[]
 }
 export interface Sheet {

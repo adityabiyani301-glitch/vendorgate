@@ -100,7 +100,7 @@ public class CaseQueries {
         List<Map<String, Object>> rows = db.sql("""
                 select c.id, c.ref, c.vendor_name as "vendorName", c.status, c.owner, c.summary, c.batch_id as "batchId", c.sample,
                        c.round, c.decided_by as "decidedBy", c.created_at as "createdAt", c.updated_at as "updatedAt", c.fraud, c.fraud_code as "fraudCode",
-                       w.since as "waitingSince", w.sent as "remindersSent", w.reminded_at as "remindedAt",
+                       w.since as "waitingSince", w.sent as "remindersSent", w.reminded_at as "remindedAt", w.arrived as "remindersArrived",
                        (select extract(epoch from (r.finished_at - r.started_at)) from runs r where r.case_id = c.id
                         order by r.queued_at desc limit 1) as "seconds",
                        (select f.file_name from case_files f where f.case_id = c.id order by f.uploaded_at limit 1) as "fileName"
@@ -165,7 +165,7 @@ public class CaseQueries {
         var found = db.sql("""
                 select c.id, c.ref, c.vendor_name as "vendorName", c.status, c.owner, c.summary, c.decided_by as "decidedBy", c.round,
                        c.batch_id as "batchId", c.deep_read as "deepRead", c.sample, c.created_at as "createdAt", c.updated_at as "updatedAt", c.fraud, c.fraud_code as "fraudCode",
-                       w.since as "waitingSince", w.sent as "remindersSent", w.reminded_at as "remindedAt"
+                       w.since as "waitingSince", w.sent as "remindersSent", w.reminded_at as "remindedAt", w.arrived as "remindersArrived"
                 from cases c""" + " " + Reminders.SINCE + " where c.id = :id").param("id", id).query().listOfRows();
         if (found.isEmpty()) throw new Problem(404, "This case does not exist");
         Map<String, Object> out = new LinkedHashMap<>(found.getFirst());
@@ -214,6 +214,7 @@ public class CaseQueries {
         out.put("onFile", known == null || id.equals(source) ? null : known);
         out.put("comparison", comparison(p, id.equals(source) ? null : known, id));
         out.put("foreign", p.foreign());
+        out.put("blurredForm", p.has(REGISTRATION_FORM) && !p.formReadable());
         out.put("missingDocuments", RuleEngine.documentsFor(p).stream()
                 .filter(t -> !p.has(t)).map(Enum::name).toList());
         return out;
@@ -309,15 +310,17 @@ public class CaseQueries {
                 .orElse(Map.of());
         List<String> changed = known == null ? List.of() : RuleEngine.changedFields(p, known);
         List<Map<String, Object>> rows = new ArrayList<>();
-        boolean noForm = !p.has(REGISTRATION_FORM);
+        boolean noForm = !p.has(REGISTRATION_FORM), blurred = !noForm && !p.formReadable();
         for (String f : fields(p)) {
-            String form = p.written(REGISTRATION_FORM, f), used = p.get(REGISTRATION_FORM, f);
+            String used = p.get(REGISTRATION_FORM, f), written = p.written(REGISTRATION_FORM, f);
+            // On a page that nobody can read, nobody can say that a signature is missing.
+            String form = blurred && "no".equals(written) ? null : written;
             DocType from = p.takenFrom(f);
             List<Map<String, Object>> documents = new ArrayList<>();
             for (DocType t : List.of(GST_CERTIFICATE, PAN_CARD, TAX_DOCUMENT, BANK_PROOF)) {
                 String v = p.get(t, f);
                 if (v != null) {
-                    documents.add(Map.of("type", t.name(), "label", t.label, "value", v, "match", noForm || t == from ? "NONE" : same(p, t, f, used, v),
+                    documents.add(Map.of("type", t.name(), "label", t.label, "value", v, "match", noForm || blurred && form == null || t == from ? "NONE" : same(p, t, f, used, v),
                             "corrected", overrides.containsKey(t.name() + "." + f)));
                 }
             }

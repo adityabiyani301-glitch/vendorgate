@@ -133,7 +133,7 @@ export default function Dashboard() {
                 <tr key={r.id} className="link" onClick={() => go(`/cases/${r.id}`)}>
                   <td><Link className="plain" to={`/cases/${r.id}`} onClick={(e) => e.stopPropagation()}>{r.vendorName ?? r.fileName ?? r.ref}</Link><small className="block soft">{r.ref}<span className="got">, received {when(r.createdAt)}</span></small></td>
                   <td><StatusBadge status={r.status} owner={r.owner} />
-                    {r.waitingSince && <div className="held"><WaitingFor c={r} /><RemindButton id={r.id} remindedAt={r.remindedAt} onSent={list.reload} /></div>}</td>
+                    {r.waitingSince && <div className="held"><WaitingFor c={r} /><RemindButton c={r} onSent={list.reload} /></div>}</td>
                   <td className="reason">{r.summary}<Shares r={r} /><Fraud r={r} /></td>
                   <td className="nowrap" data-label="Decided by"><Decided r={r} /></td>
                 </tr>))}

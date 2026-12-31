@@ -56,7 +56,7 @@ public class Intake {
 
     private record Waiting(UUID id, String fileName, byte[] content, String originalKind, int tries) {}
 
-    private record Seen(UUID id, String folder, String fileName, String sample, String read) {}
+    private record Seen(UUID id, String folder, String fileName, int pages, String sample, String read) {}
 
     private final JdbcClient db;
     private final TransactionTemplate tx;
@@ -234,9 +234,9 @@ public class Intake {
                 where id = :u and status = 'SORTING'""").param("u", upload).update();
         if (open == 0) return List.of();
         boolean deep = db.sql("select deep_read from uploads where id = :u").param("u", upload).query(Boolean.class).single();
-        List<Seen> files = db.sql("select id, folder, file_name, sample, read_result::text as read from upload_files where upload_id = :u order by position")
+        List<Seen> files = db.sql("select id, folder, file_name, pages, sample, read_result::text as read from upload_files where upload_id = :u order by position")
                 .param("u", upload).query(Seen.class).list();
-        List<Sorter.Item> items = files.stream().map(f -> new Sorter.Item(f.folder(), docs(f))).toList();
+        List<Sorter.Item> items = files.stream().map(f -> new Sorter.Item(f.folder(), docs(f), f.pages())).toList();
         List<List<Integer>> vendors = new ArrayList<>(Sorter.vendors(items, false));
         vendors.sort(Comparator.comparing(List::getFirst)); // the case numbers follow the order of the files
         List<UUID> runs = new ArrayList<>();

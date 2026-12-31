@@ -83,7 +83,7 @@ A flagged case has the label "Fraud match" in the list of all cases. It shows bo
 | Blue | Blank here, but shown on another document |
 | Grey | Not checked. There is nothing to check it against. |
 
-The PDF report has the same boxes. For cases from before this tab existed, the button **List every detail** asks AI for the full list once.
+The PDF report has the same boxes. For cases from before this tab existed, the button **List every detail** asks AI for the full list once. From a page that nobody can read, nothing is listed, because AI would make the details up. The tab says so, and the vendor has to send a better copy.
 
 **Papers that do not look like a form.** AI answers two questions about a file: what the usual values are, and what every single detail on the pages is and where. The two answers are put together, so one often fills a gap of the other. When there is no form, a letter, an email or a chat with the vendor's details is checked like one. An invoice or a quotation is not. When the list of details fails because Google is busy, it is asked for again up to three times, and an open case is checked again if the list shows something new.
 

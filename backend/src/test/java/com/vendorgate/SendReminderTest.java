@@ -114,6 +114,7 @@ class SendReminderTest {
             assertThat(waiting).isBetween(Duration.ofMinutes(125), Duration.ofMinutes(126));
             assertThat(c.path("remindersSent").asInt(-1)).isZero();
             assertThat(c.path("remindedAt").isNull()).isTrue();
+            assertThat(c.path("remindersArrived").isNull()).as("there is none yet").isTrue();
         }
 
         var answer = press(id, "Asha Rao");
@@ -137,6 +138,7 @@ class SendReminderTest {
         assertThat(Duration.between(Instant.parse(c.path("waitingSince").asString()), Instant.now())).isGreaterThan(Duration.ofMinutes(124));
         assertThat(c.path("remindersSent").asInt()).isEqualTo(1);
         assertThat(Duration.between(Instant.parse(c.path("remindedAt").asString()), Instant.now())).isLessThan(Duration.ofMinutes(1));
+        assertThat(c.path("remindersArrived").asBoolean(false)).isTrue();
     }
 
     @Test
@@ -198,6 +200,9 @@ class SendReminderTest {
         assertThat(r).hasStatusOk();
         assertThat(r.getResponse().getContentAsString()).contains("no address is known");
         assertThat(mails(id, "kind || ' ' || coalesce(to_address, 'nobody') || ' ' || status")).isEqualTo("INFO_NEEDED nobody RECORDED|REMINDER nobody RECORDED");
+        for (JsonNode c : List.of(get("/api/cases/" + id), get("/api/cases").path("rows").get(0))) {
+            assertThat(c.path("remindersArrived").asBoolean(true)).as("so the page does not say that it was sent").isFalse();
+        }
         TestDb.waitFor("both copies", 15, () -> sent.size() == 2);
         assertThat(sent).allSatisfy(m -> assertThat(m.path("to").findValuesAsString("email")).containsExactly(OWN));
     }

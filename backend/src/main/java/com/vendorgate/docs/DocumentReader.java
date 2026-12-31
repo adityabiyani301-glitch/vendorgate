@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.function.IntPredicate;
@@ -151,11 +152,13 @@ public class DocumentReader {
         List<DocRead> seen = null;
         // The full list of details is asked for at the same time, so nobody waits longer for it.
         int pageCount = text.pages();
-        FutureTask<Look> inspecting = wantsAi && (ai.available() || ai.knows(f.content())) ? new FutureTask<>(() -> ai.inspect(f.name(), f.content(), pageCount)) : null;
+        CompletableFuture<Void> notNeeded = new CompletableFuture<>();
+        FutureTask<Look> inspecting = wantsAi && (ai.available() || ai.knows(f.content())) ? new FutureTask<>(() -> ai.inspect(f.name(), f.content(), pageCount, notNeeded)) : null;
         if (inspecting != null) Thread.startVirtualThread(inspecting);
         if (wantsAi) {
             try {
-                seen = onRealPages(ai.read(f.name(), f.content()), pageCount);
+                // Before anybody else looks. Another model could make up what this one could not read.
+                seen = onRealPages(ai.read(f.name(), f.content()), pageCount).stream().map(BothAnswers::judged).toList();
                 // A backup model may have done the reading.
                 all.methods.add(seen.isEmpty() ? ai.name() : seen.getFirst().readBy());
             } catch (AiReader.Unavailable e) {
@@ -174,8 +177,9 @@ public class DocumentReader {
         }
         // Not on a page where something is hidden, because that could be the hyphen.
         if (seen != null && !invisible) seen = withPrintedEmail(seen, f.content(), p -> p > hidden.size() || hidden.get(p - 1).runs().isEmpty());
-        if (seen != null) seen = seen.stream().map(BothAnswers::judged).toList();
-        if (inspecting != null) {
+        boolean blurred = seen != null && BothAnswers.blurred(seen, pageCount);
+        if (blurred) notNeeded.complete(null);
+        if (inspecting != null && !blurred) {
             Look look = new Look(f.name(), List.of(), List.of(), ai.name());
             boolean answered = false;
             try {

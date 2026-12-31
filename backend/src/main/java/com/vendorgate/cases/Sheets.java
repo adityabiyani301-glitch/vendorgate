@@ -2,6 +2,7 @@ package com.vendorgate.cases;
 
 import com.vendorgate.cases.CaseService.Problem;
 import com.vendorgate.docs.AiReader;
+import com.vendorgate.docs.BothAnswers;
 import com.vendorgate.docs.DocumentReader;
 import com.vendorgate.docs.Kept;
 import com.vendorgate.docs.Limits;
@@ -149,13 +150,14 @@ public class Sheets {
             doc.put("title", d.title());
             doc.put("used", d.used());
             doc.put("missing", d.read() == null);
+            doc.put("blurred", d.blurred());
             doc.put("fileId", file == null ? null : file.id());
             doc.put("fileName", d.read() == null ? null : d.read().fileName());
             doc.put("firstPage", first);
             doc.put("lastPage", end);
             doc.put("readBy", d.read() == null ? null : d.read().readBy());
             List<Map<String, Object>> boxes = new ArrayList<>();
-            if (d.read() == null && d.boxes().isEmpty()) counts.merge(Sheet.State.MISSING, 1, Integer::sum);
+            if (d.read() == null && d.boxes().isEmpty() || d.blurred() && d.type() != DocType.OTHER) counts.merge(Sheet.State.MISSING, 1, Integer::sum);
             for (Sheet.Box b : d.boxes()) {
                 // On a copy that was replaced, only the fraud list still matters.
                 if (d.used() || b.state() == Sheet.State.FRAUD) counts.merge(b.state(), 1, Integer::sum);
@@ -184,8 +186,18 @@ public class Sheets {
         out.put("counts", counts);
         out.put("unread", p.read.unreadPages());
         // Files whose list has only what we asked for, because AI did not go through them detail by detail.
-        out.put("short", read.read.docs().stream().map(DocRead::fileName).distinct().filter(n -> shortList(p, n)).toList());
+        List<String> blurred = files.stream().filter(f -> blurred(p, f)).map(StoredFile::fileName).toList();
+        out.put("short", read.read.docs().stream().map(DocRead::fileName).distinct().filter(n -> !blurred.contains(n) && shortList(p, n)).toList());
         return out;
+    }
+
+    private static List<DocRead> papersIn(StoredFile f, Packet p) {
+        return p.read.docs().stream().filter(d -> d.fileName().equals(f.fileName())).toList();
+    }
+
+    /** True when nobody can read this file. AI would list a whole paper all the same, with details that it has made up. */
+    private static boolean blurred(Packet p, StoredFile f) {
+        return BothAnswers.blurred(papersIn(f, p), f.pages());
     }
 
     private static Finding newer(Finding f, String remark) {
@@ -334,10 +346,12 @@ public class Sheets {
         Packet p = cases.packet(id);
         List<StoredFile> todo = files(id).stream().filter(f -> p.read.looks().stream().noneMatch(l -> l.fileName().equals(f.fileName()) && !Places.BY_TEXT.equals(l.by()))).toList();
         if (todo.isEmpty()) return 0;
+        List<StoredFile> clear = todo.stream().filter(f -> !blurred(p, f)).toList();
+        if (clear.isEmpty()) throw new Problem(409, "These pages are too blurred or noisy to read, so there is nothing to list. The vendor has to send a better copy");
         List<Look> found = new ArrayList<>();
         String problem = null;
         try (var pool = Executors.newFixedThreadPool(Limits.filesAtOnce(3))) {
-            List<Future<Look>> asked = todo.stream().map(f -> pool.submit(() -> ai.inspect(f.fileName(), new Contents().of(f), f.pages()))).toList();
+            List<Future<Look>> asked = clear.stream().map(f -> pool.submit(() -> BothAnswers.readable(ai.inspect(f.fileName(), new Contents().of(f), f.pages()), papersIn(f, p)))).toList();
             for (Future<Look> one : asked) {
                 try {
                     if (!one.get().details().isEmpty()) found.add(one.get());

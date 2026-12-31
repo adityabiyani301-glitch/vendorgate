@@ -489,7 +489,7 @@ dialog.wide h2 { overflow-wrap: anywhere; }
 .docs button { justify-content: start; text-align: left; gap: 12px; padding: 8px 12px; white-space: normal; max-width: 330px; }
 .docs button[aria-pressed='true'] { border-color: var(--link); background: var(--quiet); }
 .docs small { display: block; font-weight: 400; color: var(--soft); overflow-wrap: anywhere; }
-.docs b { border-radius: 5px; min-width: 24px; padding: 1px 8px; text-align: center; color: #fff; font-size: 13px; }
+.docs b { border-radius: 5px; min-width: 24px; padding: 1px 8px; text-align: center; color: #fff; font-size: 13px; white-space: nowrap; }
 .docs b.fraud { background: var(--fraud-full); }
 .docs b.bad { background: var(--bad-full); }
 .docs b.miss { background: var(--miss-full); }
@@ -531,6 +531,7 @@ dialog.wide h2 { overflow-wrap: anywhere; }
 .filters button.ok { color: var(--ok); }
 .filters button.taken { color: var(--vendor); }
 .found ol { list-style: none; margin: 0; padding: 0; }
+.found > .notice:first-child { margin-top: 0; }
 .found li { border-top: 1px solid var(--line); padding: 9px 8px; border-left: 3px solid transparent; }
 .found li.active { background: var(--quiet); }
 .found li.fraud { border-left-color: var(--fraud-full); background: var(--bad-bg); }

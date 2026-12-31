@@ -73,7 +73,7 @@ const MORE = [
   'A new row on the fraud list counts at once. Cases that were decided before are not opened again.',
   'When a person has to decide, AI can investigate the case. It looks things up in the papers, our records and earlier cases, and shows every step and its sources. It changes nothing.',
   'A step with nothing to compare is shown in grey, never as passed. For example, an invoice has no PAN to check.',
-  'Every case has a tab "All details". It lists every detail on every page, also the ones that nobody asked for, and draws a box around each: filled dark red is like the fraud list, red is wrong, dashed pink is missing, orange needs a look, green matches, and grey was not checked.',
+  'Every case has a tab "All details". It lists every detail on every page, also the ones that nobody asked for, and draws a box around each: filled dark red is like the fraud list, red is wrong, dashed pink is missing, orange needs a look, green matches, and grey was not checked. From a page that nobody can read, nothing is listed.',
   'The layout does not matter. When there is no form, a letter, an email or a chat message with the vendor\'s details is checked like one. An invoice or a quotation is not a registration, so the form is still asked for.',
   'A business outside India is asked for a tax document of its own country instead of PAN and GST papers. When the registers confirm its tax number and bank account, it can be approved like an Indian one.',
   'Documents can be in any language. Names and addresses stay in their own alphabet and are never translated.',

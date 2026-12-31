@@ -46,8 +46,11 @@ public final class Sheet {
      */
     public record Box(String key, String field, String label, String printed, String english, String value, State state, List<String> notes, Detail detail) {}
 
-    /** @param read null for a document that is missing */
-    public record Doc(String key, DocType type, String title, DocRead read, boolean used, int lastPage, List<Box> boxes) {}
+    /**
+     * @param read    null for a document that is missing
+     * @param blurred nobody can read it, so nobody can say what is missing on it
+     */
+    public record Doc(String key, DocType type, String title, DocRead read, boolean used, boolean blurred, int lastPage, List<Box> boxes) {}
 
     private static final List<String> FORM = List.of("requestType", "legalName", "tradeName", "entityType", "address", "state", "country", "pan", "gstin", "taxNumber", "msme", "contactName", "email", "phone",
             "bankName", "accountHolder", "accountNumber", "ifsc", "bankCode", "declaration", "date", "signed", "stamped");
@@ -83,7 +86,7 @@ public final class Sheet {
         for (DocRead d : p.others()) out.add(document(p, d, about, findings, original));
         if (!p.has(REGISTRATION_FORM)) out.add(missingForm(p));
         for (DocType t : RuleEngine.documentsFor(p)) {
-            if (t != REGISTRATION_FORM && !p.has(t)) out.add(new Doc(t.name(), t, t.label, null, true, 0, List.of()));
+            if (t != REGISTRATION_FORM && !p.has(t)) out.add(new Doc(t.name(), t, t.label, null, true, false, 0, List.of()));
         }
         // An older copy was replaced by a newer one. It is shown, so nothing that was sent disappears.
         for (DocRead d : p.read.docs()) {
@@ -116,7 +119,7 @@ public final class Sheet {
     private static Doc document(Packet p, DocRead d, Map<String, List<Finding>> about, List<Finding> findings, Vendor original) {
         int last = p.lastPage(d);
         String key = FieldChecks.key(d);
-        boolean form = d.type() == REGISTRATION_FORM;
+        boolean form = d.type() == REGISTRATION_FORM, blurred = "unreadable".equals(d.legibility()) && !p.typed(d.type());
         Look look = look(p, d);
         Set<String> fields = new LinkedHashSet<>(form ? FORM : EXPECTED.getOrDefault(d.type(), List.of()));
         d.fields().keySet().stream().filter(f -> d.get(f) != null && !NOT_SHOWN.contains(f)).forEach(fields::add);
@@ -129,6 +132,7 @@ public final class Sheet {
             // An address already says the country, so an empty box for it only matters when it is needed.
             if (value == null && f.equals("country") && !(form && p.foreign())) continue;
             if (!form && d.type() != OTHER && value == null && !CORE.getOrDefault(d.type(), Set.of()).contains(f)) continue;
+            if (blurred && (value == null || TICKS.contains(f) && !"yes".equalsIgnoreCase(raw)) && !about.containsKey(key + "." + f)) continue;
             Detail seen = seen(look, d.page(), last, f, raw);
             if (seen != null) placed.add(seen);
             List<Finding> said = new ArrayList<>(about.getOrDefault(key + "." + f, List.of()));
@@ -144,7 +148,7 @@ public final class Sheet {
             }
         }
         String title = d.type() == OTHER ? capital(RuleEngine.describe(d)) : d.standsIn() ? d.type().label + ": " + RuleEngine.standIn(d) : d.type().label;
-        return new Doc(key, d.type(), title, d, true, last, boxes);
+        return new Doc(key, d.type(), title, d, true, blurred, last, boxes);
     }
 
     /** Names a copy that was replaced, inside {@link Finding#fields()}. */
@@ -160,7 +164,7 @@ public final class Sheet {
             List<String> notes = about.getOrDefault(oldKey(d) + "." + f, List.of()).stream().map(x -> said(x, RuleEngine.label(f), v, null)).toList();
             boxes.add(new Box(oldKey(d) + "." + f, f, RuleEngine.label(f), null, null, shown(f, v), notes.isEmpty() ? State.READ : State.FRAUD, notes, null));
         });
-        return new Doc(oldKey(d), d.type(), d.type().label + ", replaced by a newer copy", d, false, p.lastPage(d), boxes);
+        return new Doc(oldKey(d), d.type(), d.type().label + ", replaced by a newer copy", d, false, false, p.lastPage(d), boxes);
     }
 
     /** What a registration needs, when nobody sent a form, and what the other documents already show of it. */
@@ -171,7 +175,7 @@ public final class Sheet {
             String found = TICKS.contains(f) ? null : p.about(f);
             boxes.add(new Box(REGISTRATION_FORM + "." + f, f, RuleEngine.label(f), null, null, null, State.MISSING, found == null ? List.of("No document shows it.") : List.of("Another document shows: " + found), null));
         }
-        return new Doc(REGISTRATION_FORM.name(), REGISTRATION_FORM, REGISTRATION_FORM.label, null, true, 0, boxes);
+        return new Doc(REGISTRATION_FORM.name(), REGISTRATION_FORM, REGISTRATION_FORM.label, null, true, false, 0, boxes);
     }
 
     private static Box box(Packet p, DocRead d, String key, String f, String raw, String value, Detail seen, List<Finding> said, List<Finding> all, Vendor original) {
@@ -396,7 +400,7 @@ public final class Sheet {
         return seen == null ? null : seen.english();
     }
 
-    private static String capital(String s) {
+    static String capital(String s) {
         return Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 }

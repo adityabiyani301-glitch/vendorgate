@@ -116,15 +116,15 @@ export default function CasePage() {
 
 /** Who acts next, or who decided. While a vendor is waited for, also since when, and the reminders. */
 function Standing({ c, reload }: { c: CaseDetail; reload: () => void }) {
-  const waits = c.status === 'PENDING' && c.owner === 'VENDOR'
+  const waits = c.status === 'PENDING' && c.owner === 'VENDOR', asked = c.status === 'PENDING' ? c.reminders : null
   return (
     <div className="standing">
-      <p className="small soft">{c.status === 'APPROVED' || c.status === 'REJECTED' ? `Decided by ${!c.decidedBy || c.decidedBy === 'Rules' ? 'the fixed rules' : c.decidedBy}.` : waits ? 'The fixed rules asked the vendor.' : 'Not decided yet. A person has to look at it.'}
-        {c.status === 'PENDING' && c.reminders && !c.reminders.reached && ` No email could reach this vendor, so there are no reminders. A person takes over after ${when(c.reminders.nextAt)}.`}
-        {c.status === 'PENDING' && c.reminders?.reached && <> {c.reminders.sent}{c.reminders.sent <= c.reminders.max && ` of ${c.reminders.max}`} reminders sent{c.remindedAt && `, the last ${when(c.remindedAt)}`}.
-          {c.reminders.sent < c.reminders.max ? ` The next one goes out after ${when(c.reminders.nextAt)}` : ` A person takes over after ${when(c.reminders.nextAt)}`} if the vendor does not react.
+      <p className="small soft">{c.status === 'APPROVED' || c.status === 'REJECTED' ? `Decided by ${!c.decidedBy || c.decidedBy === 'Rules' ? 'the fixed rules' : c.decidedBy}.` : waits ? 'The fixed rules asked the vendor.' : `Not decided yet. A person has to look at it${asked ? ', and the vendor was asked for something as well' : ''}.`}
+        {asked && !asked.reached && ` No email could reach this vendor, so there are no reminders.${waits ? ` A person takes over after ${when(asked.nextAt)}.` : ''}`}
+        {asked?.reached && <> {asked.sent}{asked.sent <= asked.max && ` of ${asked.max}`} reminders sent{c.remindedAt && `, the last ${when(c.remindedAt)}`}.
+          {asked.sent < asked.max ? ` The next one goes out after ${when(asked.nextAt)} if the vendor does not react.` : waits ? ` A person takes over after ${when(asked.nextAt)} if the vendor does not react.` : ' No more go out.'}
           {c.vendorSeenAt && ` The link was last opened ${when(c.vendorSeenAt)}.`}</>}</p>
-      {c.waitingSince && <div className="held"><WaitingFor c={c} brief={c.reminders?.reached} /><RemindButton id={c.id} remindedAt={c.remindedAt} onSent={reload} /></div>}
+      {c.waitingSince && <div className="held"><WaitingFor c={c} brief={!!c.reminders} /><RemindButton c={c} onSent={reload} /></div>}
     </div>)
 }
 
@@ -236,7 +236,8 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
   const [name, setName] = useReviewer()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const state = (field: string) => original?.fields?.[field]?.state
+  // On a form that nobody can read, nobody can say what is missing or different.
+  const state = (field: string) => c.blurredForm ? undefined : original?.fields?.[field]?.state
   const flagged = (field: string) => state(field) === 'DIFFERENT' || state(field) === 'MISSING'
   const differs = (r: CompareRow) => flagged(r.field) || r.documents.some((d) => d.match === 'DIFFERENT' || d.match === 'CLOSE' || d.match === 'OTHER_SCRIPT')
   const noForm = c.missingDocuments.includes('REGISTRATION_FORM')
@@ -298,7 +299,7 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
         {original?.found && (
           <div className="notice">
             <p>Original details of <b>{original.legalName}</b> ({original.code}), read from the database table <span className="code">{original.table}</span> at {new Date(original.fetchedAt).toLocaleTimeString('en-IN')}. Found by {original.matchedBy}.</p>
-            {!editing && (count('DIFFERENT') + count('MISSING') === 0 ? <p><b>Everything matches.</b></p>
+            {!editing && (c.blurredForm ? <p>The form is too blurred or noisy to read, so it cannot be compared.</p> : count('DIFFERENT') + count('MISSING') === 0 ? <p><b>Everything matches.</b></p>
               : <p className="legend"><span className="mark changed">{count('DIFFERENT')} different</span> <span className="mark missing">{count('MISSING')} missing</span> in what the vendor sent.</p>)}
           </div>)}
         {original?.marks && original.marks.length > 0 && <div className="marks">{original.marks.map((m) => <Pair key={m.label} m={m} />)}</div>}
@@ -324,7 +325,7 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
                 <tbody>{rows.map((r) => (
                   <tr key={r.field}>
                     <th scope="row">{r.label}</th>
-                    <td><span className={state(r.field) === 'DIFFERENT' ? 'mark changed' : state(r.field) === 'MISSING' ? 'mark missing' : ''}>{marks?.[r.field] ? 'yes' : r.form ?? r.taken?.value ?? <i>{noForm ? 'No form' : 'Blank'}</i>}</span>
+                    <td><span className={state(r.field) === 'DIFFERENT' ? 'mark changed' : state(r.field) === 'MISSING' ? 'mark missing' : ''}>{marks?.[r.field] ? 'yes' : r.form ?? r.taken?.value ?? <i>{noForm ? 'No form' : c.blurredForm ? 'Not readable' : 'Blank'}</i>}</span>
                       {r.taken && <small>Blank on the form, taken from the {r.taken.label}</small>}
                       {marks?.[r.field] && <img className="onform" src={marks[r.field]} alt={`${r.label} as it is on the form`} />}
                       {!marks && !noMarks && (r.field === 'signed' || r.field === 'stamped') && r.form === 'yes' && <small>Getting the picture</small>}

@@ -224,11 +224,11 @@ export function WaitingFor({ c, brief }: { c: Waiting; brief?: boolean }) {
   if (!c.waitingSince) return null
   return (
     <span className="waiting" title={`Asked ${when(c.waitingSince)}`}>Waiting {since(c.waitingSince)}
-      {!brief && c.remindersSent! > 0 && <small>{c.remindersSent} reminder{c.remindersSent === 1 ? '' : 's'}, the last {when(c.remindedAt!)}</small>}</span>)
+      {!brief && c.remindersSent! > 0 && <small>{c.remindersArrived ? `${c.remindersSent} reminder${c.remindersSent === 1 ? '' : 's'}, the last ${when(c.remindedAt!)}` : 'No email can reach this vendor'}</small>}</span>)
 }
 
 /** Sends the usual reminder with the link for sending files. After that it rests for a minute, as the server does. */
-export function RemindButton({ id, remindedAt, onSent }: { id: string; remindedAt: string | null; onSent: () => void }) {
+export function RemindButton({ c: { id, remindedAt, remindersArrived }, onSent }: { c: Waiting & { id: string }; onSent: () => void }) {
   const [name] = useReviewer()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -248,7 +248,7 @@ export function RemindButton({ id, remindedAt, onSent }: { id: string; remindedA
   }
   return (
     <span className="remind">
-      <button disabled={busy || left > 0} onClick={(e) => { e.stopPropagation(); send() }}><BellRing size={15} aria-hidden />{busy ? 'Sending' : left > 0 ? 'Reminder sent' : 'Send reminder'}</button>
+      <button disabled={busy || left > 0} onClick={(e) => { e.stopPropagation(); send() }}><BellRing size={15} aria-hidden />{busy ? 'Sending' : left <= 0 ? 'Send reminder' : remindersArrived ? 'Reminder sent' : 'Not sent'}</button>
       {error && <small role="alert">{error}</small>}
     </span>)
 }

@@ -39,11 +39,13 @@ public class Reminders {
 
     /**
      * For a case "c" that waits for the vendor: since when, and which reminders have gone out in that time. Empty for
-     * every other case. An email that is the same as the last one is not sent twice, so the first one counts.
+     * every other case. An email that is the same as the last one is not sent twice, so the first one counts. "arrived"
+     * is false when nobody can get them, because no usable address is known.
      */
     static final String SINCE = """
             left join lateral (
-              select coalesce(i.asked_at, c.updated_at) as since, count(r.id) as sent, max(r.created_at) as reminded_at
+              select coalesce(i.asked_at, c.updated_at) as since, count(r.id) as sent, max(r.created_at) as reminded_at,
+                     bool_or(r.status <> 'RECORDED') as arrived
               from (select max(created_at) as asked_at from emails where case_id = c.id and kind = 'INFO_NEEDED') i
               left join emails r on r.case_id = c.id and r.kind = 'REMINDER' and r.created_at > i.asked_at
               where c.status = 'PENDING' and c.owner = 'VENDOR' group by i.asked_at) w on true
@@ -108,21 +110,23 @@ public class Reminders {
 
     private boolean remind(UUID id) {
         // Lock the case, then look again: the vendor may have answered a moment ago.
-        db.sql("select id from cases where id = :c for update").param("c", id).query(UUID.class).single();
+        String owner = db.sql("select coalesce(owner, '') from cases where id = :c for update").param("c", id).query(String.class).single();
         var still = db.sql("select id, to_address, reached, sent from (" + WAITING + ") w where id = :c and since < now() - make_interval(secs => :s)")
                 .param("c", id).param("s", after.toSeconds()).query(Due.class).optional();
         if (still.isEmpty()) return false;
         Due due = still.get();
+        // Some cases need a person and something from the vendor at the same time.
+        boolean person = "REVIEWER".equals(owner);
         if (!due.reached()) {
             // Waiting for an answer to an email that nobody received would never end.
-            pipeline.audit(id, "System", "NOT_REACHED", "The vendor could not be emailed, so a person takes over and contacts them another way");
+            pipeline.audit(id, "System", "NOT_REACHED", "The vendor could not be emailed, so a person " + (person ? "has to contact" : "takes over and contacts") + " them another way");
             db.sql("""
                     update cases set owner = 'REVIEWER', updated_at = now(), summary = 'The vendor could not be emailed. Please contact them another way. '
                            || coalesce(summary, '') where id = :c""").param("c", id).update();
             return true;
         }
         if (due.sent() >= max) {
-            pipeline.audit(id, "System", "NO_RESPONSE", "No answer after " + due.sent() + " reminders, so a person takes over");
+            pipeline.audit(id, "System", "NO_RESPONSE", "No answer after " + due.sent() + " reminders, so " + (person ? "no more go out" : "a person takes over"));
             db.sql("""
                     update cases set owner = 'REVIEWER', updated_at = now(), summary = 'No answer from the vendor after ' || :n || ' reminders. '
                            || coalesce(summary, '') where id = :c""").param("n", String.valueOf(due.sent())).param("c", id).update();

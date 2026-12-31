@@ -16,7 +16,7 @@ export const STATES: Record<BoxState, { cls: string; icon: typeof Check; word: s
 const ORDER = Object.keys(STATES) as BoxState[]
 const PROBLEMS: BoxState[] = ['FRAUD', 'WRONG', 'MISSING', 'CHECK']
 const isProblem = (b: SheetBox) => PROBLEMS.includes(b.state)
-const problems = (d: SheetDoc) => (d.missing ? Math.max(1, d.boxes.filter(isProblem).length) : d.boxes.filter(isProblem).length)
+const problems = (d: SheetDoc) => Math.max(d.missing || d.blurred ? 1 : 0, d.boxes.filter(isProblem).length)
 
 const scrollTo = (within: HTMLElement | null, key: string, block: 'center' | 'nearest') =>
   within?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block, behavior: 'smooth' })
@@ -42,7 +42,7 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect, start }: {
   const pages = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLOListElement>(null)
   const docs = sheet?.docs ?? []
-  const doc = docs.find((d) => d.key === docKey) ?? docs.find((d) => d.boxes.some(isProblem) && !d.missing) ?? docs[0]
+  const doc = docs.find((d) => d.key === docKey) ?? docs.find((d) => (d.blurred || d.boxes.some(isProblem)) && !d.missing) ?? docs[0]
   // The pictures of the pages come in one after the other, so the place is looked for once they are there.
   const loaded = () => { if (active && start?.box.key === active) scrollTo(pages.current, active, 'center') }
 
@@ -82,7 +82,7 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect, start }: {
       <div className="docs" role="group" aria-label="Documents">{docs.map((d) => (
         <button key={d.key} aria-pressed={d === doc} onClick={() => { setDocKey(d.key); setFilter(null); setActive(null) }}>
           <span>{d.title}<small>{d.missing ? 'Not in this upload' : `${d.fileName}${d.firstPage > 1 || d.lastPage > d.firstPage ? `, page ${d.firstPage}${d.lastPage > d.firstPage ? ` to ${d.lastPage}` : ''}` : ''}`}</small></span>
-          {!d.used && problems(d) === 0 ? null : problems(d) > 0 ? <b className={d.boxes.some((b) => b.state === 'FRAUD') ? 'fraud' : d.missing || d.boxes.some((b) => b.state === 'WRONG') ? 'bad' : d.boxes.some((b) => b.state === 'MISSING') ? 'miss' : 'person'}>{d.missing ? 'Missing' : problems(d)}</b> : <Check size={16} className="fine" aria-label="Nothing wrong" />}
+          {!d.used && problems(d) === 0 ? null : problems(d) > 0 ? <b className={d.boxes.some((b) => b.state === 'FRAUD') ? 'fraud' : d.missing || d.blurred || d.boxes.some((b) => b.state === 'WRONG') ? 'bad' : d.boxes.some((b) => b.state === 'MISSING') ? 'miss' : 'person'}>{d.missing ? 'Missing' : d.blurred ? 'Not readable' : problems(d)}</b> : <Check size={16} className="fine" aria-label="Nothing wrong" />}
         </button>))}</div>
 
       <div className={`details ${count.length === 0 ? 'alone' : ''}`}>
@@ -102,17 +102,19 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect, start }: {
           </div>)}
 
         <div className="card pad found">
-          <div className="filters" role="group" aria-label="Which details to show">
+          {doc.boxes.length > 0 && <div className="filters" role="group" aria-label="Which details to show">
             <button aria-pressed={filter === 'ALL'} onClick={() => setFilter('ALL')}>All {doc.boxes.length}</button>
             {numbers.size > 0 && <button aria-pressed={filter === 'PROBLEMS'} onClick={() => setFilter('PROBLEMS')}>Only problems</button>}
             {present.map((s) => { const { cls, icon: Icon, many, why } = STATES[s]; return (
               <button key={s} className={cls} title={why} aria-pressed={filter === s} onClick={() => setFilter(filter === s ? 'ALL' : s)}><Icon size={14} aria-hidden />{doc.boxes.filter((b) => b.state === s).length} {many}</button>) })}
-          </div>
+          </div>}
           {doc.missing && <p className="notice">{doc.boxes.length > 0 ? 'There is no registration form in this upload. This is what it has to show, and what the other documents already say.' : 'This document is not in the upload, and it is needed.'}</p>}
+          {doc.blurred && <p className="notice">{count.length > 1 ? 'These pages are' : 'This page is'} too blurred or noisy to read. {doc.boxes.length > 0 ? 'What is listed here may be wrong.' : 'Nothing was taken from here.'}{doc.type !== 'OTHER' && ' The vendor has to send a better copy.'}</p>}
+          {doc.blurred && onCorrect && <p className="small soft hint">Can you read it? <button className="text" onClick={onCorrect}>Type in the details</button> and all checks run again.</p>}
           {!doc.used && <p className="notice">A newer copy of this document was sent, so this one no longer counts.{numbers.size > 0 && ' What it has in common with a vendor on the fraud list is still marked.'}</p>}
-          {onCorrect && numbers.size > 0 && doc.used && <p className="small soft hint">Read wrongly? <button className="text" onClick={onCorrect}>Correct a detail</button> and all checks run again.</p>}
+          {onCorrect && numbers.size > 0 && doc.used && !doc.blurred && <p className="small soft hint">Read wrongly? <button className="text" onClick={onCorrect}>Correct a detail</button> and all checks run again.</p>}
           <ol ref={list}>{shown.map((b) => <Row key={b.key} b={b} n={numbers.get(b.key)} active={active === b.key} onChoose={() => choose(b.key, 'list')} />)}</ol>
-          {shown.length === 0 && !doc.missing && <p className="soft">Nothing here.</p>}
+          {shown.length === 0 && !doc.missing && !doc.blurred && <p className="soft">Nothing here.</p>}
         </div>
       </div>
     </section>

@@ -101,7 +101,13 @@ public class RuleEngine {
     /** What a document is, in words that fit into a sentence, such as "an invoice". */
     public static String describe(DocRead d) {
         if (d.type() != DocType.OTHER) return inSentence(d.type());
-        return withArticle(d.note());
+        // AI also calls a page full of scanner noise "a blank document".
+        return "unreadable".equals(d.legibility()) ? "an unknown page" : withArticle(d.note());
+    }
+
+    /** "2, 3 and 4" */
+    private static String and(List<String> words) {
+        return words.size() == 1 ? words.getFirst() : String.join(", ", words.subList(0, words.size() - 1)) + " and " + words.getLast();
     }
 
     /** What the vendor sent instead of a form, such as "a letter". */
@@ -168,14 +174,25 @@ public class RuleEngine {
                             b.getFirst().get("legalName") == null ? "Name is blank" : b.getFirst().get("legalName"))).toList(), null));
         }
         for (DocRead d : p.read.docs()) {
-            // Older rounds stay in the list, so only judge the copy that is actually used. An unknown blurred page is
-            // only a problem while something is missing, because then it may be the missing document.
-            boolean inUse = d.type() == DocType.OTHER ? documentsFor(p).stream().anyMatch(t -> !p.has(t)) : d.equals(p.doc(d.type()));
-            if ("unreadable".equals(d.legibility()) && inUse && !p.typed(d.type())) {
+            // Older rounds stay in the list, so only judge the copy that is actually used.
+            if (d.type() != DocType.OTHER && "unreadable".equals(d.legibility()) && d.equals(p.doc(d.type())) && !p.typed(d.type())) {
                 out.add(finding("UNREADABLE", Group.READING, Outcome.VENDOR_ACTION, d.type().label + " is not readable",
                         "Page " + d.page() + " of " + d.fileName() + " is too faint, blurred or noisy to trust.",
                         "Please send a clearer copy of the " + inSentence(d.type()) + " (page " + d.page() + ")."));
             }
+        }
+        // Pages of which nobody can even say what they are. They only matter while something is missing, because then they may be that.
+        if (documentsFor(p).stream().anyMatch(t -> !p.has(t))) {
+            Map<String, List<String>> unknown = new LinkedHashMap<>();
+            p.others().stream().filter(d -> "unreadable".equals(d.legibility())).forEach(d -> unknown.computeIfAbsent(d.fileName(), f -> new ArrayList<>()).add(String.valueOf(d.page())));
+            boolean files = p.read.docs().stream().map(DocRead::fileName).distinct().count() > 1;
+            unknown.forEach((file, pages) -> {
+                boolean one = pages.size() == 1;
+                String which = (one ? "page " : "pages ") + and(pages);
+                out.add(finding("UNREADABLE", Group.READING, Outcome.VENDOR_ACTION, one ? "A page is not readable" : pages.size() + " pages are not readable",
+                        Sheet.capital(which) + " of " + file + (one ? " is" : " are") + " too faint, blurred or noisy to say what is on " + (one ? "it. It" : "them. They") + " may be what is missing.",
+                        "Please send a clearer copy of " + which + (files ? " of " + file : "") + "."));
+            });
         }
         p.read.conflicts().stream().filter(c -> !p.corrected(c.type(), c.field())).forEach(c -> out.add(finding("HIDDEN_TEXT_CONFLICT", Group.READING, Outcome.REVIEW,
                 "The PDF's hidden text differs from what is printed",
@@ -234,11 +251,12 @@ public class RuleEngine {
                     "Its country is " + p.country() + ", so PAN, GSTIN, GST certificate and IFSC are not asked for.", null, ev("Country", p.country())));
         }
         String hint = "";
+        // Not a page that nobody can read. A better copy of that one is asked for already.
+        DocRead o = p.others().stream().filter(d -> !"unreadable".equals(d.legibility())).findFirst().orElse(null);
         for (DocType type : documentsFor(p)) {
             if (p.has(type)) continue;
             String extra = "", help = "";
-            if (!p.others().isEmpty()) {
-                DocRead o = p.others().getFirst();
+            if (o != null) {
                 String what = describe(o);
                 extra = " Page " + o.page() + " of " + o.fileName() + " is " + what + ", which cannot be used instead.";
                 // Once is enough: the same sentence under every missing document only makes the mail longer.
@@ -247,7 +265,7 @@ public class RuleEngine {
             if (foreign && type == REGISTRATION_FORM) help = " Leave PAN, GSTIN and IFSC empty, they are only for Indian businesses. Write your country, tax number and bank code (SWIFT or routing number) on it.";
             if (type == TAX_DOCUMENT) help = " This is " + (Countries.rule(p.country()) == null ? "the official paper that shows your tax number in your own country."
                     : Countries.rule(p.country()).paper() + ".");
-            out.add(finding(p.others().isEmpty() ? "MISSING_DOCUMENT" : "WRONG_DOCUMENT", Group.COMPLETENESS,
+            out.add(finding(o == null ? "MISSING_DOCUMENT" : "WRONG_DOCUMENT", Group.COMPLETENESS,
                     Outcome.VENDOR_ACTION, type.label + " is missing", "The submission has no " + type.label + "." + extra,
                     ("Please send your " + inSentence(type) + "." + hint + help).stripTrailing().replace("  ", " ")));
         }
@@ -279,7 +297,11 @@ public class RuleEngine {
                 if (!known) missing.add(label);
             });
             // The reading stage already asks for a better copy, so do not also claim fields are empty.
-            if (unreadable(p, REGISTRATION_FORM)) return out;
+            if (unreadable(p, REGISTRATION_FORM)) {
+                if (stops(out).isEmpty()) out.add(finding(NOT_CHECKED, Group.COMPLETENESS, Outcome.NOTE, "Every document is here, but the form cannot be read",
+                        "Whether it has empty fields is checked once a better copy is here.", null));
+                return out;
+            }
             // Which bank it is only matters together with the account, so it is not worth a line of its own.
             List<Evidence> taken = p.taken().entrySet().stream().filter(t -> !t.getKey().equals("bankName"))
                     .map(t -> ev(label(t.getKey()), p.get(REGISTRATION_FORM, t.getKey()) + ", from the " + inSentence(t.getValue()))).toList();
@@ -401,8 +423,8 @@ public class RuleEngine {
         List<String> alsoChecked = new ArrayList<>();
         out.addAll(FieldChecks.format(p, today, alsoChecked));
         if (checked.isEmpty() && stops(out).isEmpty()) {
-            out.addFirst(finding(NOT_CHECKED, Group.FORMAT, Outcome.NOTE, p.has(REGISTRATION_FORM) ? "Nothing to check: the form shows no ID numbers"
-                            : "Nothing to check: there is no registration form", "The ID numbers are checked once they are on the registration form.", null));
+            out.addFirst(finding(NOT_CHECKED, Group.FORMAT, Outcome.NOTE, "Nothing to check: " + (!p.has(REGISTRATION_FORM) ? "there is no registration form"
+                    : unreadable(p, REGISTRATION_FORM) ? "the form cannot be read" : "the form shows no ID numbers"), "The ID numbers are checked once they are on the registration form.", null));
         } else if (stops(out).isEmpty()) {
             checked.addAll(alsoChecked);
             out.addFirst(finding("FORMATS_OK", Group.FORMAT, Outcome.PASS, checked.size() == 1 ? checked.getFirst() + " is in the right format" : "IDs are in the right format",
@@ -545,10 +567,14 @@ public class RuleEngine {
         });
         if (both(p, "accountHolder", BANK_PROOF)) compared.add("Account holder");
         if (compared.isEmpty() && stops(out).isEmpty()) {
+            List<DocType> others = codes.values().stream().distinct().filter(p::has).toList();
             String why = !p.has(REGISTRATION_FORM) ? "there is no registration form"
-                    : p.taken().isEmpty() ? "there is no other document yet" : "the form leaves these details blank";
+                    : unreadable(p, REGISTRATION_FORM) ? "the form cannot be read"
+                    : !p.taken().isEmpty() ? "the form leaves these details blank"
+                    : others.isEmpty() ? "there is no other document yet"
+                    : others.stream().allMatch(t -> unreadable(p, t)) ? "the other documents cannot be read" : "the form and the other documents show different details";
             out.add(finding(NOT_CHECKED, Group.CROSS_CHECK, Outcome.NOTE, "Nothing to compare: " + why,
-                    "The form and the other documents are compared once both are here.", null));
+                    "The form and the other documents are compared once both are here and can be read.", null));
         } else if (stops(out).isEmpty()) {
             out.addFirst(finding("DOCUMENTS_AGREE", Group.CROSS_CHECK, Outcome.PASS, "Form and documents agree",
                     sentence(compared) + (compared.size() == 1 ? " is" : " are") + " the same "
@@ -756,7 +782,8 @@ public class RuleEngine {
                 else if (out.stream().anyMatch(f -> f.code().equals("ORIGINAL_MATCHES"))) proved.add("the details match our original record");
             }
             if (proved.isEmpty()) {
-                out.addFirst(finding(NOT_CHECKED, Group.DATABASE, Outcome.NOTE, foreign ? "This business is not in our database" : "Nothing to look up: the form shows no usable numbers",
+                out.addFirst(finding(NOT_CHECKED, Group.DATABASE, Outcome.NOTE, foreign ? "This business is not in our database"
+                                : "Nothing to look up: " + (unreadable(p, REGISTRATION_FORM) ? "the form cannot be read" : "the form shows no usable numbers"),
                         foreign ? "Neither our records nor the registers have this tax number and bank account, so there is nothing to compare with." : "The records are checked once the form has a PAN, GSTIN or bank account.", null));
             } else {
                 String all = String.join(", ", proved);

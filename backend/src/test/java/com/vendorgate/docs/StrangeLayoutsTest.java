@@ -84,6 +84,8 @@ class StrangeLayoutsTest {
     private static volatile boolean busy;
     /** Papers that a test has made itself. They are read without a mistake. */
     private static final Map<String, List<DocRead>> made = new ConcurrentHashMap<>();
+    /** What AI lists on them, if that is something else than what it read. */
+    private static final Map<String, List<Detail>> listed = new ConcurrentHashMap<>();
     /** Where the marks are, or null when nobody can say it. */
     private static volatile Map<String, double[]> places;
     private static final List<Integer> askedForMarksOnPage = new CopyOnWriteArrayList<>();
@@ -134,6 +136,7 @@ class StrangeLayoutsTest {
                 @Override
                 public Look inspect(String fileName, byte[] pdf, int pages) throws Unavailable {
                     if (busy) throw new Unavailable("Google is busy");
+                    if (listed.containsKey(fileName)) return new Look(fileName, listed.get(fileName), List.of(), name());
                     if (made.containsKey(fileName)) return TestPacket.sameAgain(fileName, made.get(fileName));
                     List<Detail> details = new ArrayList<>();
                     List<Slip> slips = new ArrayList<>();
@@ -293,6 +296,62 @@ class StrangeLayoutsTest {
         assertThat(status(id)).as(RuleEngine.stops(cases.findings(id)) + " " + db.sql("select action || ' ' || detail from audit_log where case_id = :c order by id").param("c", id).query(String.class).list()).isEqualTo("APPROVED");
         assertThat(db.sql("select detail from audit_log where case_id = :c and action = 'RUN_AGAIN'").param("c", id).query(String.class).list()).containsExactly("A second look has now confirmed the numbers");
         assertThat(db.sql("select count(*) from vendors where source_case_id = :c").param("c", id).query(Integer.class).single()).isEqualTo(1);
+    }
+
+    /**
+     * On pages of pure noise the real AI listed "Acme Inc., 123 Main Street", and the page showed all of it after a click
+     * on the button. It also called every box empty that nobody can read.
+     */
+    @Test
+    void nothingIsListedFromPagesThatNobodyCanRead() throws Exception {
+        String blurred = "blurred.pdf", half = "half-blurred.pdf";
+        byte[] pdf = PacketFactory.build(Scenario.CLEAN, 4), scan = ToPdf.asSeen(pdf);
+        List<DocRead> right = TextReader.read(half, pdf).docs().stream().map(d -> new DocRead(d.type(), half, d.page(), d.fields(), "good", null, "Recorded answers")).toList();
+        made.put(blurred, right.stream().map(d -> new DocRead(d.type(), blurred, d.page(), Map.of("signed", "no"), "poor", null, "Recorded answers")).toList());
+        listed.put(blurred, List.of(new Detail(1, "Company", null, "Acme Inc.", "legalName", "VENDOR", "clear", null), new Detail(4, "Address", null, "123 Main Street, Anytown", "address", "VENDOR", "clear", null)));
+        UUID id = send(blurred, scan);
+        finish();
+        assertThat(status(id)).isEqualTo("Pending: waiting for vendor");
+        // It said "All documents and fields are present" with a green tick, and "there is no other document yet".
+        assertThat(db.sql("select s.status || ': ' || s.summary from run_stages s join runs r on r.id = s.run_id where r.case_id = :c order by s.idx").param("c", id).query(String.class).list())
+                .contains("SKIPPED: Every document is here, but the form cannot be read", "SKIPPED: Nothing to check: the form cannot be read", "SKIPPED: Nothing to compare: the form cannot be read",
+                        "SKIPPED: Nothing to look up: the form cannot be read");
+        JsonNode sheet = get("/api/cases/" + id + "/sheet");
+        assertThat(sheet.path("short")).as("no button").isEmpty();
+        assertThat(sheet.path("docs")).hasSize(4).allMatch(d -> d.path("blurred").asBoolean() && d.path("boxes").isEmpty());
+        assertThat(sheet.path("counts").toString()).as("one for each paper that has to come again").isEqualTo("{\"MISSING\":4}");
+        var refused = web.post().uri("/api/cases/" + id + "/look").exchange();
+        assertThat(refused).hasStatus(409);
+        assertThat(refused.getResponse().getContentAsString()).contains("too blurred or noisy to read");
+        assertThat(get("/api/cases/" + id + "/sheet").toString()).doesNotContain("Acme");
+        JsonNode detail = get("/api/cases/" + id);
+        assertThat(detail.path("blurredForm").asBoolean()).isTrue();
+        assertThat(detail.path("comparison")).as("nobody can say that it is not signed").isNotEmpty().allMatch(r -> r.path("form").isNull());
+        var report = web.get().uri("/api/cases/" + id + "/report.pdf").exchange();
+        assertThat(report).hasStatusOk();
+        try (var file = Loader.loadPDF(report.getResponse().getContentAsByteArray())) {
+            assertThat(new org.apache.pdfbox.text.PDFTextStripper().getText(file)).contains("Too blurred or noisy to read.", "Form: (not readable)").doesNotContain("(blank)", "Acme");
+        }
+        // A person who can read the form types it in. From then on it is a form like any other.
+        cases.correct(id, Map.of("REGISTRATION_FORM.legalName", right.getFirst().get("legalName")), "Reviewer", null);
+        finish();
+        JsonNode form = get("/api/cases/" + id + "/sheet").path("docs").get(0);
+        assertThat(form.path("blurred").asBoolean()).isFalse();
+        assertThat(get("/api/cases/" + id).path("blurredForm").asBoolean()).isFalse();
+        assertThat(form.path("boxes").valueStream().filter(b -> b.path("state").asString().equals("MISSING")).count()).isGreaterThan(5);
+
+        // Only the last page is blurred. The others are listed, and what is made up about the last one is left out.
+        made.put(half, java.util.stream.Stream.concat(right.stream().limit(3), java.util.stream.Stream.of(new DocRead(right.getLast().type(), half, 4, Map.of(), "poor", null, "Recorded answers"))).toList());
+        List<Detail> all = new ArrayList<>(TestPacket.sameAgain(half, right).details());
+        assertThat(all).extracting(Detail::page).contains(1, 2, 3, 4);
+        listed.put(half, all);
+        busy = true;
+        UUID other = send(half, scan);
+        finish();
+        assertThat(get("/api/cases/" + other + "/sheet").path("short").get(0).asString()).isEqualTo(half);
+        busy = false;
+        assertThat(web.post().uri("/api/cases/" + other + "/look").exchange()).hasStatusOk();
+        assertThat(db.sql("select distinct (d ->> 'page')::int from runs r, jsonb_path_query(r.read_result, '$.looks[*].details[*]') d where r.case_id = :c order by 1").param("c", other).query(Integer.class).list()).containsExactly(1, 2, 3);
     }
 
     /** AI says too easily that a form is signed. So it has to point at the signature, and what is there must not be typed. This form is signed overleaf. */

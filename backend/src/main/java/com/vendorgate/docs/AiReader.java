@@ -4,6 +4,7 @@ import com.vendorgate.model.Model.DocRead;
 import com.vendorgate.model.Model.Look;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 /** Reads documents by looking at them. It only reports what is on the page and never decides anything. */
 public interface AiReader {
@@ -37,6 +38,11 @@ public interface AiReader {
     /** Every detail on every page, also the ones nobody asked for, and where each of them is. Empty when this reader cannot do that. */
     default Look inspect(String fileName, byte[] pdf, int pages) throws Unavailable {
         return new Look(fileName, List.of(), List.of(), name());
+    }
+
+    /** @param notNeeded is done as soon as nobody wants the answer any more. Then nobody is asked for it either */
+    default Look inspect(String fileName, byte[] pdf, int pages, CompletableFuture<?> notNeeded) throws Unavailable {
+        return inspect(fileName, pdf, pages);
     }
 
     /** True for a sample whose answers are delivered with the app. It can be read without a key. */

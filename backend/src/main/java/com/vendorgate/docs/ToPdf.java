@@ -116,20 +116,23 @@ public final class ToPdf {
 
     static byte[] asSeen(byte[] pdf, int first, int last) throws IOException {
         return SafePdf.open(pdf, from -> {
+            ByteArrayOutputStream out;
             try (PDDocument doc = new PDDocument()) {
+                int bytes = 5000;
                 for (int i = first; i <= Math.min(last, from.getNumberOfPages()); i++) {
                     SafePdf.Drawn page = SafePdf.draw(from, i, SEEN_DPI, ImageType.RGB);
                     // AI would take the gap for an empty place, and nobody would know that something is missing.
                     if (!page.complete()) throw new IOException("A picture on page " + i + " cannot be shown");
                     BufferedImage image = page.image();
                     // In the shape of the page, because AI also says where things stand on it.
-                    photo(doc, image, new PDRectangle(image.getWidth() * 72f / SEEN_DPI, image.getHeight() * 72f / SEEN_DPI));
+                    bytes += 2000 + photo(doc, image, new PDRectangle(image.getWidth() * 72f / SEEN_DPI, image.getHeight() * 72f / SEEN_DPI));
                 }
                 doc.setDocumentId(1L);
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                // With its full size from the start, and copied when the other one is gone. Twelve pages of scanner noise are 38 MB, and there is no room for them three times.
+                out = new ByteArrayOutputStream(bytes);
                 doc.save(out);
-                return out.toByteArray();
             }
+            return out.toByteArray();
         });
     }
 
@@ -138,14 +141,17 @@ public final class ToPdf {
         photo(doc, image, image.getWidth() > image.getHeight() ? new PDRectangle(PDRectangle.A4.getHeight(), PDRectangle.A4.getWidth()) : PDRectangle.A4);
     }
 
-    private static void photo(PDDocument doc, BufferedImage image, PDRectangle size) throws IOException {
+    /** @return how many bytes the picture takes */
+    private static int photo(PDDocument doc, BufferedImage image, PDRectangle size) throws IOException {
         PDPage page = new PDPage(size);
         doc.addPage(page);
         float scale = Math.min(size.getWidth() / image.getWidth(), size.getHeight() / image.getHeight());
         float w = image.getWidth() * scale, h = image.getHeight() * scale;
+        PDImageXObject picture = JPEGFactory.createFromImage(doc, PagePictures.inRows(image), 0.92f);
         try (PDPageContentStream c = new PDPageContentStream(doc, page)) {
-            c.drawImage(JPEGFactory.createFromImage(doc, PagePictures.inRows(image), 0.92f), (size.getWidth() - w) / 2, (size.getHeight() - h) / 2, w, h);
+            c.drawImage(picture, (size.getWidth() - w) / 2, (size.getHeight() - h) / 2, w, h);
         }
+        return picture.getStream().getLength();
     }
 
     private static final String TOO_LARGE = "is too large a picture. Save it with fewer pixels and try again";

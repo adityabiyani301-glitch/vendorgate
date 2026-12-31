@@ -26,6 +26,12 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -358,13 +364,135 @@ class TwoLooksTest {
         assertThat(RuleEngine.stops(RULES.reading(p))).extracting(Finding::title).containsExactly("Vendor registration form is not readable");
         assertThat(RuleEngine.stops(RULES.completeness(p))).extracting(Finding::code).as("what cannot be read is not called unsigned").doesNotContain("NOT_SIGNED", "FIELDS_NOT_READABLE", "MISSING_FIELDS");
 
+        // Why there was nothing to compare is said as it is.
+        Map<List<DocRead>, String> why = new LinkedHashMap<>();
+        why.put(papers.subList(0, 1), "there is no other document yet");
+        why.put(java.util.stream.Stream.concat(papers.stream().limit(1), papers.stream().skip(1).map(d -> paper(d.type(), d.page(), "unreadable", Map.of()))).toList(), "the other documents cannot be read");
+        why.put(java.util.stream.Stream.concat(java.util.stream.Stream.of(paper(REGISTRATION_FORM, 1, "unreadable", Map.of())), papers.stream().skip(1)).toList(), "the form cannot be read");
+        why.put(papers.subList(1, 4), "there is no registration form");
+        why.forEach((docs, reason) -> assertThat(RULES.crossCheck(new Packet(new ReadResult(docs, List.of(), List.of(), List.of(), "AI"), Map.of()))).filteredOn(f -> f.code().equals(RuleEngine.NOT_CHECKED))
+                .extracting(Finding::title).containsExactly("Nothing to compare: " + reason));
+
         // One such page takes nothing away from the others, and an empty form is not a blurred one.
         List<DocRead> mixed = List.of(papers.getFirst(), paper(BANK_PROOF, 4, "poor", Map.of()));
         assertThat(BothAnswers.readable(look(said(1, "email", "a@b.example"), said(3, "legalName", "On the second page of the form"), said(4, "accountNumber", "987654321")), mixed.stream().map(BothAnswers::judged).toList()).details())
                 .extracting(Detail::page).containsExactly(1, 3);
         assertThat(BothAnswers.judged(paper(REGISTRATION_FORM, 1, "good", nothing)).legibility()).isEqualTo("good");
         assertThat(BothAnswers.judged(paper(REGISTRATION_FORM, 1, "poor", Map.of("legalName", "Zyvora Ceramics LLP"))).legibility()).isEqualTo("poor");
-        assertThat(BothAnswers.judged(paper(DocType.OTHER, 1, "poor", Map.of())).legibility()).as("a photo of something else").isEqualTo("poor");
+        for (String note : List.of("a photo of a shop", "electricity bill", "handwritten note")) assertThat(BothAnswers.judged(noted(1, "poor", note)).legibility()).as(note).isEqualTo("poor");
+    }
+
+    private static DocRead noted(int page, String legibility, String note) {
+        return new DocRead(DocType.OTHER, "a.pdf", page, Map.of("language", "English"), legibility, note, "AI");
+    }
+
+    /** The real AI called three pages full of scanner noise "a blank document". They are not blank, and nobody knows what they are. */
+    @Test
+    void pagesOfNoiseAreNotCalledBlank() throws IOException {
+        DocRead form = paper(REGISTRATION_FORM, 1, "poor", Map.of("signed", "no", "language", "English"));
+        Look madeUp = look(said(2, "bankName", "Bank of Froggy"), said(3, "accountNumber", "987654321"));
+        List<DocRead> scan = List.of(form, noted(2, "poor", "blank document"), noted(3, "poor", ""), noted(4, "poor", "An unreadable page"));
+        ReadResult r = new Fixed(scan, madeUp, List.of(), new ArrayList<>()).read();
+        assertThat(r.docs()).hasSize(4).allMatch(d -> d.legibility().equals("unreadable"));
+        assertThat(r.looks()).allMatch(l -> l.details().isEmpty());
+        Packet p = new Packet(r, Map.of());
+        assertThat(RuleEngine.stops(RULES.reading(p))).extracting(Finding::title, Finding::vendorMessage).containsExactly(
+                org.assertj.core.groups.Tuple.tuple("Vendor registration form is not readable", "Please send a clearer copy of the vendor registration form (page 1)."),
+                org.assertj.core.groups.Tuple.tuple("3 pages are not readable", "Please send a clearer copy of pages 2, 3 and 4."));
+        assertThat(RuleEngine.stops(RULES.completeness(p))).extracting(Finding::vendorMessage)
+                .containsExactly("Please send your GST registration certificate.", "Please send your PAN record.", "Please send your cancelled cheque or bank letter.");
+        assertThat(RULES.reading(p).get(1).explanation()).isEqualTo("Pages 2, 3 and 4 of a.pdf are too faint, blurred or noisy to say what is on them. They may be what is missing.");
+        assertThat(RuleEngine.describe(r.docs().get(1))).isEqualTo("an unknown page");
+
+        // A paper that can be told apart is still called by its name, and only the other page is asked for again.
+        List<DocRead> mixed = List.of(papers.getFirst(), noted(2, "good", "electricity bill"), BothAnswers.judged(noted(3, "poor", "blurry image")),
+                new DocRead(BANK_PROOF, "b.pdf", 1, papers.getLast().fields(), "good", null, "AI"));
+        Packet two = new Packet(new ReadResult(mixed, List.of(), List.of(), List.of(), "AI"), Map.of());
+        assertThat(RuleEngine.stops(RULES.reading(two))).extracting(Finding::title, Finding::vendorMessage).containsExactly(org.assertj.core.groups.Tuple.tuple("A page is not readable", "Please send a clearer copy of page 3 of a.pdf."));
+        assertThat(RuleEngine.stops(RULES.completeness(two))).filteredOn(f -> f.code().equals("WRONG_DOCUMENT")).extracting(Finding::vendorMessage)
+                .containsExactly("Please send your GST registration certificate. Page 2 is an electricity bill, which we cannot accept in its place.", "Please send your PAN record.");
+
+        // When every paper is here, one more page that nobody can read does not matter.
+        Packet complete = new Packet(new ReadResult(java.util.stream.Stream.concat(papers.stream(), java.util.stream.Stream.of(noted(5, "unreadable", "blank page"))).toList(), List.of(), List.of(), List.of(), "AI"), Map.of());
+        assertThat(RuleEngine.stops(RULES.reading(complete))).isEmpty();
+    }
+
+    /** Now and then the real AI writes the word "null" instead of leaving a value out. It was even compared with the fraud list. */
+    @Test
+    void theWordNullIsNotAValue() {
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        Look look = GeminiReader.details("a.pdf", json.readTree("""
+                {"details": [{"page": 2, "label": "Bank Name", "english": "null", "value": "null", "field": "bankName", "whose": "BANK", "writing": "empty", "box": [100, 300, 140, 400]},
+                             {"page": 2, "label": "null", "value": " NULL ", "field": "null", "whose": "BANK", "writing": "clear"},
+                             {"page": 3, "label": "Trading name", "value": "Null Tools", "field": "tradeName", "whose": "VENDOR", "writing": "clear"}],
+                 "misspelt": [{"page": 2, "word": "null", "correct": "nil"}]}"""), 2, 4, "AI");
+        assertThat(look.details()).extracting(Detail::label, Detail::value, Detail::writing)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("Bank Name", null, "empty"), org.assertj.core.groups.Tuple.tuple("Trading name", "Null Tools", "clear"));
+        assertThat(look.details().getFirst().english()).isNull();
+        assertThat(look.slips()).isEmpty();
+        DocRead form = GeminiReader.parse("a.pdf", json.readTree("""
+                {"messages": [], "documents": [{"type": "REGISTRATION_FORM", "page": 1, "legibility": "poor", "note": "null", "legalName": "null", "pan": "Null", "language": "English"}]}"""), "model").getFirst();
+        assertThat(form.fields()).containsOnlyKeys("language");
+        assertThat(BothAnswers.judged(form).legibility()).isEqualTo("unreadable");
+    }
+
+    /**
+     * The real AI made up such a list as well, which took up to three minutes, and then nobody used it. A second model was
+     * asked about these pages too, and what it makes up would have counted.
+     */
+    @Test
+    void nobodyWaitsForAListOfPagesThatNobodyCanRead() throws Exception {
+        List<DocRead> blurred = papers.stream().map(d -> paper(d.type(), d.page(), "poor", Map.of())).toList();
+        assertThat(blurred).extracting(DocRead::page).containsExactly(1, 2, 3, 4);
+        CountDownLatch told = new CountDownLatch(1);
+        AtomicInteger again = new AtomicInteger();
+        AiReader ai = new AiReader() {
+            @Override
+            public boolean available() {
+                return true;
+            }
+
+            @Override
+            public String name() {
+                return "AI";
+            }
+
+            @Override
+            public List<DocRead> read(String fileName, byte[] pdf) {
+                return blurred;
+            }
+
+            @Override
+            public List<DocRead> readAgain(String fileName, byte[] pdf, String firstReader) {
+                again.incrementAndGet();
+                return papers;
+            }
+
+            @Override
+            public Look inspect(String fileName, byte[] pdf, int pages, CompletableFuture<?> notNeeded) {
+                try {
+                    notNeeded.get(20, TimeUnit.SECONDS);
+                    told.countDown();
+                } catch (InterruptedException | ExecutionException | TimeoutException e) {
+                    // Nobody said it, so this is an answer that somebody waits for.
+                }
+                return look(said(1, "legalName", "Acme Inc."));
+            }
+        };
+        ReadResult r = new DocumentReader(ai).read(List.of(new InputFile("a.pdf", scan, false)), false);
+        assertThat(told.await(5, TimeUnit.SECONDS)).as("the question was ended").isTrue();
+        assertThat(again).as("asked another model").hasValue(0);
+        assertThat(r.docs()).hasSize(4).allMatch(d -> d.legibility().equals("unreadable") && d.fields().isEmpty());
+        assertThat(r.looks()).isEmpty();
+        assertThat(r.notes()).as("nothing is missing").isEmpty();
+
+        // The list is still waited for when a single page can be read, and for a page that nobody said anything about.
+        List<DocRead> unreadable = blurred.stream().map(BothAnswers::judged).toList();
+        assertThat(BothAnswers.blurred(unreadable, 4)).isTrue();
+        assertThat(BothAnswers.blurred(List.of(unreadable.getFirst()), 4)).as("a form of four pages").isTrue();
+        assertThat(BothAnswers.blurred(List.of(unreadable.getFirst(), papers.getLast()), 4)).isFalse();
+        assertThat(BothAnswers.blurred(unreadable.subList(1, 4), 4)).isFalse();
+        assertThat(BothAnswers.blurred(List.of(), 4)).isFalse();
     }
 
     /** The first look was not certain and left it out. That the list agrees with itself proves nothing. */

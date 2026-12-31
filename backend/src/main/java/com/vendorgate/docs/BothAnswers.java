@@ -18,13 +18,14 @@ import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
  * AI answers two questions about a file: what are the usual values, and what is every detail on the pages. In a layout
  * that nobody has seen before, one answer often has what the other one missed. Both are put together here.
  */
-final class BothAnswers {
+public final class BothAnswers {
     private BothAnswers() {}
 
     private static final List<String> BANK = List.of("bankName", "accountHolder", "accountNumber", "ifsc", "bankCode"), MARKS = List.of("signed", "stamped", "declaration");
@@ -39,23 +40,37 @@ final class BothAnswers {
 
     // ------------------------------------------------ pages that nobody can read
 
+    /** What AI says about a page on which it recognises nothing. Of an electricity bill nobody needs a better copy, however bad it is. */
+    private static final Pattern NOTHING_SEEN = Pattern.compile("(?i)\\b(blank|empty|unreadable|illegible|unclear|nois[ey]|noisy|static|blur\\w*|unknown|unidentif\\w*|unrecogni\\w*|nothing)\\b"
+            + "|\\bnot (readable|legible|recogni\\w*)|cannot be (read|identified|recogni\\w*)|\\bno (visible |legible |readable )?(content|text|information)\\b");
+
     /**
      * On a page that is too blurred for anybody, the first answer leaves out every value. The second one can still make up
      * a whole paper, with a name, an email address and a bank account. So the vendor is asked for a better copy.
      */
     static DocRead judged(DocRead d) {
         boolean nothing = COPIED.stream().allMatch(f -> f.equals("date") || d.get(f) == null);
-        return nothing && "poor".equals(d.legibility()) && d.type() != DocType.OTHER
+        return nothing && "poor".equals(d.legibility()) && (d.type() != DocType.OTHER || d.note() == null || d.note().isBlank() || NOTHING_SEEN.matcher(d.note()).find())
                 ? new DocRead(d.type(), d.fileName(), d.page(), d.fields(), "unreadable", d.note(), d.readBy()) : d;
     }
 
-    /** The second answer without the pages that cannot be read. */
-    static Look readable(Look look, List<DocRead> docs) {
-        IntPredicate clear = page -> {
+    /** @param docs what the first answer found in this file */
+    private static IntPredicate clear(List<DocRead> docs) {
+        return page -> {
             List<DocRead> there = docs.stream().filter(d -> page >= d.page() && page <= lastPage(d, docs)).toList();
             return there.isEmpty() || there.stream().anyMatch(d -> !unreadable(d));
         };
+    }
+
+    /** The second answer without the pages that cannot be read. */
+    public static Look readable(Look look, List<DocRead> docs) {
+        IntPredicate clear = clear(docs);
         return new Look(look.fileName(), look.details().stream().filter(d -> clear.test(d.page())).toList(), look.slips().stream().filter(s -> clear.test(s.page())).toList(), look.by());
+    }
+
+    /** True when nobody can read a single page of this file. Then there is nothing to ask the second question about. */
+    public static boolean blurred(List<DocRead> docs, int pages) {
+        return pages > 0 && IntStream.rangeClosed(1, pages).noneMatch(clear(docs));
     }
 
     private static boolean unreadable(DocRead d) {

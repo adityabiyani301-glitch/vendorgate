@@ -24,8 +24,15 @@ public final class Sorter {
     /** More files than this in one folder are hardly the papers of one vendor. */
     private static final int ONE_VENDORS_FOLDER = 8;
 
-    /** @param folder inside the chosen folder, "" for the chosen folder itself, null for files that were chosen one by one */
-    public record Item(String folder, List<DocRead> docs) {
+    /**
+     * @param folder inside the chosen folder, "" for the chosen folder itself, null for files that were chosen one by one
+     * @param pages  of the file, or 0. Nothing else is known about a file that nobody could read
+     */
+    public record Item(String folder, List<DocRead> docs, int pages) {
+        public Item(String folder, List<DocRead> docs) {
+            this(folder, docs, 0);
+        }
+
         boolean hasForm() {
             return docs.stream().anyMatch(d -> d.type() == REGISTRATION_FORM);
         }
@@ -105,6 +112,8 @@ public final class Sorter {
         for (String folder : formless.stream().map(v -> v.folder).filter(n -> n != null && !n.isEmpty()).distinct().toList()) {
             if (vendors.stream().anyMatch(v -> folder.equals(v.folder))) continue;
             List<Vendor> here = formless.stream().filter(v -> folder.equals(v.folder)).toList();
+            // Without AI only the pages can be counted. If all files are thick, each holds the whole papers of a vendor. Single papers have some of one page among them.
+            if (here.stream().flatMap(v -> v.files.stream()).map(files::get).allMatch(f -> f.docs().isEmpty() && f.pages() > 2)) continue;
             boolean one = here.stream().filter(v -> !Identity.of(v.docs).isEmpty()).count() <= 1 && here.stream().mapToInt(v -> v.files.size()).sum() <= ONE_VENDORS_FOLDER
                     && here.stream().allMatch(v -> v.files.stream().allMatch(i -> files.get(i).docs().size() <= 2));
             if (!one) continue;

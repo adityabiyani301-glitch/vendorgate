@@ -47,6 +47,9 @@ final class ReportPdf implements AutoCloseable {
         }
     }
 
+    /** What a status looks like, in the same colours as on the website. Never without its sign and its word. */
+    private static final Color APPROVED = new Color(0x1C7046), REJECTED = new Color(0xA93027), PERSON = new Color(0x96540A), VENDOR = new Color(0x2C5AA8);
+
     private record Look(String word, Color color, boolean problem) {}
 
     /** The same words and colours as on the website. */
@@ -69,6 +72,7 @@ final class ReportPdf implements AutoCloseable {
             y -= 4;
             need(34);
             paragraph(bold, 10.5f, missing ? STATES.get("MISSING").color() : INK, LEFT, d.get("title") + (missing ? ": not in this upload" : "   (" + d.get("fileName") + ", page " + d.get("firstPage") + ")"));
+            if (Boolean.TRUE.equals(d.get("blurred"))) paragraph(regular, 9, INK, LEFT, "Too blurred or noisy to read." + (((List<?>) d.get("boxes")).isEmpty() ? "" : " What is listed here may be wrong."));
             int n = 0;
             for (Map<String, Object> b : (List<Map<String, Object>>) d.get("boxes")) {
                 Look look = STATES.get(str(b.get("state")));
@@ -141,15 +145,14 @@ final class ReportPdf implements AutoCloseable {
         write(regular, 10, SOFT, LEFT, str(d.get("ref")) + "   |   " + or(d.get("vendorName"), "Name not read yet")
                 + "   |   Printed " + TIME.format(new Date().toInstant()) + " IST");
         y -= 34;
-        Color band = switch (status) {
-            case "APPROVED" -> new Color(0, 108, 16);
-            case "REJECTED" -> new Color(176, 36, 37);
-            default -> new Color(140, 88, 0);
-        };
-        c.setNonStrokingColor(band);
+        String owner = str(d.get("owner"));
+        c.setNonStrokingColor(switch (status) {
+            case "APPROVED" -> APPROVED;
+            case "REJECTED", "FAILED" -> REJECTED;
+            default -> "VENDOR".equals(owner) ? VENDOR : PERSON;
+        });
         c.addRect(LEFT, y - 14, RIGHT - LEFT, 34);
         c.fill();
-        String owner = str(d.get("owner"));
         sign(status, owner, LEFT + 20, y + 4.6f);
         write(bold, 13, Color.WHITE, LEFT + 36, status.equals("PENDING")
                 ? "PENDING - " + ("VENDOR".equals(owner) ? "waiting for the vendor" : "needs a person to decide") : status);
@@ -172,7 +175,13 @@ final class ReportPdf implements AutoCloseable {
                     default -> "PASS";
                 };
                 need(40);
-                write(bold, 8, outcome.equals("PASS") ? new Color(0, 108, 16) : outcome.equals("NOTE") ? SOFT : band, LEFT, tag);
+                write(bold, 8, switch (outcome) {
+                    case "REJECT" -> REJECTED;
+                    case "REVIEW" -> PERSON;
+                    case "VENDOR_ACTION" -> VENDOR;
+                    case "PASS" -> APPROVED;
+                    default -> SOFT;
+                }, LEFT, tag);
                 paragraph(bold, 10, INK, LEFT + 52, f.path("title").asString());
                 paragraph(regular, 9.5f, SOFT, LEFT + 52, f.path("explanation").asString());
                 for (JsonNode e : f.path("evidence")) {
@@ -183,10 +192,11 @@ final class ReportPdf implements AutoCloseable {
         }
 
         heading("Details compared");
+        String nothing = Boolean.TRUE.equals(d.get("blurredForm")) ? "(not readable)" : ((List<String>) d.get("missingDocuments")).contains("REGISTRATION_FORM") ? "(no form)" : "(blank)";
         for (Map<String, Object> row : (List<Map<String, Object>>) d.get("comparison")) {
             List<String> parts = new ArrayList<>();
             Map<String, Object> taken = (Map<String, Object>) row.get("taken");
-            parts.add("Form: " + show(row.get("form")) + (Boolean.TRUE.equals(row.get("corrected")) ? " (typed by reviewer)" : "")
+            parts.add("Form: " + (row.get("form") == null ? nothing : str(row.get("form"))) + (Boolean.TRUE.equals(row.get("corrected")) ? " (typed by reviewer)" : "")
                     + (taken == null ? "" : ", taken from the " + taken.get("label") + ": " + taken.get("value")));
             for (Map<String, Object> doc : (List<Map<String, Object>>) row.get("documents")) {
                 parts.add(doc.get("label") + ": " + show(doc.get("value")) + ("DIFFERENT".equals(doc.get("match")) ? " (different)" : ""));
