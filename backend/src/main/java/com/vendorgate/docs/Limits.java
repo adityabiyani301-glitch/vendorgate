@@ -217,6 +217,7 @@ public final class Limits {
     /** True when the memory is nearly full of things that are really in use. */
     private static boolean full() {
         if (OLD == null || !fullAfterCleaning()) return false;
+        Kept.forget();
         System.gc(); // the last cleaning may have been long ago, during another file
         return fullAfterCleaning();
     }
@@ -232,6 +233,7 @@ public final class Limits {
     /** True when cleaning up does not help any more. Then the server does little else and answers nobody. */
     public static boolean choking() {
         if (OLD == null || share(OLD.getUsage()) < 0.95 || share(OLD.getCollectionUsage()) < 0.95) return false;
+        Kept.forget();
         System.gc();
         return share(OLD.getCollectionUsage()) > 0.95;
     }

@@ -1,5 +1,6 @@
 package com.vendorgate.cases;
 
+import com.vendorgate.docs.Kept;
 import com.vendorgate.docs.Marks;
 import com.vendorgate.model.Model.BankRecord;
 import com.vendorgate.model.Model.Blocked;
@@ -70,13 +71,15 @@ public class DemoData {
     private boolean reset(boolean onlyWhenIdle) {
         for (int i = 1; i <= TRIES; i++) {
             try {
-                return Boolean.TRUE.equals(tx.execute(t -> {
+                boolean done = Boolean.TRUE.equals(tx.execute(t -> {
                     db.execute("set local lock_timeout = '400ms'");
                     db.execute("lock table " + TABLES + " in access exclusive mode");
                     if (onlyWhenIdle && count("runs where status in ('QUEUED', 'RUNNING')") + count("uploads where status = 'SORTING'") > 0) return false;
                     fromTheStart();
                     return true;
                 }));
+                if (done) Kept.forget(); // the pictures of files that are gone now
+                return done;
             } catch (DataAccessException e) {
                 // The two answers of PostgreSQL for "somebody else has it".
                 if (!(e.getRootCause() instanceof SQLException s) || !List.of("55P03", "40P01").contains(String.valueOf(s.getSQLState()))) throw e;

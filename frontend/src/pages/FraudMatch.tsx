@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useLoad, type CaseDetail, type Evidence, type Finding } from '../api'
 import { Versus } from '../compare'
+import { SafePicture } from '../ui'
 
 /** The lines that say who on the list it is. All others compare one detail. */
 const WHO = 'On the fraud list', KIND = 'Why it is there', SINCE = 'Since', REASON = 'What happened'
@@ -43,5 +44,5 @@ function Match({ f, signature, waiting }: { f: Finding; signature?: string; wait
 
 function Picture({ src, text, alt }: { src?: string; text: string; alt: string }) {
   const [gone, setGone] = useState(false)
-  return src && !gone ? <img className="onform" src={src} alt={alt} onError={() => setGone(true)} /> : <i>{text}</i>
+  return src && !gone ? <SafePicture className="onform" src={src} alt={alt} onGone={() => setGone(true)} /> : <i>{text}</i>
 }

@@ -15,3 +15,5 @@ test-data/
 .vscode/*
 !.vscode/extensions.json
 *.log
+# A note with the address and password of the database
+DATABASE_URL*

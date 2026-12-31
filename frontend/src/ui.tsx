@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { AlertTriangle, BellRing, Check, CircleX, Clock3, FolderOpen, Loader, Mail, MailCheck, MailX, Moon, ShieldAlert, ShieldCheck, Sun, UploadCloud, UserRoundSearch, X } from 'lucide-react'
-import { post, since, when, type Email, type Flagged, type Owner, type Status, type Waiting } from './api'
+import { PAUSES, post, since, when, type Email, type Flagged, type Owner, type Status, type Waiting } from './api'
 
 /** The logo from the brand folder. The version with the white letters is only for the dark mode, and the style sheet shows the one that fits. */
 export function Logo() {
@@ -55,6 +55,17 @@ export function FraudBadge({ c }: { c: Flagged }) {
 
 export function ErrorNote({ children }: { children: ReactNode }) {
   return children ? <p className="error" role="alert"><AlertTriangle size={16} aria-hidden />{children}</p> : null
+}
+
+/** A picture from the server. An <img> does not say why it stays empty, and a server that is asleep or busy is worth another try. */
+export function SafePicture({ src, onGone, ...rest }: { src: string; onGone?: () => void } & ComponentProps<'img'>) {
+  const [turn, setTurn] = useState(0)
+  const failed = async () => {
+    const status = await fetch(src, { method: 'HEAD' }).then((r) => r.status, () => 0)
+    if (turn === PAUSES.length || (status >= 400 && status < 500)) onGone?.()
+    else setTimeout(() => setTurn(turn + 1), PAUSES[turn] * 1000)
+  }
+  return <img key={turn} {...rest} src={src} onError={failed} />
 }
 
 export function Dialog({ title, onClose, wide = false, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {

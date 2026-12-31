@@ -3,6 +3,7 @@ package com.vendorgate.cases;
 import com.vendorgate.config.AppProperties;
 import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.Hashes;
+import com.vendorgate.docs.Kept;
 import com.vendorgate.docs.Limits;
 import com.vendorgate.docs.SafePdf;
 import com.vendorgate.docs.TextReader;
@@ -19,6 +20,7 @@ import com.vendorgate.rules.Packet;
 import com.vendorgate.rules.RuleEngine;
 import com.vendorgate.rules.Sorter;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -205,10 +207,13 @@ public class CaseService {
         try {
             ToPdf.Kind kind = ToPdf.kind(f.content());
             if (kind == ToPdf.Kind.PDF) return new Checked(f, SafePdf.check(f.content(), props.maxPages()), f.content(), null);
-            ToPdf.Result r = ToPdf.convert(f.content(), kind, props.maxPages());
+            // The same photo is asked for when it is chosen, when somebody looks at it and when it is sent.
+            ToPdf.Result r = Kept.of(Hashes.sha256(f.content()), 0, "as a PDF", p -> p.pdf().length, () -> ToPdf.convert(f.content(), kind, props.maxPages()));
             return new Checked(f, r.pages(), r.pdf(), kind.name());
         } catch (ToPdf.Refused e) {
             throw new Problem(400, f.name() + " " + e.getMessage());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e); // the app is being stopped
         }
     }
 

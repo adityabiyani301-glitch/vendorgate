@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AlertTriangle, Check, CircleX, Info, ScanEye, UserRoundSearch } from 'lucide-react'
 import type { Finding, Outcome, Run, Sheet, SheetBox, SheetDoc, Status } from '../api'
 import { Marked, nearly } from '../compare'
+import { SafePicture } from '../ui'
 import { STATES } from './AllDetails'
 
 export const LOOK: Record<Outcome, [string, typeof Check, string]> = {
@@ -89,7 +90,7 @@ function Crop({ places: all }: { places: Place[] }) {
   const on = all.filter((p) => p.doc.fileId === doc.fileId && p.box.page === page && p.box.box![0] >= y && p.box.box![2] <= y + height)
   return (
     <div className="crop" style={size ? { aspectRatio: `${size[0] * width} / ${size[1] * height}` } : { height: 130 }}>
-      <img src={`/api/files/${doc.fileId}/page/${page}`} alt={`${doc.title}, page ${page}: the place with ${box.label}`} loading="lazy" onError={() => setGone(true)}
+      <SafePicture src={`/api/files/${doc.fileId}/page/${page}`} alt={`${doc.title}, page ${page}: the place with ${box.label}`} loading="lazy" onGone={() => setGone(true)}
         onLoad={(e) => setSize([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])}
         style={{ width: `${100 / width}%`, left: `${(-100 * x) / width}%`, top: `${(-100 * y) / height}%` }} />
       {size && on.map((p) => {

@@ -14,17 +14,32 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Component;
 
-/** The large downloads with test files. Drawing hundreds of papers takes up to a minute, so each download is made once and then kept. */
+/**
+ * The large downloads with test files. Drawing hundreds of papers takes up to a minute, and several on a small server. So
+ * each download is made once and then kept. Online they are there from the beginning, because practice.sh makes them.
+ */
 @Component
 class Downloads {
     interface Maker {
         void write(OutputStream out) throws IOException;
     }
 
+    private final Path practised;
     private final Map<String, Path> ready = new ConcurrentHashMap<>();
     private final ReentrantLock making = new ReentrantLock();
 
+    Downloads() {
+        this(Path.of("practised"));
+    }
+
+    Downloads(Path practised) {
+        this.practised = practised;
+    }
+
+    /** @param name the name of its file, without ".zip" */
     Resource get(String name, Maker maker) throws IOException {
+        Path before = practised.resolve(name + ".zip");
+        if (Files.exists(before)) return new FileSystemResource(before);
         Path there = ready.get(name);
         if (there != null && Files.exists(there)) return new FileSystemResource(there);
         try {

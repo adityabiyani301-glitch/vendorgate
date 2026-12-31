@@ -3,6 +3,7 @@ package com.vendorgate.cases;
 import com.vendorgate.cases.CaseService.Problem;
 import com.vendorgate.docs.AiReader;
 import com.vendorgate.docs.DocumentReader;
+import com.vendorgate.docs.Kept;
 import com.vendorgate.docs.Limits;
 import com.vendorgate.docs.Places;
 import com.vendorgate.model.Model.Detail;
@@ -102,7 +103,7 @@ public class Sheets {
         for (StoredFile f : files) {
             if (looks.stream().anyMatch(l -> l.fileName().equals(f.fileName())) || p.read.docs().stream().noneMatch(d -> d.fileName().equals(f.fileName()))) continue;
             try {
-                Look more = Places.look(f.fileName(), contents.of(f), p.read.docs());
+                Look more = Places.look(f.fileName(), page -> text(f, page, contents), p.read.docs());
                 if (more != null) looks.add(more);
             } catch (IOException | Limits.Unreadable | Limits.Busy e) {
                 // The usual details are still listed.
@@ -125,7 +126,7 @@ public class Sheets {
             return out;
         }
         Contents contents = new Contents();
-        Packet p = complete(cases.packet(id), files, contents);
+        Packet read = cases.packet(id), p = complete(read, files, contents);
         List<Finding> stored = cases.findings(id), all = new ArrayList<>();
         for (Finding f : now(p, last.at())) {
             // The decision was made before this check existed. The person sees it, and can run the case again.
@@ -183,7 +184,7 @@ public class Sheets {
         out.put("counts", counts);
         out.put("unread", p.read.unreadPages());
         // Files whose list has only what we asked for, because AI did not go through them detail by detail.
-        out.put("short", cases.packet(id).read.docs().stream().map(DocRead::fileName).distinct().filter(n -> shortList(p, n)).toList());
+        out.put("short", read.read.docs().stream().map(DocRead::fileName).distinct().filter(n -> shortList(p, n)).toList());
         return out;
     }
 
@@ -232,7 +233,7 @@ public class Sheets {
             if (seen != null && seen.page() != page) continue;
             String key = file.id() + " " + page;
             // A page that cannot be opened is not tried again for each of its details.
-            if (!texts.containsKey(key)) texts.put(key, open(contents.of(file), page));
+            if (!texts.containsKey(key)) texts.put(key, open(file, page, contents));
             Places text = texts.get(key);
             if (text == null) continue;
             double[] near = seen == null ? null : seen.box(), at;
@@ -256,9 +257,14 @@ public class Sheets {
         }
     }
 
-    private static Places open(byte[] pdf, int page) {
+    /** The letters on a page with their places. The next person who opens the case gets them at once. */
+    private static Places text(StoredFile file, int page, Contents contents) throws IOException {
+        return Kept.of(file.id(), page, "text", Places::size, () -> Places.of(contents.of(file), page));
+    }
+
+    private static Places open(StoredFile file, int page, Contents contents) {
         try {
-            return Places.of(pdf, page);
+            return text(file, page, contents);
         } catch (IOException | Limits.Unreadable | Limits.Busy e) {
             return null;
         }

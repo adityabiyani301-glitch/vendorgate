@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { AlertTriangle, Check, CircleHelp, CircleX, Copy, Loader, Minus, ScanEye, ScanText, ShieldAlert, UserRoundSearch, ZoomIn, ZoomOut } from 'lucide-react'
 import { post, type BoxState, type Sheet, type SheetBox, type SheetDoc } from '../api'
-import { ErrorNote } from '../ui'
+import { ErrorNote, SafePicture } from '../ui'
 
 export const STATES: Record<BoxState, { cls: string; icon: typeof Check; word: string; many: string; why: string }> = {
   FRAUD: { cls: 'fraud', icon: ShieldAlert, word: 'Fraud list', many: 'as on the fraud list', why: 'A vendor on the fraud list has the same or nearly the same' },
@@ -92,7 +92,7 @@ export function AllDetails({ caseId, sheet, error, reload, onCorrect, start }: {
               <button onClick={() => setZoom(!zoom)}>{zoom ? <ZoomOut size={16} aria-hidden /> : <ZoomIn size={16} aria-hidden />}{zoom ? 'Smaller' : 'Larger'}</button></div>
             <div className={`pages ${zoom ? 'zoom' : ''}`} ref={pages}>{count.map((n) => (
               <div className="sheetpage" key={`${doc.fileId}${n}`}>
-                <img src={`/api/files/${doc.fileId}/page/${n}`} alt={`Page ${n} of ${doc.fileName}`} onLoad={loaded} />
+                <SafePicture src={`/api/files/${doc.fileId}/page/${n}`} alt={`Page ${n} of ${doc.fileName}`} onLoad={loaded} />
                 {shown.filter((b) => b.page === n && b.box).map((b) => (
                   <button key={b.key} data-key={b.key} className={`spot ${STATES[b.state].cls} ${active === b.key ? 'active' : ''}`} onClick={() => choose(b.key, 'page')}
                     title={`${b.label}: ${STATES[b.state].word}`} aria-label={`${b.label}: ${STATES[b.state].word}`}
@@ -141,5 +141,5 @@ function Row({ b, n, active, onChoose }: { b: SheetBox; n?: number; active: bool
 /** For files from which nothing was read. */
 function Pages({ files }: { files: Sheet['files'] }) {
   return <div className="pages">{files.flatMap((f) => Array.from({ length: f.pages }, (_, i) => (
-    <div className="sheetpage" key={`${f.id}${i}`}><img src={`/api/files/${f.id}/page/${i + 1}`} alt={`Page ${i + 1} of ${f.fileName}`} loading="lazy" /></div>)))}</div>
+    <div className="sheetpage" key={`${f.id}${i}`}><SafePicture src={`/api/files/${f.id}/page/${i + 1}`} alt={`Page ${i + 1} of ${f.fileName}`} loading="lazy" /></div>)))}</div>
 }

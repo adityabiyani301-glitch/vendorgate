@@ -16,9 +16,12 @@ import Respond from './pages/Respond'
 import About from './pages/About'
 import './styles.css'
 
-/** After an update, a page that was left open loads the new website by itself. Not while someone is typing or uploading. */
+/**
+ * After an update, a page that was left open loads the new website by itself. Not while someone is typing or uploading.
+ * Returns true while the server takes long to answer even this, so it is asleep or very busy.
+ */
 function useFreshSite() {
-  const { data } = useLoad<{ started: string }>('/api/version', () => 10000)
+  const { data, late } = useLoad<{ started: string }>('/api/version', () => 10000)
   const first = useRef<string | null>(null)
   const { pathname } = useLocation()
   useEffect(() => {
@@ -26,6 +29,7 @@ function useFreshSite() {
     first.current ??= data.started
     if (first.current !== data.started && nothingChosen() && !pathname.startsWith('/new') && !pathname.startsWith('/cases/')) window.location.reload()
   }, [data, pathname])
+  return late
 }
 
 /** Without this, one mistake on a page leaves nothing but a white screen. */
@@ -43,7 +47,7 @@ class Safe extends Component<{ children: ReactNode }, { broken: boolean }> {
 }
 
 function Shell() {
-  useFreshSite()
+  const late = useFreshSite()
   const { pathname } = useLocation()
   const how = useNavigationType()
   // Only on a phone, where the pages are behind a button.
@@ -77,7 +81,9 @@ function Shell() {
           </div>
         </div>
       </header>
-      <main><Safe key={pathname}><Outlet /></Safe></main>
+      <main>
+        <div role="status">{late && <p className="notice">The server has not answered yet. If it was asleep, it needs about a minute to start. This page goes on by itself.</p>}</div>
+        <Safe key={pathname}><Outlet /></Safe></main>
     </div>
   )
 }

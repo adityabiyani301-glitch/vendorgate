@@ -155,13 +155,15 @@ export class Failed extends Error {
   }
 }
 
+const NOBODY_THERE = 'The server cannot be reached. If it was asleep, wait a minute and try again.'
+
 export async function call<T = unknown>(url: string, init?: RequestInit): Promise<T> {
   let r: Response, text: string
   try {
     r = await fetch(url, init)
     text = await r.text()
   } catch {
-    throw new Failed('The server cannot be reached. If it was asleep, wait a minute and try again.', true)
+    throw new Failed(NOBODY_THERE, true)
   }
   let body: unknown = null, understood = true
   try {
@@ -170,12 +172,13 @@ export async function call<T = unknown>(url: string, init?: RequestInit): Promis
     // While a server starts, the hosting service answers with a page of its own.
     understood = false
   }
-  if (!r.ok || !understood) throw new Failed((body as { message?: string } | null)?.message ?? 'Something went wrong. Try again.', !understood || [502, 503, 504].includes(r.status))
+  const again = !understood || [502, 503, 504].includes(r.status)
+  if (!r.ok || !understood) throw new Failed((body as { message?: string } | null)?.message ?? (again ? NOBODY_THERE : 'Something went wrong. Try again.'), again)
   return body as T
 }
 
-/** Seconds before each new try. */
-const PAUSES = [2, 5, 10, 20]
+/** Seconds before each new try. Together they are longer than a server that was asleep needs to start. */
+export const PAUSES = [2, 5, 10, 20, 30, 30]
 
 /** For one part of a large upload. A connection that is gone for a moment must not cost the whole upload. The server keeps every file only once. */
 export async function callAgain<T = unknown>(url: string, init: RequestInit, onWait: (waiting: boolean) => void): Promise<T> {
@@ -195,10 +198,14 @@ export async function callAgain<T = unknown>(url: string, init: RequestInit, onW
 export const post = <T = unknown>(url: string, body: unknown) =>
   call<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
-/** Loads data and, while `every` returns a number, loads it again after that many milliseconds. */
+/**
+ * Loads data and, while `every` returns a number, loads it again after that many milliseconds. While the server starts or is
+ * busy, it asks until there is an answer. `late` is true when one takes so long that a visitor begins to wonder.
+ */
 export function useLoad<T>(url: string | null, every?: (data: T) => number | null) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [late, setLate] = useState(false)
   const [turn, setTurn] = useState(0)
   const interval = useRef(every)
   interval.current = every
@@ -207,9 +214,10 @@ export function useLoad<T>(url: string | null, every?: (data: T) => number | nul
     if (!url) return
     let stopped = false
     let resting = false
-    let timer: number | undefined
+    let timer: number | undefined, patience: number | undefined
     const load = async () => {
       let wait: number | null = null
+      patience = window.setTimeout(() => setLate(true), 5000)
       try {
         const next = await call<T>(url)
         if (stopped) return
@@ -219,8 +227,10 @@ export function useLoad<T>(url: string | null, every?: (data: T) => number | nul
       } catch (e) {
         if (stopped) return
         setError((e as Error).message)
-        wait = interval.current ? 5000 : null
+        wait = interval.current || (e as Failed).again ? 5000 : null
       }
+      window.clearTimeout(patience)
+      setLate(false)
       if (wait) timer = window.setTimeout(() => (document.hidden ? (resting = true) : load()), wait)
     }
     // A forgotten tab would keep the online database awake for days. It rests until somebody looks at it again.
@@ -234,11 +244,12 @@ export function useLoad<T>(url: string | null, every?: (data: T) => number | nul
     return () => {
       stopped = true
       window.clearTimeout(timer)
+      window.clearTimeout(patience)
       document.removeEventListener('visibilitychange', wake)
     }
   }, [url, turn])
 
-  return { data, error, reload: useCallback(() => setTurn((n) => n + 1), []) }
+  return { data, error, late, reload: useCallback(() => setTurn((n) => n + 1), []) }
 }
 
 export const when = (iso: string) =>

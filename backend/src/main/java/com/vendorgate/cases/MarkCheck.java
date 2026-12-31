@@ -4,6 +4,7 @@ import static com.vendorgate.model.Model.DocType.REGISTRATION_FORM;
 
 import com.vendorgate.docs.AiReader;
 import com.vendorgate.docs.Hashes;
+import com.vendorgate.docs.Kept;
 import com.vendorgate.docs.Marks;
 import com.vendorgate.docs.Marks.Kind;
 import com.vendorgate.model.Model.Detail;
@@ -16,6 +17,7 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,6 +25,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.ToLongFunction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.RowCallbackHandler;
@@ -75,41 +78,42 @@ public class MarkCheck {
     List<Compared> compare(UUID caseId, int round, Packet p, String pan) {
         DocRead form = p.doc(REGISTRATION_FORM);
         if (form == null || form.page() < 1 || "unreadable".equals(form.legibility())) return List.of();
-        record File(byte[] content, int pages) {}
         File file = db.sql("""
-                select content, pages from case_files where case_id = :c and round <= :r and file_name = :f
+                select id, pages from case_files where case_id = :c and round <= :r and file_name = :f
                 order by round desc, uploaded_at desc limit 1""").param("c", caseId).param("r", round).param("f", form.fileName())
-                .query((rs, i) -> new File(rs.getBytes(1), rs.getInt(2))).optional().orElse(null);
+                .query((rs, i) -> new File(rs.getObject(1, UUID.class), rs.getInt(2))).optional().orElse(null);
         if (file == null) return List.of();
-        byte[] pdf = file.content();
         List<Compared> out = new ArrayList<>();
         try {
-            Marks.Layout layout = Marks.layout(pdf, form.page());
+            Marks.Layout layout = file.on(form.page(), "layout", l -> 0, pdf -> Marks.layout(pdf, form.page()));
             Map<Integer, Map<String, double[]>> pointed = new HashMap<>();
             for (Kind kind : Kind.values()) {
-                BufferedImage onForm, original = null;
                 List<byte[]> held = pan == null ? List.of() : db.sql("select image from specimens where pan = :p and kind = :k")
                         .param("p", pan).param("k", kind.name()).query((rs, i) -> rs.getBytes(1)).list();
-                if (!held.isEmpty()) original = Marks.image(held.getFirst());
+                BufferedImage original = held.isEmpty() ? null : Marks.image(held.getFirst()), onForm;
                 // Only businesses with our own form have a specimen, so a scan of theirs has the marks in the usual place.
                 boolean ours = layout == Marks.Layout.OURS || layout == Marks.Layout.PICTURE && original != null;
+                // A form can go on overleaf, and then the signature is mostly on its last page.
+                int listed = ours ? 0 : p.details(form).stream().filter(d -> kind.field.equals(d.field()) && d.value() != null).mapToInt(Detail::page).findFirst().orElse(0), page = listed > 0 ? listed : form.page();
                 Doubt doubt = null;
+                String where;
                 if (ours) {
-                    onForm = Marks.cut(pdf, form.page(), kind).orElse(null);
+                    where = "own " + kind;
+                    onForm = file.on(page, where, Kept::size, pdf -> Marks.cut(pdf, page, kind).orElse(null));
                 } else {
-                    // A form can go on overleaf, and then the signature is mostly on its last page.
-                    int listed = p.details(form).stream().filter(d -> kind.field.equals(d.field()) && d.value() != null).mapToInt(Detail::page).findFirst().orElse(0), page = listed > 0 ? listed : form.page();
-                    if (!pointed.containsKey(page)) pointed.put(page, places(pdf, page));
+                    if (!pointed.containsKey(page)) pointed.put(page, places(file, page));
                     Map<String, double[]> there = pointed.get(page);
                     double[] place = there == null ? null : there.get(kind.field);
-                    onForm = place == null ? null : Marks.cut(pdf, page, Map.of(kind.field, place)).get(kind.field);
+                    where = "at " + Arrays.toString(place);
+                    onForm = place == null ? null : file.on(page, where, Kept::size, pdf -> Marks.cut(pdf, page, Map.of(kind.field, place)).get(kind.field));
                     if (kind == Kind.SIGNATURE && original == null) {
-                        boolean onlyPage = Math.min(p.lastPage(form), file.pages()) <= form.page();
-                        if (onForm != null) doubt = Marks.typed(pdf, page, place) ? Doubt.TYPED : null;
+                        boolean onlyPage = Math.min(p.lastPage(form), file.pages) <= form.page();
+                        if (onForm != null) doubt = file.on(page, "typed " + where, t -> 0, pdf -> Marks.typed(pdf, page, place)) ? Doubt.TYPED : null;
                         else if (there != null && (listed > 0 || onlyPage)) doubt = Doubt.NOT_THERE;
                     }
                 }
-                double score = onForm == null || original == null ? 0 : Marks.similarity(ours ? onForm : Marks.grey(onForm), original);
+                double score = onForm == null || original == null ? 0
+                        : file.on(page, where + " like " + Hashes.sha256(held.getFirst()), s -> 0, pdf -> Marks.similarity(ours ? onForm : Marks.grey(onForm), original));
                 out.add(new Compared(kind, onForm, original, score, !ours && onForm != null, doubt));
             }
         } catch (IOException e) {
@@ -142,12 +146,47 @@ public class MarkCheck {
     }
 
     /** Where the marks are on a form in any other layout, or null without AI. Then there is no picture, which never decides anything. */
-    private Map<String, double[]> places(byte[] pdf, int page) {
+    private Map<String, double[]> places(File file, int page) throws IOException {
         try {
-            return ai.findMarks(pdf, page);
-        } catch (AiReader.Unavailable e) {
-            log.info("No picture of the signature and stamp: {}", e.getMessage());
+            return file.on(page, "places", m -> 500, pdf -> {
+                try {
+                    return ai.findMarks(pdf, page);
+                } catch (AiReader.Unavailable e) {
+                    throw new NoPlaces(e);
+                }
+            });
+        } catch (NoPlaces e) {
+            log.info("No picture of the signature and stamp: {}", e.getCause().getMessage());
             return null;
+        }
+    }
+
+    private static final class NoPlaces extends IOException {
+        NoPlaces(AiReader.Unavailable why) {
+            super(why);
+        }
+    }
+
+    /** The file with the form. It is only fetched when there is something to work out that is not known yet. */
+    private final class File {
+        private final UUID id;
+        private final int pages;
+        private byte[] content;
+
+        File(UUID id, int pages) {
+            this.id = id;
+            this.pages = pages;
+        }
+
+        interface Look<T> {
+            T at(byte[] pdf) throws IOException;
+        }
+
+        <T> T on(int page, String what, ToLongFunction<T> size, Look<T> look) throws IOException {
+            return Kept.of(id, page, what, size, () -> {
+                if (content == null) content = db.sql("select content from case_files where id = :f").param("f", id).query(byte[].class).single();
+                return look.at(content);
+            });
         }
     }
 

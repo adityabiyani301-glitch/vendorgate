@@ -38,6 +38,8 @@ public class DatabaseConfig {
         ds.setMinimumIdle(0);
         ds.setIdleTimeout(60_000);
         ds.setConnectionTimeout(30_000);
+        // It may be asleep or starting itself while the app starts. Giving up at the first try would only mean another start.
+        ds.setInitializationFailTimeout(90_000);
         return ds;
     }
 

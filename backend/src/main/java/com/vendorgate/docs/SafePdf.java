@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.SoftReference;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.ArrayDeque;
@@ -22,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,7 +84,7 @@ public final class SafePdf {
     /** Most dots along the longer side of a page that is drawn. Paper up to A4 never comes near it. */
     private static final int LONGEST_SIDE = 2400;
     /** A larger picture inside a page is read with fewer dots. No drawing needs more than this. */
-    private static final double MOST_DOTS = 12_000_000;
+    static final double MOST_DOTS = 12_000_000;
     /** The smallest print on A4 has about 20,000 letters on a page. */
     static final int MOST_LETTERS = 40_000;
     /** One code in a file can stand for a few letters, such as "ffi", but not for a whole text. */
@@ -445,11 +447,13 @@ public final class SafePdf {
 
         // ------------------------------------------------------------ pictures
 
-        /** The writing on many office scans is one fine mask that is filled with black. */
+        /** The same picture can be on a page many times. */
+        private final Map<COSBase, SoftReference<BufferedImage>> ready = new IdentityHashMap<>();
+
         @Override
         public void drawImage(PDImage image) throws IOException {
-            int less = image.isStencil() ? getSubsampling(image, null) : 1;
-            super.drawImage(less == 1 || image instanceof PDImageXObject x && x.getOptionalContent() != null ? image : coarse(image, less));
+            // Only its own kind of picture is asked by the library whether its layer is switched off.
+            super.drawImage(image instanceof PDImageXObject x && x.getOptionalContent() != null ? image : quick(image, getSubsampling(image, null)));
         }
 
         @Override
@@ -481,12 +485,22 @@ public final class SafePdf {
             }
         }
 
-        /** The same mask with fewer dots. The library would need four bytes for every dot, which is 140 MB for a page at 600 dpi. */
-        private static PDImage coarse(PDImage mask, int less) {
+        /**
+         * The same picture, made ready so that drawing it takes no longer than it has to. The writing on many office scans
+         * is one fine mask that is filled with black, and it gets fewer dots. The library would need four bytes for every
+         * dot, which is 140 MB for a page at 600 dpi.
+         */
+        private PDImage quick(PDImage image, int less) {
             return (PDImage) Proxy.newProxyInstance(PDImage.class.getClassLoader(), new Class<?>[] {PDImage.class}, (self, method, args) -> {
-                if (method.getName().equals("getStencilImage")) return filled(mask, (Paint) args[0], less);
+                if (method.getName().equals("getStencilImage")) return QuickPicture.of(less == 1 ? image.getStencilImage((Paint) args[0]) : filled(image, (Paint) args[0], less), false);
+                if (method.getName().equals("getImage") && args != null && args[0] == null) {
+                    SoftReference<BufferedImage> before = ready.get(image.getCOSObject());
+                    BufferedImage picture = before == null ? null : before.get();
+                    if (picture == null) ready.put(image.getCOSObject(), new SoftReference<>(picture = QuickPicture.of(image, less)));
+                    return picture;
+                }
                 try {
-                    return method.invoke(mask, args);
+                    return method.invoke(image, args);
                 } catch (InvocationTargetException e) {
                     throw e.getCause();
                 }

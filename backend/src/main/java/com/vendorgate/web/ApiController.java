@@ -17,6 +17,7 @@ import com.vendorgate.cases.TrySamples;
 import com.vendorgate.config.AppProperties;
 import com.vendorgate.docs.Clean;
 import com.vendorgate.docs.GeminiReader;
+import com.vendorgate.docs.Kept;
 import com.vendorgate.docs.Marks;
 import com.vendorgate.docs.PagePictures;
 import com.vendorgate.synth.ForeignPack;
@@ -215,7 +216,7 @@ public class ApiController {
     void report(@PathVariable UUID id, HttpServletResponse answer) throws IOException {
         Map<String, Object> d = queries.detail(id);
         Room.REPORTS.with(() -> Room.FILES.withBytes(memoryFor(id), () -> {
-            byte[] report = ReportPdf.build(d, sheets.of(id), (file, page) -> PagePictures.jpeg(content(file), page, SCREEN_DPI));
+            byte[] report = ReportPdf.build(d, sheets.of(id), this::picture);
             return write(answer, MediaType.APPLICATION_PDF, ContentDisposition.attachment(), d.get("ref") + "-report.pdf", report);
         }));
     }
@@ -227,6 +228,12 @@ public class ApiController {
     }
 
     private static final int SCREEN_DPI = 110;
+    private static final String PICTURE = "picture";
+
+    /** A page as it is shown on the screen and in the report. */
+    private byte[] picture(UUID file, int page) throws IOException {
+        return Kept.of(file, page, PICTURE, p -> p.length, () -> PagePictures.jpeg(content(file), page, SCREEN_DPI));
+    }
 
     private String fileName(UUID file) {
         return db.sql("select file_name from case_files where id = :id").param("id", file).query(String.class).optional().orElseThrow(() -> new Problem(404, "This file does not exist"));
@@ -252,7 +259,7 @@ public class ApiController {
     @GetMapping("/files/{id}/page/{page}")
     ResponseEntity<byte[]> page(@PathVariable UUID id, @PathVariable int page) {
         try {
-            byte[] picture = Room.FILES.withBytes(memoryFor(id), () -> PagePictures.jpeg(content(id), page, SCREEN_DPI));
+            byte[] known = Kept.known(id, page, PICTURE), picture = known != null ? known : Room.FILES.withBytes(memoryFor(id), () -> picture(id, page));
             // A stored file never changes, so the browser may keep the picture.
             return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).cacheControl(CacheControl.maxAge(Duration.ofDays(7)).cachePrivate()).body(picture);
         } catch (IOException e) {
@@ -514,7 +521,7 @@ public class ApiController {
     @GetMapping("/samples/pack.zip")
     ResponseEntity<Resource> pack(@RequestParam(defaultValue = "15") int perScenario) throws IOException {
         int n = Math.clamp(perScenario, 1, World.VARIANTS);
-        return zip("test-submissions.zip", downloads.get("pack " + n, out -> writePack(out, n)));
+        return zip("test-submissions.zip", downloads.get("pack-" + n, out -> writePack(out, n)));
     }
 
     private static void writePack(OutputStream out, int n) throws IOException {
@@ -538,13 +545,13 @@ public class ApiController {
     /** Hundreds of right, wrong and incomplete submissions for testing by hand, with a checklist. */
     @GetMapping("/samples/test-cases.zip")
     ResponseEntity<Resource> testCases() throws IOException {
-        return zip("test-cases.zip", downloads.get("test cases", TestPack::write));
+        return zip("test-cases.zip", downloads.get("test-cases", TestPack::write));
     }
 
     /** Made-up businesses from other countries and in other languages, in many designs, with a checklist. */
     @GetMapping("/samples/foreign-test-cases.zip")
     ResponseEntity<Resource> foreignTestCases() throws IOException {
-        return zip("foreign-test-cases.zip", downloads.get("foreign test cases", ForeignPack::write));
+        return zip("foreign-test-cases.zip", downloads.get("foreign-test-cases", ForeignPack::write));
     }
 
     private static ResponseEntity<Resource> zip(String name, Resource content) {

@@ -259,11 +259,16 @@ class CaseFlowTest {
         var page = web.get().uri("/api/files/" + file + "/page/1").exchange();
         assertThat(page).hasStatusOk();
         assertThat(page.getResponse().getContentType()).isEqualTo("image/jpeg");
+        // The second time it comes out of the memory, and it is the same.
+        assertThat(web.get().uri("/api/files/" + file + "/page/1").exchange().getResponse().getContentAsByteArray()).isEqualTo(page.getResponse().getContentAsByteArray());
         assertThat(web.get().uri("/api/files/" + file + "/page/99").exchange()).hasStatus(404);
         JsonNode signed = sheet.path("docs").get(0).path("boxes").valueStream().filter(b -> b.path("field").asString("").equals("signed")).findFirst().orElseThrow();
         assertThat(signed.path("state").asString()).isEqualTo("MISSING");
         assertThat(signed.path("box")).hasSize(4);
         assertThat(web.get().uri("/api/cases/" + UUID.randomUUID() + "/sheet").exchange()).hasStatus(404);
+        // What is deleted cannot be looked at any more, even if it was drawn before.
+        demo.reset();
+        assertThat(web.get().uri("/api/files/" + file + "/page/1").exchange()).hasStatus(404);
     }
 
     /** The way the website sends a folder or many files. @return the cases that came out of it, in their order */

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, Search, ShieldAlert } from 'lucide-react'
 import { day, useLoad, type FraudRow } from '../api'
-import { Dialog, ErrorNote } from '../ui'
+import { Dialog, ErrorNote, SafePicture } from '../ui'
 
 const kind = (v: FraudRow) => v.kind === 'FRAUD' ? <span className="badge bad"><ShieldAlert aria-hidden />Fraud</span>
   : <span className="badge person"><AlertTriangle aria-hidden />Defaulter</span>
@@ -49,7 +49,7 @@ function Entry({ v, onClose }: { v: FraudRow; onClose: () => void }) {
     <Dialog title={`${v.code}, ${v.legalName}`} onClose={onClose}>
       <p>{kind(v)} On the list since {day(v.since)}. {v.reason}</p>
       <dl className="entry">{rows.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-        {v.signed && <div><dt>Signature</dt><dd><img className="onform" src={`/api/fraud-list/${v.code}/signature`} alt={`Signature of ${v.legalName}`} /></dd></div>}</dl>
+        {v.signed && <div><dt>Signature</dt><dd><SafePicture className="onform" src={`/api/fraud-list/${v.code}/signature`} alt={`Signature of ${v.legalName}`} /></dd></div>}</dl>
       <p>Flagged because of it: {flagged(v)}</p>
     </Dialog>
   )

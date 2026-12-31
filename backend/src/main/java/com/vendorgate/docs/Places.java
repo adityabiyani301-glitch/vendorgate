@@ -53,6 +53,13 @@ public final class Places {
         });
     }
 
+    /** About how many bytes this takes in the memory. */
+    public long size() {
+        long letters = signs.size();
+        for (List<Piece> line : lines) for (Piece piece : line) letters += piece.glyphs().size();
+        return 500 + letters * 180;
+    }
+
     private void arrange(List<Glyph> all) {
         all.stream().filter(g -> "+(".contains(g.text())).forEach(signs::add);
         all.sort(Comparator.comparingDouble(Glyph::base));
@@ -215,10 +222,19 @@ public final class Places {
      * @return null when there are none
      */
     public static Look look(String fileName, byte[] pdf, List<DocRead> docs) throws IOException {
+        return look(fileName, page -> of(pdf, page), docs);
+    }
+
+    /** Gives the text of a page, or null when it has none. */
+    public interface Pages {
+        Places of(int page) throws IOException;
+    }
+
+    public static Look look(String fileName, Pages pages, List<DocRead> docs) throws IOException {
         List<Detail> out = new ArrayList<>();
         for (DocRead d : docs) {
             if (d.type() == DocType.OTHER || !d.fileName().equals(fileName)) continue;
-            Places p = of(pdf, d.page());
+            Places p = pages.of(d.page());
             if (p == null) continue;
             for (Pair x : p.others(d.type())) out.add(new Detail(d.page(), x.label(), null, x.value(), null, "DOCUMENT", "clear", x.box()));
         }

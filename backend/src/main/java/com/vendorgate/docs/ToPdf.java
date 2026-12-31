@@ -143,7 +143,7 @@ public final class ToPdf {
         float scale = Math.min(size.getWidth() / image.getWidth(), size.getHeight() / image.getHeight());
         float w = image.getWidth() * scale, h = image.getHeight() * scale;
         try (PDPageContentStream c = new PDPageContentStream(doc, page)) {
-            c.drawImage(JPEGFactory.createFromImage(doc, image, 0.92f), (size.getWidth() - w) / 2, (size.getHeight() - h) / 2, w, h);
+            c.drawImage(JPEGFactory.createFromImage(doc, PagePictures.inRows(image), 0.92f), (size.getWidth() - w) / 2, (size.getHeight() - h) / 2, w, h);
         }
     }
 
