@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { AlertTriangle, BellRing, Check, CircleX, Clock3, FolderOpen, Loader, Mail, MailCheck, MailX, Moon, ShieldAlert, ShieldCheck, Sun, UploadCloud, UserRoundSearch, X } from 'lucide-react'
-import { PAUSES, post, since, when, type Email, type Flagged, type Owner, type Status, type Waiting } from './api'
+import { callAgain, newId, PAUSES, post, since, when, type Email, type Flagged, type Owner, type Status, type Waiting } from './api'
 
 /** The logo from the brand folder. The version with the white letters is only for the dark mode, and the style sheet shows the one that fits. */
 export function Logo() {
@@ -124,6 +124,13 @@ export async function inOneGo(files: File[], what = 'Please choose it again.') {
     body.append('files', file)
   }
   return body
+}
+
+/** More files for a case that is there already. */
+export async function sendMore(url: string, files: File[], onWait: (waiting: boolean) => void) {
+  const body = await inOneGo(files)
+  body.set('run', newId())
+  await callAgain(url, { method: 'POST', body }, onWait)
 }
 
 /** Files that the computer puts into folders by itself. */

@@ -634,6 +634,42 @@ class CaseFlowTest {
                 .query(Long.class).single()).isEqualTo(1);
     }
 
+    /** A weak connection can break when the files have arrived and the answer is not back yet. The website then sends them once more. */
+    @Test
+    void filesThatComeAgainAfterALostAnswerCountOnce() throws Exception {
+        UUID id = UUID.randomUUID();
+        byte[] pdf = PacketFactory.build(Scenario.MISSING_DOCUMENT, 2);
+        sendAgainAndAgain("/api/cases", "id", id, id, pdf);
+        assertThat(db.sql("select count(*) from cases").query(Long.class).single()).isEqualTo(1);
+        assertThat(status(id)).isEqualTo("PENDING:VENDOR");
+
+        // The vendor sends the wrong file, so afterwards the case waits for them just like before.
+        String token = db.sql("select respond_token from cases where id = :c").param("c", id).query(String.class).single();
+        sendAgainAndAgain("/api/respond/" + token, "run", UUID.randomUUID(), id, pdf);
+        assertThat(status(id)).isEqualTo("PENDING:VENDOR");
+        sendAgainAndAgain("/api/cases/" + id + "/files", "run", UUID.randomUUID(), id, PacketFactory.buildCorrected(Scenario.MISSING_DOCUMENT, 2));
+        assertThat(status(id)).isEqualTo("APPROVED");
+
+        assertThat(db.sql("select action from audit_log where case_id = :c and action like '%SUBMITTED' order by id").param("c", id).query(String.class).list())
+                .containsExactly("SUBMITTED", "RESUBMITTED", "RESUBMITTED");
+        assertThat(mails(id)).containsExactly("INFO_NEEDED", "INFO_NEEDED", "APPROVED");
+        assertThat(filesOf(id)).hasSize(3);
+        // Other files come too late now.
+        assertThat(web.post().uri("/api/respond/" + token).multipart().file(file("late.pdf", pdf)).param("run", UUID.randomUUID().toString()).exchange()).hasStatus(409);
+    }
+
+    /** Two tries at the same moment, and one more when everything is done. */
+    private void sendAgainAndAgain(String url, String name, UUID value, UUID caseId, byte[] pdf) {
+        java.util.function.Supplier<org.springframework.test.web.servlet.assertj.MvcTestResult> send =
+                () -> web.post().uri(url).multipart().file(file("a.pdf", pdf)).param(name, value.toString()).exchange();
+        var other = java.util.concurrent.CompletableFuture.supplyAsync(send);
+        assertThat(send.get()).hasStatusOk();
+        assertThat(other.join()).hasStatusOk();
+        settle(caseId);
+        assertThat(send.get()).hasStatusOk();
+        settle(caseId);
+    }
+
     @Test
     void theAuditTrailCannotBeChanged() {
         submit(Scenario.CLEAN, 0);

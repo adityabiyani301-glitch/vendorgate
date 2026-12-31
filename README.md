@@ -37,7 +37,7 @@ The same button always gives the same result. For that, the vendor record that i
 - **Many vendors (bulk)**: hundreds of files at once.
 - **A whole folder**: every PDF, JPEG, PNG and Word file in it is taken, also from the folders inside.
 
-Until it is sent, every file stays in a list, also the ones added earlier. Each one can be opened, renamed, swapped for another file or removed. The list survives a visit to another page of the site, but not a reload.
+Until it is sent, every file stays in a list, also the ones added earlier. Each one can be opened, renamed, swapped for another file or removed. The list survives a visit to another page of the site, but not a reload. When the connection breaks on the way, the page sends the files again by itself, and they still count only once.
 
 For bulk and folder uploads, all files are read first and then sorted by vendor. Every registration form is a vendor. A certificate, PAN record, cheque or other paper without a form goes to the form with the same PAN, tax number, account or name, and otherwise to the only form in its folder that still misses a paper. Every vendor then gets separate checks, a separate decision and a separate email. A case that still holds the forms of several businesses, such as one PDF with two vendors in it, is never approved by itself. It goes to a person.
 

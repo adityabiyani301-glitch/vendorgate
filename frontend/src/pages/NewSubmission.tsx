@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CircleCheck, CircleDashed, Download, Play } from 'lucide-react'
-import { call, callAgain, Failed, useLoad, type AppStatus, type Recognised, type Sample, type TrySample } from '../api'
+import { call, callAgain, Failed, newId, useLoad, type AppStatus, type Recognised, type Sample, type TrySample } from '../api'
 import { useChosen, type Chosen, type Mode } from '../chosen'
 import { FileList } from '../FileList'
 import { DropZone, ErrorNote, StatusBadge, folderOf, inOneGo, isAccepted, isTooLarge, load, pathOf, remember, remembered, unreadable } from '../ui'
@@ -21,12 +21,20 @@ const some = (files: File[]) => files.slice(0, 3).map(pathOf).join(', ') + (file
 const known = new WeakMap<File, Recognised & { problem?: string }>()
 const isPicture = (f: File) => /\.(jpe?g|png)$/i.test(f.name)
 
-/** Looks through the chosen files, one after the other. A picture says nothing without AI, so it is not even asked about. */
-function useRecognised(items: Chosen[], on: boolean) {
+/** The id of the case that a list of files becomes. It stays the same however often the list has to be sent until an answer comes through. */
+const cases = new WeakMap<Chosen[], string>()
+
+/**
+ * Looks through the chosen files, one after the other. A picture says nothing without AI, so it is not even asked about.
+ *
+ * @param sending true while the files are on their way. A slow connection is needed for that alone
+ */
+function useRecognised(items: Chosen[], on: boolean, sending: boolean) {
   const [, redraw] = useState(0)
   useEffect(() => {
-    if (!on) return
+    if (!on || sending) return
     let stopped = false
+    const stop = new AbortController()
     const look = async () => {
       for (const { file } of items) {
         if (stopped) return
@@ -34,16 +42,20 @@ function useRecognised(items: Chosen[], on: boolean) {
         const body = new FormData()
         body.append('file', file)
         try {
-          known.set(file, await call<Recognised>('/api/recognise', { method: 'POST', body }))
+          known.set(file, await call<Recognised>('/api/recognise', { method: 'POST', body, signal: stop.signal }))
         } catch (e) {
+          if (stopped) return
           known.set(file, { papers: [], unsure: 1, problem: e instanceof Failed && !e.again ? e.message : undefined })
         }
         if (!stopped) redraw((n) => n + 1)
       }
     }
     void look()
-    return () => { stopped = true }
-  }, [items, on])
+    return () => {
+      stopped = true
+      stop.abort()
+    }
+  }, [items, on, sending])
   return {
     found: (type: string) => {
       for (const { file } of items) {
@@ -71,7 +83,7 @@ export default function NewSubmission() {
   const status = useLoad<AppStatus>('/api/status').data
   // More files than one vendor can send in one go have to be from several.
   const bulk = mode !== 'one' || files.length > (status?.maxFiles ?? 25)
-  const seen = useRecognised(items, !bulk)
+  const seen = useRecognised(items, !bulk, sent !== null)
   const samples = useLoad<Sample[]>('/api/samples')
   const tries = useLoad<TrySample[]>('/api/try-samples')
 
@@ -99,13 +111,16 @@ export default function NewSubmission() {
         const body = await inOneGo(files, 'Remove it from the list or choose it again.')
         body.set('deepRead', String(deep))
         body.set('stepMode', String(slow))
-        const { id } = await call<{ id: string }>('/api/cases', { method: 'POST', body })
+        const mine = cases.get(items) ?? newId()
+        cases.set(items, mine)
+        body.set('id', mine)
+        const { id } = await callAgain<{ id: string }>('/api/cases', { method: 'POST', body }, setWaiting)
         setItems([])
         go(`/cases/${id}`)
         return
       }
       // Hundreds of files are sent in small groups. When all are there, the server sorts them by vendor.
-      const batch = crypto.randomUUID()
+      const batch = newId()
       const refused: Refused[] = []
       let accepted = 0
       let rest = files

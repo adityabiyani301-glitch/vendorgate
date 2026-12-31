@@ -118,11 +118,15 @@ public class ApiController {
 
     // ------------------------------------------------------------------ cases
 
-    /** All files are one vendor. If their forms say something else, every vendor gets a case. */
+    /**
+     * All files are one vendor. If their forms say something else, every vendor gets a case.
+     *
+     * @param id made up by the website, and the same when it sends everything once more because it got no answer
+     */
     @PostMapping("/cases")
     Accepted submit(@RequestParam("files") List<MultipartFile> files, @RequestParam(defaultValue = "false") boolean deepRead,
-                    @RequestParam(defaultValue = "false") boolean stepMode) throws IOException {
-        return take(files, uploads -> cases.submit(uploads, null, deepRead, null, "Uploader", stepMode));
+                    @RequestParam(defaultValue = "false") boolean stepMode, @RequestParam(required = false) UUID id) throws IOException {
+        return take(files, uploads -> cases.submitOnce(id == null ? UUID.randomUUID() : id, uploads, deepRead, stepMode));
     }
 
     public record Received(int accepted, List<Refused> refused) {}
@@ -287,10 +291,11 @@ public class ApiController {
                 db.sql("select coalesce(original, content) from case_files where id = :id").param("id", id).query(byte[].class).single()));
     }
 
+    /** @param run made up by the website, and the same when it sends everything once more because it got no answer */
     @PostMapping("/cases/{id}/files")
-    void addFiles(@PathVariable UUID id, @RequestParam("files") List<MultipartFile> files) throws IOException {
+    void addFiles(@PathVariable UUID id, @RequestParam("files") List<MultipartFile> files, @RequestParam(required = false) UUID run) throws IOException {
         take(files, uploads -> {
-            cases.resubmit(id, uploads, "Uploader");
+            cases.resubmit(run == null ? UUID.randomUUID() : run, id, uploads, "Uploader");
             return null;
         });
     }
@@ -351,11 +356,12 @@ public class ApiController {
         db.sql("update cases set vendor_seen_at = now() where id = :id and status = 'PENDING'").param("id", cases.byToken(token)).update();
     }
 
+    /** @param run as in addFiles */
     @PostMapping("/respond/{token}")
-    void respond(@PathVariable String token, @RequestParam("files") List<MultipartFile> files) throws IOException {
+    void respond(@PathVariable String token, @RequestParam("files") List<MultipartFile> files, @RequestParam(required = false) UUID run) throws IOException {
         UUID id = cases.byToken(token);
         take(files, uploads -> {
-            cases.resubmit(id, uploads, CaseService.VENDOR);
+            cases.resubmit(run == null ? UUID.randomUUID() : run, id, uploads, CaseService.VENDOR);
             return null;
         });
     }

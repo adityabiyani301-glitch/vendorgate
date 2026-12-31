@@ -36,6 +36,7 @@ import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -101,10 +102,35 @@ public class CaseService {
     }
 
     public Accepted submit(List<Upload> files, UUID batchId, boolean deepRead, String sample, String actor, boolean stepMode) {
+        return submit(UUID.randomUUID(), files, batchId, deepRead, sample, actor, stepMode);
+    }
+
+    /**
+     * Files that a person sends for one vendor.
+     *
+     * @param id made up by the website. When the connection breaks before the answer is there, the same files come again with
+     *           the same id. A second case would be rejected, because its files are known already
+     */
+    public Accepted submitOnce(UUID id, List<Upload> files, boolean deepRead, boolean stepMode) {
+        Optional<Accepted> there = there(id, files);
+        if (there.isPresent()) return there.get();
+        try {
+            return submit(id, files, null, deepRead, null, "Uploader", stepMode);
+        } catch (DuplicateKeyException e) {
+            // The first try was still on its way.
+            return there(id, files).orElseThrow(() -> e);
+        }
+    }
+
+    private Optional<Accepted> there(UUID id, List<Upload> files) {
+        return db.sql("select ref from cases where id = :id").param("id", id).query(String.class).optional().map(ref -> new Accepted(id, ref, files.getFirst().name()));
+    }
+
+    private Accepted submit(UUID id, List<Upload> files, UUID batchId, boolean deepRead, String sample, String actor, boolean stepMode) {
         List<Checked> checked = checkAll(files);
         UUID[] run = new UUID[1];
         Pipeline.NewCase c = tx.execute(t -> {
-            Pipeline.NewCase n = pipeline.newCase(batchId, deepRead, sample, stepMode);
+            Pipeline.NewCase n = pipeline.newCase(id, batchId, deepRead, sample, stepMode);
             store(n.id(), 1, checked);
             pipeline.audit(n.id(), actor, "SUBMITTED", names(checked));
             run[0] = pipeline.createRun(n.id(), 1, "UPLOAD", actor);
@@ -152,6 +178,20 @@ public class CaseService {
 
     /** More documents for a pending case. Newer documents replace older ones of the same type. */
     public void resubmit(UUID caseId, List<Upload> files, String actor) {
+        resubmit(UUID.randomUUID(), caseId, files, actor);
+    }
+
+    /** @param id made up by the website, for the same reason as the one of a new case */
+    public void resubmit(UUID id, UUID caseId, List<Upload> files, String actor) {
+        try {
+            addRound(id, caseId, files, actor);
+        } catch (Problem | DuplicateKeyException e) {
+            // The files are here already, and since then the case may be closed or wait for something else.
+            if (db.sql("select count(*) from runs where id = :r and case_id = :c").param("r", id).param("c", caseId).query(Long.class).single() == 0) throw e;
+        }
+    }
+
+    private void addRound(UUID id, UUID caseId, List<Upload> files, String actor) {
         boolean vendor = actor.equals(VENDOR);
         if (vendor) requireNeeded(caseId);
         List<Checked> checked = checkAll(files);
@@ -161,7 +201,7 @@ public class CaseService {
             int round = db.sql("update cases set round = round + 1 where id = :c returning round").param("c", caseId).query(Integer.class).single();
             store(caseId, round, checked);
             pipeline.audit(caseId, actor, "RESUBMITTED", names(checked));
-            return pipeline.createRun(caseId, round, "RESUBMISSION", actor);
+            return pipeline.createRun(id, caseId, round, "RESUBMISSION", actor);
         });
         pipeline.submit(run);
     }

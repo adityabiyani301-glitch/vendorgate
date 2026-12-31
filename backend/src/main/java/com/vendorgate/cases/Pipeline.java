@@ -136,7 +136,10 @@ public class Pipeline {
 
     /** An empty case. Call this inside a transaction. */
     NewCase newCase(UUID batchId, boolean deepRead, String sample, boolean stepMode) {
-        UUID id = UUID.randomUUID();
+        return newCase(UUID.randomUUID(), batchId, deepRead, sample, stepMode);
+    }
+
+    NewCase newCase(UUID id, UUID batchId, boolean deepRead, String sample, boolean stepMode) {
         byte[] token = new byte[18];
         random.nextBytes(token);
         long n = db.sql("select nextval('case_ref_seq')").query(Long.class).single();
@@ -223,7 +226,10 @@ public class Pipeline {
 
     /** Creates a run with all stages waiting. Call submit after the surrounding transaction has finished. */
     public UUID createRun(UUID caseId, int round, String trigger, String actor) {
-        UUID id = UUID.randomUUID();
+        return createRun(UUID.randomUUID(), caseId, round, trigger, actor);
+    }
+
+    UUID createRun(UUID id, UUID caseId, int round, String trigger, String actor) {
         db.sql("insert into runs (id, case_id, round, trigger, actor, status) values (:id,:c,:r,:t,:a,'QUEUED')")
                 .param("id", id).param("c", caseId).param("r", round).param("t", trigger).param("a", actor).update();
         for (int i = 0; i < STAGES.length; i++) {

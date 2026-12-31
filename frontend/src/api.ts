@@ -180,7 +180,7 @@ export async function call<T = unknown>(url: string, init?: RequestInit): Promis
 /** Seconds before each new try. Together they are longer than a server that was asleep needs to start. */
 export const PAUSES = [2, 5, 10, 20, 30, 30]
 
-/** For one part of a large upload. A connection that is gone for a moment must not cost the whole upload. The server keeps every file only once. */
+/** For an upload. A connection that is gone for a moment must not cost all of it. The server knows what it has already, so nothing is there twice. */
 export async function callAgain<T = unknown>(url: string, init: RequestInit, onWait: (waiting: boolean) => void): Promise<T> {
   for (let i = 0; ; i++) {
     try {
@@ -194,6 +194,9 @@ export async function callAgain<T = unknown>(url: string, init: RequestInit, onW
     }
   }
 }
+
+/** For something that the server may be told about twice, when no answer came back. Browsers have crypto.randomUUID only on https pages and on localhost. */
+export const newId = () => crypto.randomUUID?.() ?? '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(c) / 4)))).toString(16))
 
 export const post = <T = unknown>(url: string, body: unknown) =>
   call<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
