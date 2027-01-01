@@ -106,7 +106,8 @@ class LastResort {
         }
     }
 
-    private static void stop() {
+    /** Ends the program at once. The hosting service starts it again, and so does start.cmd. */
+    static void stop() {
         reserve = null;
         try {
             if (NOTE != null) Files.writeString(NOTE, "The app ended itself. See its log");

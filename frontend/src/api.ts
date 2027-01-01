@@ -117,7 +117,12 @@ export interface Sheet {
 /** A folder or many files: first all files are read, then every vendor gets a case. */
 export interface UploadState { status: 'RECEIVING' | 'SORTING' | 'DONE' | 'FAILED'; files: number; read: number; vendors: number }
 export interface AppStatus {
-  reminderMinutes: number; aiReady: boolean; aiModel: string; aiUsedToday: number; aiDailyLimit: number; emailReady: boolean; resetNeedsPin: boolean; maxFiles: number
+  /** aiResting: it is set up, but the free server may not send more pictures to it before tomorrow. Then aiReady is false. */
+  reminderMinutes: number; aiReady: boolean; aiResting: boolean; aiModel: string; aiUsedToday: number; aiDailyLimit: number; emailReady: boolean; resetNeedsPin: boolean; maxFiles: number
+  /** The usual database is away, and this one may not have every case. */
+  onReserve: boolean
+  /** The address of a second copy of this website with the same cases, or an empty text. */
+  otherHome: string
 }
 export interface Sample {
   id: string; title: string; description: string; expected: Status; expectedOwner: Owner; needsAi: boolean; variants: number
@@ -159,7 +164,7 @@ export class Failed extends Error {
   }
 }
 
-const NOBODY_THERE = 'The server cannot be reached. If it was asleep, wait a minute and try again.'
+export const NOBODY_THERE = 'The server cannot be reached. If it was asleep, wait a minute and try again.'
 
 export async function call<T = unknown>(url: string, init?: RequestInit): Promise<T> {
   let r: Response, text: string

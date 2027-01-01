@@ -6,8 +6,10 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
+import java.time.Duration;
 import java.util.function.Predicate;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -15,13 +17,21 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class DatabaseConfig {
 
+    /**
+     * @param reserve  the address of a second database, or nothing. Written like the first one
+     * @param patience how long the first one may take for its first answer before the reserve is used
+     */
     @Bean
-    DataSource dataSource(AppProperties props) {
+    DataSource dataSource(AppProperties props, @Value("${DATABASE_BACKUP_URL:}") String reserve, @Value("${app.database-patience:60s}") Duration patience) {
         String url = props.databaseUrl();
         if (url == null || url.isBlank()) {
             throw new IllegalStateException("DATABASE_URL is not set. To run on your own computer use start.cmd, "
                     + "which starts a local database for you.");
         }
+        return reserve.isBlank() ? pool(url) : new TwoDatabases(pool(url), pool(reserve), patience);
+    }
+
+    private static HikariDataSource pool(String url) {
         HikariDataSource ds = new HikariDataSource();
         if (url.startsWith("jdbc:")) {
             ds.setJdbcUrl(url);

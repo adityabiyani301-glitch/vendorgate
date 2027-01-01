@@ -12,6 +12,7 @@ import com.vendorgate.cases.Intake;
 import com.vendorgate.cases.MailService;
 import com.vendorgate.cases.Related;
 import com.vendorgate.cases.Reminders;
+import com.vendorgate.cases.Reserve;
 import com.vendorgate.cases.Sheets;
 import com.vendorgate.cases.TrySamples;
 import com.vendorgate.config.AppProperties;
@@ -26,6 +27,7 @@ import com.vendorgate.synth.PacketFactory;
 import com.vendorgate.synth.Scenario;
 import com.vendorgate.synth.TestPack;
 import com.vendorgate.synth.World;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -42,6 +44,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -78,9 +81,15 @@ public class ApiController {
     private final Reminders reminders;
     private final TrySamples trying;
     private final Related related;
+    private final Reserve reserve;
+    private final String otherHome;
 
+    /** @param otherHome the address of a second copy of this website, at another company and with the same database. Or nothing */
     public ApiController(CaseService cases, CaseQueries queries, DemoData demo, GeminiReader ai, AppProperties props, JdbcClient db, InboxCopies copies,
-                         Intake intake, JsonMapper json, Sheets sheets, Downloads downloads, Reminders reminders, TrySamples trying, Related related) {
+                         Intake intake, JsonMapper json, Sheets sheets, Downloads downloads, Reminders reminders, TrySamples trying, Related related, Reserve reserve,
+                         @Value("${OTHER_HOME:}") String otherHome) {
+        this.otherHome = AppProperties.address(otherHome);
+        this.reserve = reserve;
         this.reminders = reminders;
         this.trying = trying;
         this.related = related;
@@ -105,11 +114,15 @@ public class ApiController {
         return Map.of("started", STARTED);
     }
 
+    /** @param aiResting it is set up, but it may not send more pictures before tomorrow */
+    record Status(long reminderMinutes, boolean aiReady, boolean aiResting, String aiModel, int aiUsedToday, int aiDailyLimit, boolean emailReady, boolean resetNeedsPin,
+                  int maxFiles, boolean onReserve, String otherHome) {}
+
     @GetMapping("/status")
-    Map<String, Object> status() {
-        return Map.of("reminderMinutes", props.reminders().max() > 0 ? props.reminders().after().toMinutes() : 0, "aiReady", ai.available(), "aiModel", props.ai().model(), "aiUsedToday", ai.usedToday(),
-                "aiDailyLimit", ai.limitToday(), "emailReady", props.mail().canSend(),
-                "resetNeedsPin", !props.adminPin().isBlank(), "maxFiles", props.maxFilesPerRequest());
+    Status status() {
+        boolean resting = ai.available() && ai.resting();
+        return new Status(props.reminders().max() > 0 ? props.reminders().after().toMinutes() : 0, ai.available() && !resting, resting, props.ai().model(), ai.usedToday(), ai.limitToday(),
+                props.mail().canSend(), !props.adminPin().isBlank(), props.maxFilesPerRequest(), reserve.on(), otherHome);
     }
 
     @GetMapping("/stats")
@@ -528,9 +541,9 @@ public class ApiController {
 
     /** All test files plus the expected answers, for trying the bulk upload. */
     @GetMapping("/samples/pack.zip")
-    ResponseEntity<Resource> pack(@RequestParam(defaultValue = "15") int perScenario) throws IOException {
+    ResponseEntity<Resource> pack(@RequestParam(defaultValue = "15") int perScenario, HttpServletRequest q) throws IOException {
         int n = Math.clamp(perScenario, 1, World.VARIANTS);
-        return zip("test-submissions.zip", downloads.get("pack-" + n, out -> writePack(out, n)));
+        return zip(q, "test-submissions.zip", downloads.get("pack-" + n, out -> writePack(out, n)));
     }
 
     private static void writePack(OutputStream out, int n) throws IOException {
@@ -553,17 +566,18 @@ public class ApiController {
 
     /** Hundreds of right, wrong and incomplete submissions for testing by hand, with a checklist. */
     @GetMapping("/samples/test-cases.zip")
-    ResponseEntity<Resource> testCases() throws IOException {
-        return zip("test-cases.zip", downloads.get("test-cases", TestPack::write));
+    ResponseEntity<Resource> testCases(HttpServletRequest q) throws IOException {
+        return zip(q, "test-cases.zip", downloads.get("test-cases", TestPack::write));
     }
 
     /** Made-up businesses from other countries and in other languages, in many designs, with a checklist. */
     @GetMapping("/samples/foreign-test-cases.zip")
-    ResponseEntity<Resource> foreignTestCases() throws IOException {
-        return zip("foreign-test-cases.zip", downloads.get("foreign-test-cases", ForeignPack::write));
+    ResponseEntity<Resource> foreignTestCases(HttpServletRequest q) throws IOException {
+        return zip(q, "foreign-test-cases.zip", downloads.get("foreign-test-cases", ForeignPack::write));
     }
 
-    private static ResponseEntity<Resource> zip(String name, Resource content) {
+    private ResponseEntity<Resource> zip(HttpServletRequest q, String name, Resource content) throws IOException {
+        if (props.online() && !downloads.spare(q, content.contentLength(), Instant.now())) throw new Problem(429, "The large sample files were downloaded too often today. Try again tomorrow");
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/zip")).header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + "\"").body(content);
     }
 

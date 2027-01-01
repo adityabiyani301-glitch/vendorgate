@@ -87,6 +87,26 @@ class RealServerTest {
         assertThat(get("/api/files/" + UUID.randomUUID()).statusCode()).isEqualTo(404);
     }
 
+    /** The pages themselves are always new. And the front door only learns whether a copy is there when no browser keeps its picture. */
+    @Test
+    void browsersKeepOnlyTheProgramOfTheWebsite() throws Exception {
+        HttpResponse<byte[]> program = get("/assets/kept.js"), gone = get("/assets/an-older-one.js");
+        assertThat(program.statusCode()).isEqualTo(200);
+        assertThat(program.headers().firstValue("Cache-Control")).hasValue("max-age=31536000, public, immutable");
+        assertThat(gone.statusCode()).isEqualTo(404);
+        assertThat(gone.headers().firstValue("Cache-Control")).isEmpty();
+        for (String path : List.of("/brand/sentinel-icon.svg", "/robots.txt")) assertThat(get(path).headers().firstValue("Cache-Control")).as(path).hasValue("no-store");
+    }
+
+    /** Every file that a search robot reads costs a part of the traffic, and there is nothing in there for it. */
+    @Test
+    void robotsStayAwayFromTheFiles() throws Exception {
+        HttpResponse<byte[]> r = get("/robots.txt");
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(r.headers().firstValue("Content-Type").orElse("")).startsWith("text/plain");
+        assertThat(new String(r.body(), StandardCharsets.UTF_8).lines()).containsExactly("User-agent: *", "Disallow: /api/");
+    }
+
     /** The website, the emails and the reports take them from here. They are used exactly as they were delivered. */
     @Test
     void theBrandFilesAreServedUnchanged() throws Exception {

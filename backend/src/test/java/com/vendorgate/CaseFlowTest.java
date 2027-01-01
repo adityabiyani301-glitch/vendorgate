@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
@@ -1667,6 +1668,60 @@ class CaseFlowTest {
             new GeminiReader(props, db, json).read("and after a restart.pdf", pdf);
             assertThat(calls.get()).as("the same file is not sent twice").isEqualTo(2);
             assertThatThrownBy(() -> reader.read("b.pdf", ToPdfTest.textPdf("two"))).isInstanceOf(Unavailable.class).hasMessageContaining("daily AI limit");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /** Render switches a free website off for the rest of the month when it has sent 5 GB. Most of that are the pictures for the AI. */
+    @Test
+    void picturesForTheAiNeverUseUpTheTrafficOfTheMonth() throws Exception {
+        List<Integer> sizes = new CopyOnWriteArrayList<>();
+        String answer = json.writeValueAsString(Map.of("steps", List.of(Map.of("type", "model_output", "content", List.of(Map.of("type", "text", "text",
+                "{\"documents\":[{\"type\":\"PAN_CARD\",\"page\":1,\"legibility\":\"good\",\"pan\":\"ABCPK1234L\"}]}"))))));
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/v1beta/interactions", x -> {
+            sizes.add(x.getRequestBody().readAllBytes().length);
+            // The first one comes too early for Google. It was sent all the same.
+            boolean early = sizes.size() == 1;
+            byte[] body = (early ? "{\"error\":{\"message\":\"Please retry in 0.1s.\"}}" : answer).getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(early ? 429 : 200, body.length);
+            x.getResponseBody().write(body);
+            x.close();
+        });
+        server.start();
+        try {
+            db.sql("delete from ai_calls").update();
+            var props = new AppProperties("", "", "", 1, 15, 25,
+                    new AppProperties.Ai("test-key", "test-model", List.of(), "http://localhost:" + server.getAddress().getPort(), 100, 5), null, null);
+            GeminiReader atRender = new GeminiReader(props, db, json, true), elsewhere = new GeminiReader(props, db, json);
+            byte[] first = ToPdfTest.textPdf("traffic one"), second = ToPdfTest.textPdf("traffic two"), third = ToPdfTest.textPdf("traffic three");
+            atRender.read("one.pdf", first);
+            assertThat(sizes).hasSize(2);
+            assertThat(db.sql("select sum(sent_bytes) from ai_calls").query(Long.class).single()).as("every byte counts, also those that Google refused")
+                    .isEqualTo(sizes.stream().mapToLong(s -> s).sum());
+            assertThat(atRender.resting()).isFalse();
+
+            // Not even on the 31st the pictures may have taken so much, and there is still room for everything else.
+            db.sql("update ai_calls set sent_bytes = 3600000000").update();
+            assertThat(atRender.resting()).isTrue();
+            assertThat(elsewhere.resting()).isFalse();
+            assertThatThrownBy(() -> atRender.read("two.pdf", second)).isInstanceOf(Unavailable.class).hasMessageContaining("tomorrow");
+            assertThat(sizes).as("nothing was sent").hasSize(2);
+            assertThat(atRender.read("one again.pdf", first)).as("a saved answer costs nothing").hasSize(1);
+            assertThat(elsewhere.read("two.pdf", second)).as("another company, without that limit").hasSize(1);
+
+            // One file less than what is allowed by today
+            long allowed = (1200L << 20) + (70L << 20) * java.time.LocalDate.now(java.time.ZoneOffset.UTC).getDayOfMonth();
+            db.sql("delete from ai_calls").update();
+            db.sql("insert into ai_calls (model, ok, sent_bytes) values ('test-model', true, :b)").param("b", allowed - 1).update();
+            assertThat(atRender.resting()).as("still a little room").isFalse();
+            db.sql("update ai_calls set sent_bytes = sent_bytes + 1").update();
+            assertThat(atRender.resting()).as("nothing left for today").isTrue();
+
+            db.sql("update ai_calls set called_at = date_trunc('month', now() at time zone 'UTC') at time zone 'UTC' - interval '1 second'").update();
+            assertThat(atRender.resting()).as("a new month").isFalse();
+            assertThat(atRender.read("three.pdf", third)).hasSize(1);
         } finally {
             server.stop(0);
         }

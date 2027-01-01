@@ -372,3 +372,29 @@ Five new cases went through the real site, VO-2026-0078 to VO-2026-0082:
 All five ended as planned, their audit trails are complete, and all 8 emails arrived. The 77 cases from before are the same, apart from the reminders that went out on time.
 
 All 324 automatic tests pass on this version, 1 January, 08:45.
+
+## 12. What happens when a free service fails, 1 January
+
+On 1 January Render switched the website off for more than two hours, from 9:50 to 12:15. Nothing was wrong with the program. So this round asked what else could take the website offline, and what can be done about it without money. The file failsafes/README.md says what has to be set up once.
+
+### Weak spots 116 to 121
+
+| No. | What could go wrong | Danger | What happens now |
+|---|---|---|---|
+| 116 | The server is off, and nobody notices for hours | High | GitHub and Google look at the website from outside and have Render start it again |
+| 117 | Render as a whole is away | High | A second copy can run at another company. A small page at a third one opens the copy that answers. A page that was open shows a link to the other copy after half a minute |
+| 118 | Render switches a free website off for the rest of the month when it has sent 5 GB. The pages that Google reads count as well, about 3 MB for a file, so five rounds with all test files would have been enough. So would ninety downloads of the largest sample file | High | The pages for the AI and the large downloads have a limit of their own. The rest is for the website |
+| 119 | The database is away for hours, or its free hours are used up. The website was there, but without any data | High | It starts again with a second database, says so, and returns to the first one by itself |
+| 120 | After each start the website asked the database for late answers of the AI every minute, for two hours, also when there was nothing to wait for. That kept the database awake, and it has only 400 free hours a month | Small | It asks once. When nothing was checked in the last two hours, it is silent until the next case |
+| 121 | Every page that was opened anew loaded the whole program of the website again, 133 KB | Small | The browser keeps it until there is a new version |
+
+### What was tried, on copies
+
+| Test | Result |
+|---|---|
+| The server is killed while a page is open, in Chrome, Firefox and WebKit | The link to the other copy is there after 28 to 32 seconds and opens the same case. A file that was chosen stays. When the server is back, the note is gone after 7 seconds |
+| The front door, with copies that answer, are broken, silent, asleep, or both away | It opens the one that works, in all three browsers, also at 320 pixels and without JavaScript |
+| The database is cut off while people use the website | It works with the reserve after 4 minutes, and a new case is approved there. 10 minutes after the last check of a case it goes back, and all earlier cases are there |
+| The large sample files are downloaded until the limit | The website says that it is used up for today, and everything else goes on working |
+
+All 335 automatic tests pass on this version, 1 January, 15:02.

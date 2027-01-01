@@ -16,12 +16,23 @@ import Respond from './pages/Respond'
 import About from './pages/About'
 import './styles.css'
 
+/** After so many milliseconds without an answer, a visitor is shown the way to the other copy of this website. */
+const SILENT = 20000
+
 /**
  * After an update, a page that was left open loads the new website by itself. Not while someone is typing or uploading.
- * Returns true while the server takes long to answer even this, so it is asleep or very busy.
+ * `late` is true while the server takes long to answer even this, so it is asleep or very busy. `gone` is true when it has not
+ * answered for a while, whatever the reason.
  */
 function useFreshSite() {
-  const { data, late } = useLoad<{ started: string }>('/api/version', () => 10000, true)
+  const { data, late, error } = useLoad<{ started: string }>('/api/version', () => 10000, true)
+  const silent = late || error !== null
+  const [gone, setGone] = useState(false)
+  useEffect(() => {
+    if (!silent) return setGone(false)
+    const timer = window.setTimeout(() => setGone(true), SILENT)
+    return () => window.clearTimeout(timer)
+  }, [silent])
   const first = useRef<string | null>(null)
   const { pathname } = useLocation()
   useEffect(() => {
@@ -29,7 +40,7 @@ function useFreshSite() {
     first.current ??= data.started
     if (first.current !== data.started && nothingChosen() && !pathname.startsWith('/new') && !pathname.startsWith('/cases/')) window.location.reload()
   }, [data, pathname])
-  return late
+  return { late, gone }
 }
 
 /** Without this, one mistake on a page leaves nothing but a white screen. */
@@ -47,7 +58,7 @@ class Safe extends Component<{ children: ReactNode }, { broken: boolean }> {
 }
 
 function Shell() {
-  const late = useFreshSite()
+  const { late, gone } = useFreshSite()
   const { pathname } = useLocation()
   const how = useNavigationType()
   // Only on a phone, where the pages are behind a button.
@@ -76,13 +87,18 @@ function Shell() {
             ))}
           </nav>
           <div className="end">
-            {data && <p><ScanEye size={18} aria-hidden />{data.aiReady ? `AI reading on: ${data.aiUsedToday} of ${data.aiDailyLimit} used today` : 'AI reading off: scans go to a person'}</p>}
+            {data && <p><ScanEye size={18} aria-hidden />{data.aiReady ? `AI reading on: ${data.aiUsedToday} of ${data.aiDailyLimit} used today` : data.aiResting ? 'AI reading rests until tomorrow: scans go to a person' : 'AI reading off: scans go to a person'}</p>}
             <div><ThemeButton /></div>
           </div>
         </div>
       </header>
       <main>
-        <div role="status">{late && <p className="notice">The server has not answered yet. If it was asleep, it needs about a minute to start. This page goes on by itself.</p>}</div>
+        <div role="status">
+          {gone && data?.otherHome && navigator.onLine
+            ? <p className="notice">This server does not answer at the moment. A second one runs the same website with the same cases. <a href={data.otherHome + pathname}>Open this page there</a></p>
+            : late && <p className="notice">The server has not answered yet. If it was asleep, it needs about a minute to start. This page goes on by itself.</p>}
+          {data?.onReserve && <p className="notice">The main database is away at the moment. This is its reserve, so some cases can be missing here. They come back by themselves.</p>}
+        </div>
         <Safe key={pathname}><Outlet /></Safe></main>
     </div>
   )

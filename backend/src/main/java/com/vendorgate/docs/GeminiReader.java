@@ -15,6 +15,8 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -41,6 +43,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -165,8 +169,16 @@ public class GeminiReader implements AiReader {
     /** More than any 15 pages hold. A list that is longer is a mistake, and working on it would take minutes. */
     private static final int DOCUMENTS = 60, DETAILS = 600, SLIPS = 100;
     private static final int LABEL = 200, NOTE = 300, DETAIL = 1000;
+    /**
+     * Where the website may only send so much in a month, the pictures take most of it: 3 MB for a usual file, and 10 MB for
+     * bad photos of four pages. There they may use this much at once, and this much more with every day of the month.
+     */
+    private static final long AT_ONCE = 1200L << 20, EVERY_DAY = 70L << 20;
 
     private final AppProperties.Ai config;
+    private final boolean littleTraffic;
+    /** Bytes of the questions that Google refused before it had read them. They are not calls, but they were sent. */
+    private final AtomicLong refused = new AtomicLong();
     private final JdbcClient db;
     private final JsonMapper json;
     /** Models that asked for a pause, and until when. Shared by all files that are being read at the same time. */
@@ -191,6 +203,12 @@ public class GeminiReader implements AiReader {
             marking = fingerprint(marksRequest(new byte[0]), 0);
 
     public GeminiReader(AppProperties props, JdbcClient db, JsonMapper json) {
+        this(props, db, json, false);
+    }
+
+    @Autowired
+    public GeminiReader(AppProperties props, JdbcClient db, JsonMapper json, @Value("${app.little-traffic:false}") boolean littleTraffic) {
+        this.littleTraffic = littleTraffic;
         this.config = props.ai();
         this.db = db;
         this.json = json;
@@ -228,6 +246,14 @@ public class GeminiReader implements AiReader {
     /** Calls since Google's own daily reset, which is at midnight in California. */
     public int usedToday() {
         return config.models().stream().mapToInt(this::usedToday).sum();
+    }
+
+    /** True when no more pictures may go out before tomorrow. Then there is some room again. */
+    public boolean resting() {
+        if (!littleTraffic) return false;
+        long sent = refused.get() + db.sql("select coalesce(sum(sent_bytes), 0) from ai_calls where called_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'")
+                .query(Long.class).single();
+        return sent >= AT_ONCE + EVERY_DAY * LocalDate.now(ZoneOffset.UTC).getDayOfMonth();
     }
 
     /** Google counts every model separately, so each one has its own daily limit. */
@@ -559,6 +585,7 @@ public class GeminiReader implements AiReader {
                             log.info("{} asked to wait {} ms", c.model, wait);
                             pausedUntil.merge(c.model, System.currentTimeMillis() + wait + 500, Math::max);
                             // Refused before it was read, so this was not a try and not a call.
+                            refused.addAndGet(c.bytes);
                             tries.merge(c.model, -1, Integer::sum);
                             asked--;
                             continue;
@@ -596,6 +623,7 @@ public class GeminiReader implements AiReader {
                         throw new Unavailable("The daily AI limit of " + config.dailyLimit() + " calls "
                                 + (models.size() > 1 ? "for each of " + models.size() + " models " : "") + "is used up");
                     }
+                    if (resting()) throw new Unavailable("The free server may not send more pages to the AI today. Press \"Run again\" tomorrow");
                     // Google also limits the calls per minute. Then another model is asked, or the file waits for its turn.
                     long free = left.stream().mapToLong(m -> pausedUntil.getOrDefault(m, 0L)).min().orElse(0);
                     if (free > giveUp) {
@@ -667,8 +695,9 @@ public class GeminiReader implements AiReader {
      *              that is not the fault of the model
      * @param most  time for the answer, counted from then on
      * @param end   when it is over at the latest
+     * @param bytes size of the question
      */
-    private record Call(String model, CompletableFuture<HttpResponse<String>> answer, long since, AtomicLong moved, long most, long end) {
+    private record Call(String model, CompletableFuture<HttpResponse<String>> answer, long since, AtomicLong moved, long most, long end, long bytes) {
         long until() {
             return Math.min(moved.get() + most, end);
         }
@@ -712,12 +741,13 @@ public class GeminiReader implements AiReader {
     private Call call(String model, Question question, long most, long longest, long giveUp) {
         long now = System.currentTimeMillis(), end = Math.max(giveUp, now + longest);
         AtomicLong moved = new AtomicLong(now);
+        HttpRequest.BodyPublisher body = question.to(model, () -> moved.set(System.currentTimeMillis()));
         return new Call(model, Calls.start(HttpRequest.newBuilder(URI.create(config.baseUrl() + "/v1beta/interactions"))
                 .timeout(Duration.ofMillis(end - now))
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", config.apiKey())
                 .header("Api-Revision", "2026-05-20")
-                .POST(question.to(model, () -> moved.set(System.currentTimeMillis()))).build(), LONGEST), now, moved, most, end);
+                .POST(body).build(), LONGEST), now, moved, most, end, body.contentLength());
     }
 
     /** An answer that cannot be saved is still an answer. It would only have to be paid for again. */
@@ -849,7 +879,7 @@ public class GeminiReader implements AiReader {
     private void record(Call c, boolean ok, String detail) {
         double sent = (c.moved.get() - c.since) / 1e3;
         try {
-            db.sql("insert into ai_calls (model, ok, detail) values (:m, :ok, :d)").param("m", c.model).param("ok", ok)
+            db.sql("insert into ai_calls (model, ok, detail, sent_bytes) values (:m, :ok, :d, :b)").param("m", c.model).param("ok", ok).param("b", c.bytes + refused.getAndSet(0))
                     // Whether the model was slow, or the line to it.
                     .param("d", String.format(Locale.ROOT, "%s after %.1f s" + (sent > 2 ? ", %.1f s of it to send the question" : ""), detail, (System.currentTimeMillis() - c.since) / 1e3, sent)).update();
         } catch (DataAccessException e) {

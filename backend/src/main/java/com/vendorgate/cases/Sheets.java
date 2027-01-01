@@ -285,6 +285,8 @@ public class Sheets {
     private final Map<UUID, Integer> triedAgain = new ConcurrentHashMap<>();
     /** For so long after a run, the missing details are asked for again. */
     private static final Duration LATE = Duration.ofHours(2);
+    /** The last run when it turned out that there is nothing to find until the next one. */
+    private volatile Instant nothingLeft;
 
     /**
      * Google is sometimes too busy for the list of details. Then it is asked for again, up to three times. When that
@@ -298,7 +300,13 @@ public class Sheets {
 
     void catchUp(Instant now) {
         // Later there is nothing left to find. A free online database only goes to sleep when nobody asks it anything.
-        if (!ai.available() || now.isAfter(pipeline.lastFinished().plus(LATE))) return;
+        Instant last = pipeline.lastFinished();
+        if (!ai.available() || now.isAfter(last.plus(LATE)) || last.equals(nothingLeft)) return;
+        // After a start it does not know when the last run was. That can be days ago.
+        if (!db.sql("select exists (select 1 from runs where finished_at > now() - make_interval(secs => :late))").param("late", LATE.toSeconds()).query(Boolean.class).single()) {
+            nothingLeft = last;
+            return;
+        }
         record Late(UUID run, UUID caseId) {}
         db.sql("""
                 select r.id as run, r.case_id from runs r join cases c on c.id = r.case_id

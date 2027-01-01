@@ -8,6 +8,17 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("app")
 public record AppProperties(String databaseUrl, String publicUrl, String adminPin, int workers, int maxPages,
                             int maxFilesPerRequest, Ai ai, Mail mail, Reminders reminders) {
+    public AppProperties {
+        publicUrl = address(publicUrl);
+    }
+
+    /** A web address without a slash at its end, or an empty text. Railway leaves out the beginning. */
+    public static String address(String text) {
+        if (text == null || text.isBlank()) return "";
+        String a = text.strip().replaceAll("/+$", "");
+        return a.contains("://") ? a : "https://" + a;
+    }
+
     /** True when other people can open the website, and not only this computer. */
     public boolean online() {
         return publicUrl != null && !publicUrl.isBlank() && !publicUrl.matches("(?i)https?://(localhost|127\\.0\\.0\\.1)([:/].*)?");

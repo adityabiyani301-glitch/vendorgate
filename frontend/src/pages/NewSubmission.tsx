@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CircleCheck, CircleDashed, Download, Play } from 'lucide-react'
-import { call, callAgain, Failed, newId, useLoad, type AppStatus, type Recognised, type Sample, type TrySample } from '../api'
+import { CircleCheck, CircleDashed, Download, Loader, Play } from 'lucide-react'
+import { call, callAgain, Failed, newId, NOBODY_THERE, useLoad, type AppStatus, type Recognised, type Sample, type TrySample } from '../api'
 import { useChosen, type Chosen, type Mode } from '../chosen'
 import { FileList } from '../FileList'
 import { DropZone, ErrorNote, StatusBadge, folderOf, inOneGo, isAccepted, isTooLarge, load, pathOf, remember, remembered, unreadable, Wait } from '../ui'
@@ -86,6 +86,8 @@ export default function NewSubmission() {
   const seen = useRecognised(items, !bulk, sent !== null)
   const samples = useLoad<Sample[]>('/api/samples')
   const tries = useLoad<TrySample[]>('/api/try-samples')
+  /** Why a large download cannot be had at the moment. */
+  const [noFile, setNoFile] = useState<string | null>(null)
 
   const add = (more: File[]) => {
     setError(null)
@@ -214,13 +216,35 @@ export default function NewSubmission() {
 
       <header className="page sub">
         <div><h2>Samples with the expected result</h2><p className="small">For testing. Each shows one situation, and the answer to expect stands beside it.</p></div>
-        <div className="row"><a className="button" href="/api/samples/test-cases.zip"><Download size={16} aria-hidden />413 test cases with a checklist</a>
-          <a className="button" href="/api/samples/foreign-test-cases.zip"><Download size={16} aria-hidden />58 foreign cases in 7 languages</a>
-          <a className="button" href="/api/samples/pack.zip"><Download size={16} aria-hidden />These samples as 225 files</a></div>
+        <div className="row"><LargeFile href="/api/samples/test-cases.zip" say={setNoFile}>413 test cases with a checklist</LargeFile>
+          <LargeFile href="/api/samples/foreign-test-cases.zip" say={setNoFile}>58 foreign cases in 7 languages</LargeFile>
+          <LargeFile href="/api/samples/pack.zip" say={setNoFile}>These samples as 225 files</LargeFile></div>
       </header>
+      <ErrorNote>{noFile}</ErrorNote>
       <ErrorNote>{samples.error}</ErrorNote>
       <div className="sam wide">{samples.data?.map((s) => <SampleCard key={s.id} s={s} aiReady={status?.aiReady ?? true} slow={slow} />)}</div>
     </>
+  )
+}
+
+/** Online, only a few of these files can go out in a day. So the server is asked first. With a plain link its no would take the place of the page. */
+function LargeFile({ href, say, children }: { href: string; say: (problem: string | null) => void; children: string }) {
+  const [asking, setAsking] = useState(false)
+  const get = async () => {
+    setAsking(true)
+    say(null)
+    const answer = await fetch(href, { method: 'HEAD' }).catch(() => null)
+    setAsking(false)
+    if (answer?.ok) window.location.assign(href)
+    else say(answer?.status === 429 ? 'The large sample files were downloaded too often today. Try again tomorrow.' : NOBODY_THERE)
+  }
+  return (
+    <a className="button" href={href} aria-busy={asking} onClick={(e) => {
+      // A new tab or a file that is saved under another name is up to the browser.
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+      e.preventDefault()
+      if (!asking) get()
+    }}>{asking ? <Loader size={16} className="spin" aria-hidden /> : <Download size={16} aria-hidden />}{children}</a>
   )
 }
 

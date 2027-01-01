@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel, Vendor Onboarding</title>
+<meta name="description" content="Every vendor checked before approval.">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/svg+xml" href="sentinel-icon.svg">
+<style>
+  :root { font: 16px/1.5 'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif; color: #14211f; background: #f4f6f5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
+  main { width: 100%; max-width: 480px; }
+  img { display: block; width: 190px; max-width: 100%; height: auto; margin-bottom: 28px; }
+  h1 { font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -0.012em; margin: 0 0 8px; }
+  p { margin: 0 0 12px; overflow-wrap: anywhere; }
+  .soft { color: #54645f; }
+  a { color: #12605a; text-underline-offset: 3px; }
+  a:focus-visible { outline: 2px solid #12605a; outline-offset: 3px; border-radius: 3px; }
+  .bar { height: 3px; margin: 20px 0; background: #dbe3e0; overflow: hidden; border-radius: 2px; }
+  .bar i { display: block; width: 30%; height: 100%; background: #123b3a; animation: go 1.6s ease-in-out infinite; }
+  @keyframes go { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+  @media (prefers-reduced-motion: reduce) { .bar i { animation: none; width: 100%; } }
+  ul { list-style: none; margin: 20px 0 0; padding: 14px 0 0; border-top: 1px solid #dbe3e0; font-size: 14.5px; }
+  li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <img src="sentinel-logo.svg" alt="Sentinel" width="190">
+  <h1 id="title">Opening Sentinel</h1>
+  <div role="status"><p id="say" class="soft">Vendor onboarding, from submission to approval.</p></div>
+  <div class="bar" aria-hidden="true"><i></i></div>
+  <ul id="ways">
+    <li><a href="https://sentinel-vendor-onboarding.onrender.com">Open the first copy</a></li>
+    <li><a href="https://sentinel-vendor-onboarding.up.railway.app">Open the second copy</a></li>
+  </ul>
+</main>
+<script>
+/*
+ * The same website runs at two companies, with the same cases. This page looks which one answers and opens it.
+ * Change the two addresses here, and in the two links above, when yours have other names.
+ */
+const HOMES = ['https://sentinel-vendor-onboarding.onrender.com', 'https://sentinel-vendor-onboarding.up.railway.app']
+/** The address of a video of the website. It is shown when somebody has to wait. Leave it empty when there is none. */
+const VIDEO = ''
+
+/** The second one is only asked when the first one has been silent for so long. It sleeps, and has to start for that. */
+const PATIENCE = 4000
+/** A server that is asleep may keep a question waiting, and then lose it. */
+const ASK_AGAIN = 20000
+const PAUSE = 3000
+
+let gone = false
+const $ = (id) => document.getElementById(id)
+
+/** An image loads only when the website itself answers. An error page of the hosting company is none. */
+function answers(home) {
+  return new Promise((done) => {
+    const picture = new Image()
+    const finish = (yes) => { clearTimeout(timer); picture.onload = picture.onerror = null; done(yes) }
+    const timer = setTimeout(() => { finish(false); picture.src = '' }, ASK_AGAIN)
+    picture.onload = () => finish(picture.naturalWidth > 0)
+    picture.onerror = () => finish(false)
+    picture.src = home + '/brand/sentinel-icon.svg?' + Date.now()
+  })
+}
+
+async function knock(home) {
+  while (!gone) {
+    if (await answers(home)) {
+      if (!gone) { gone = true; location.replace(home) }
+      return
+    }
+    $('title').textContent = 'Starting Sentinel'
+    await new Promise((go) => setTimeout(go, PAUSE))
+  }
+}
+
+function say(text) { if (!gone) $('say').textContent = text }
+
+knock(HOMES[0])
+setTimeout(() => {
+  if (gone) return
+  $('title').textContent = 'Starting Sentinel'
+  say('The server was asleep or is away. Another copy of the website is starting now. That can take a minute, and this page goes on by itself.')
+  knock(HOMES[1])
+}, PATIENCE)
+setTimeout(() => say(navigator.onLine
+  ? 'No copy of the website answers yet. This page keeps trying, and opens the website as soon as one of them is back.'
+  : 'Your computer has no connection to the internet at the moment. This page goes on as soon as it is back.'), 120000)
+if (VIDEO) setTimeout(() => {
+  const line = document.createElement('li'), link = document.createElement('a')
+  link.href = VIDEO
+  link.textContent = 'Watch a video of it meanwhile'
+  line.append(link)
+  $('ways').prepend(line)
+}, PATIENCE)
+// Somebody comes back to this page with the back button. Some browsers then show it as it was, and nothing would move.
+addEventListener('pageshow', (e) => { if (e.persisted) location.reload() })
+</script>
+</body>
+</html>

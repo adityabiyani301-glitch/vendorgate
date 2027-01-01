@@ -51,8 +51,10 @@ logging:
 
 app:
   database-url: ${DATABASE_URL:}
-  public-url: ${PUBLIC_URL:${RENDER_EXTERNAL_URL:http://localhost:8080}}
+  public-url: ${PUBLIC_URL:${RENDER_EXTERNAL_URL:${RAILWAY_PUBLIC_DOMAIN:http://localhost:8080}}}
   admin-pin: ${ADMIN_PIN:}
+  # Render switches a free website off for the rest of a month in which it has sent 5 GB, and it sets RENDER to true.
+  little-traffic: ${LITTLE_TRAFFIC:${RENDER:false}}
   workers: ${WORKERS:2}
   max-pages: 15
   max-files-per-request: 25

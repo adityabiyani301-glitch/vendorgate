@@ -98,6 +98,7 @@ class SleepingDatabaseTest {
     @Autowired Intake intake;
     @Autowired Reminders reminders;
     @Autowired Awake awake;
+    @Autowired Reserve reserve;
     @Autowired JdbcClient db;
     @Autowired DemoData demo;
     @Autowired ScheduledAnnotationBeanPostProcessor scheduled;
@@ -117,9 +118,10 @@ class SleepingDatabaseTest {
     void missingDetailsAreOnlyLookedForTwoHoursAfterAStartOrARun() throws Exception {
         Instant start = pipeline.lastFinished();
         assertThat(start).isBetween(BEFORE_THE_START, Instant.now());
+        assertThat(queries(() -> sheets.catchUp(start.plus(LATE).plus(MOMENT)))).as("more than two hours after a start").isZero();
         assertThat(queries(() -> sheets.catchUp(start))).as("after a start").isEqualTo(1);
-        assertThat(queries(() -> sheets.catchUp(start.plus(LATE)))).as("two hours later").isEqualTo(1);
-        assertThat(queries(() -> sheets.catchUp(start.plus(LATE).plus(MOMENT)))).as("after that").isZero();
+        assertThat(queries(() -> sheets.catchUp(start))).as("when there was no run for hours, once is enough").isZero();
+        assertThat(queries(() -> sheets.catchUp(start.plus(LATE)))).as("two hours later").isZero();
         assertThat(queries(() -> sheets.catchUp(start.plus(Duration.ofDays(3))))).as("days later").isZero();
 
         cases.submit(List.of(new Upload("a.pdf", PDF)), null, true, null, "Test");
@@ -138,10 +140,11 @@ class SleepingDatabaseTest {
     @Test
     void whatElseRunsByItselfAsksNothingWhenNothingWaits() {
         assertThat(scheduled.getScheduledTasks()).as("a new one needs a check here").extracting(t -> t.toString().replaceAll(".*\\.(\\w+\\.\\w+)$", "$1"))
-                .containsExactlyInAnyOrder("Sheets.catchUp", "Pipeline.goOn", "Intake.goOn", "Reminders.check", "Awake.stay");
+                .containsExactlyInAnyOrder("Sheets.catchUp", "Pipeline.goOn", "Intake.goOn", "Reminders.check", "Awake.stay", "Reserve.look");
         assertThat(queries(pipeline::goOn)).isZero();
         assertThat(queries(intake::goOn)).isZero();
         assertThat(queries(awake::stay)).isZero();
+        assertThat(queries(reserve::look)).isZero(); // with two databases, see ReserveTest
         // Online it looks every half an hour, and the database can sleep in between.
         reminders.check();
         assertThat(queries(reminders::check)).isZero();
