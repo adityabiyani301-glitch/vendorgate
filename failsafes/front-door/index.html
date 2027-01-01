@@ -34,21 +34,22 @@
   <div class="bar" aria-hidden="true"><i></i></div>
   <ul id="ways">
     <li><a href="https://sentinel-vendor-onboarding.onrender.com">Open the website</a></li>
+    <li><a href="https://sentinel-vendor-onboarding.azurewebsites.net">Open it on its second server</a></li>
     <li><a href="saved/">Look at a saved copy of it</a></li>
   </ul>
 </main>
 <script>
 /*
- * This page opens the website as soon as it answers. When it runs at a second company as well, with the same cases, its
- * address there is the second one in this list and gets a link of its own above. Then this page opens whichever answers.
+ * This page opens the website as soon as it answers. It runs at two companies, with the same cases. Each of its addresses is
+ * in this list and has a link of its own above. This page opens the first one, or the next one when that is silent.
  */
-const HOMES = ['https://sentinel-vendor-onboarding.onrender.com']
+const HOMES = ['https://sentinel-vendor-onboarding.onrender.com', 'https://sentinel-vendor-onboarding.azurewebsites.net']
 /** The same pages without a server, made by frontend/saved/make.mjs. They are in a folder beside this page, and open when no website has answered for so long. */
 const SAVED = 'saved/', SAVED_AFTER = 10000
 /** The address of a video of the website. It is shown when somebody has to wait. Leave it empty when there is none. */
 const VIDEO = ''
 
-/** The other ones are only asked when the first one has been silent for so long. They sleep, and have to start for that. */
+/** The next one is only asked when the first one has been silent for so long. */
 const PATIENCE = 4000
 /** A server that is asleep may keep a question waiting, and then lose it. */
 const ASK_AGAIN = 20000
@@ -86,7 +87,7 @@ knock(HOMES[0])
 setTimeout(() => {
   if (gone) return
   $('title').textContent = 'Starting Sentinel'
-  say('The website does not answer yet. If that goes on, a saved copy of it opens in a moment.')
+  say('The website does not answer yet. Its second server is being asked as well. If that is silent too, a saved copy opens.')
   HOMES.slice(1).forEach(knock)
 }, PATIENCE)
 setTimeout(function open() {

@@ -89,7 +89,7 @@ function others_(box) {
   }
   const second = (box.getProperty('SECOND') || '').trim().replace(/\/+$/, '');
   if (second && due_(box, 'secondAt', SECOND_EVERY_HOURS) && !patient_(second + '/actuator/health')) {
-    mail_('The second home of Sentinel does not answer', 'Visitors notice nothing, because the website itself is fine. But nobody would step in for it now. Look at ' + second + ' and at https://railway.com/dashboard.');
+    mail_('The second home of Sentinel does not answer', 'Visitors notice nothing, because the website itself is fine. But nobody would step in for it now. Look at ' + second + ' and at https://portal.azure.com.');
   }
 }
 
