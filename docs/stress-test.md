@@ -382,7 +382,7 @@ On 1 January Render switched the website off for more than two hours, from 9:50 
 | No. | What could go wrong | Danger | What happens now |
 |---|---|---|---|
 | 116 | The server is off, and nobody notices for hours | High | GitHub and Google look at the website from outside and have Render start it again |
-| 117 | Render as a whole is away | High | A second copy can run at another company. A small page at a third one opens the copy that answers. A page that was open shows a link to the other copy after half a minute |
+| 117 | Render as a whole is away | High | A small page at GitHub opens the website. After ten seconds without an answer it opens a saved copy of it, with every page, case, file and report. A page that was open shows a link to the same page of the copy after half a minute. Instead of the copy, a second website can also run at another company |
 | 118 | Render switches a free website off for the rest of the month when it has sent 5 GB. The pages that Google reads count as well, about 3 MB for a file, so five rounds with all test files would have been enough. So would ninety downloads of the largest sample file | High | The pages for the AI and the large downloads have a limit of their own. The rest is for the website |
 | 119 | The database is away for hours, or its free hours are used up. The website was there, but without any data | High | It starts again with a second database, says so, and returns to the first one by itself |
 | 120 | After each start the website asked the database for late answers of the AI every minute, for two hours, also when there was nothing to wait for. That kept the database awake, and it has only 400 free hours a month | Small | It asks once. When nothing was checked in the last two hours, it is silent until the next case |
@@ -394,8 +394,12 @@ On 1 January Render switched the website off for more than two hours, from 9:50 
 | Test | Result |
 |---|---|
 | The server is killed while a page is open, in Chrome, Firefox and WebKit | The link to the other copy is there after 28 to 32 seconds and opens the same case. A file that was chosen stays. When the server is back, the note is gone after 7 seconds |
-| The front door, with copies that answer, are broken, silent, asleep, or both away | It opens the one that works, in all three browsers, also at 320 pixels and without JavaScript |
+| The front door, with two websites that answer, are broken, silent, asleep, or both away | It opens the one that works, in all three browsers, also at 320 pixels and without JavaScript |
+| The same with one website and the saved copy | The saved copy is open after 10 to 12 seconds. A website that answers within that time is opened itself |
+| The server is killed while a page is open, and its other address is the saved copy, in Chrome, Firefox and WebKit | The link is there after 27 to 31 seconds and opens the same page of the saved copy. For a case that is newer than the copy it opens the dashboard |
+| The saved copy is used like the website, without any connection to it: search, tabs, files, report, emails, in Chrome, Firefox and WebKit | 39 things in each browser, all work. 144 views of its pages, from 320 to 1366 pixels, light and dark: no error, and nothing has to be pushed sideways |
+| 116 questions to the saved copy and to the live website, such as searches with odd signs | The same answer to each of them |
 | The database is cut off while people use the website | It works with the reserve after 4 minutes, and a new case is approved there. 10 minutes after the last check of a case it goes back, and all earlier cases are there |
 | The large sample files are downloaded until the limit | The website says that it is used up for today, and everything else goes on working |
 
-All 338 automatic tests pass on this version, 1 January, 17:42.
+All 338 automatic tests pass on this version, 1 January, 18:17.

@@ -33,20 +33,22 @@
   <div role="status"><p id="say" class="soft">Vendor onboarding, from submission to approval.</p></div>
   <div class="bar" aria-hidden="true"><i></i></div>
   <ul id="ways">
-    <li><a href="https://sentinel-vendor-onboarding.onrender.com">Open the first copy</a></li>
-    <li><a href="https://sentinel-vendor-onboarding.up.railway.app">Open the second copy</a></li>
+    <li><a href="https://sentinel-vendor-onboarding.onrender.com">Open the website</a></li>
+    <li><a href="saved/">Look at a saved copy of it</a></li>
   </ul>
 </main>
 <script>
 /*
- * The same website runs at two companies, with the same cases. This page looks which one answers and opens it.
- * Change the two addresses here, and in the two links above, when yours have other names.
+ * This page opens the website as soon as it answers. When it runs at a second company as well, with the same cases, its
+ * address there is the second one in this list and gets a link of its own above. Then this page opens whichever answers.
  */
-const HOMES = ['https://sentinel-vendor-onboarding.onrender.com', 'https://sentinel-vendor-onboarding.up.railway.app']
+const HOMES = ['https://sentinel-vendor-onboarding.onrender.com']
+/** The same pages without a server, made by frontend/saved/make.mjs. They are in a folder beside this page, and open when no website has answered for so long. */
+const SAVED = 'saved/', SAVED_AFTER = 10000
 /** The address of a video of the website. It is shown when somebody has to wait. Leave it empty when there is none. */
 const VIDEO = ''
 
-/** The second one is only asked when the first one has been silent for so long. It sleeps, and has to start for that. */
+/** The other ones are only asked when the first one has been silent for so long. They sleep, and have to start for that. */
 const PATIENCE = 4000
 /** A server that is asleep may keep a question waiting, and then lose it. */
 const ASK_AGAIN = 20000
@@ -84,12 +86,19 @@ knock(HOMES[0])
 setTimeout(() => {
   if (gone) return
   $('title').textContent = 'Starting Sentinel'
-  say('The server was asleep or is away. Another copy of the website is starting now. That can take a minute, and this page goes on by itself.')
-  knock(HOMES[1])
+  say('The website does not answer yet. If that goes on, a saved copy of it opens in a moment.')
+  HOMES.slice(1).forEach(knock)
 }, PATIENCE)
-setTimeout(() => say(navigator.onLine
-  ? 'No copy of the website answers yet. This page keeps trying, and opens the website as soon as one of them is back.'
-  : 'Your computer has no connection to the internet at the moment. This page goes on as soon as it is back.'), 120000)
+setTimeout(function open() {
+  if (gone) return
+  if (!navigator.onLine) {
+    say('Your computer has no connection to the internet at the moment. This page goes on as soon as it is back.')
+    setTimeout(open, PAUSE)
+    return
+  }
+  gone = true
+  location.replace(SAVED)
+}, SAVED_AFTER)
 if (VIDEO) setTimeout(() => {
   const line = document.createElement('li'), link = document.createElement('a')
   link.href = VIDEO

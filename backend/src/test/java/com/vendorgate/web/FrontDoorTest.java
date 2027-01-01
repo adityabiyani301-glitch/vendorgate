@@ -14,14 +14,17 @@ class FrontDoorTest {
     private static final Path DOOR = Path.of("../failsafes/front-door"), BRAND = Path.of("src/main/resources/public/brand");
 
     @Test
-    void itsLinksAndItsScriptKnowTheSameTwoHomes() throws IOException {
+    void itsLinksAndItsScriptKnowTheSameHomes() throws IOException {
         String page = Files.readString(DOOR.resolve("index.html"));
-        List<String> links = Pattern.compile("<a href=\"([^\"]+)\"").matcher(page).results().map(m -> m.group(1)).toList();
+        List<String> links = Pattern.compile("<a href=\"(https?:[^\"]+)\"").matcher(page).results().map(m -> m.group(1)).toList();
         String script = page.substring(page.indexOf("const HOMES = [")).lines().findFirst().orElseThrow();
-        assertThat(Pattern.compile("'([^']+)'").matcher(script).results().map(m -> m.group(1)).toList()).isEqualTo(links).hasSize(2).doesNotHaveDuplicates()
+        assertThat(Pattern.compile("'([^']+)'").matcher(script).results().map(m -> m.group(1)).toList()).isEqualTo(links).isNotEmpty().doesNotHaveDuplicates()
                 .allSatisfy(home -> assertThat(home).matches("https://[a-z0-9.-]+"));
         assertThat(page).as("the picture that only the website itself can send").contains("home + '/brand/sentinel-icon.svg?'");
         assertThat(BRAND.resolve("sentinel-icon.svg")).exists();
+        assertThat(page).as("the saved copy, for a day on which no website answers").contains("<a href=\"saved/\">", "const SAVED = 'saved/'", "location.replace(SAVED)");
+        assertThat(Files.readString(Path.of("../frontend/saved/make.mjs"))).as("where that copy is").contains("BASE = '/sentinel/saved/', TO = join(OUT, 'saved')");
+        assertThat(Files.readString(DOOR.resolve("404.html"))).as("an address that is not there").contains("startsWith('/sentinel/saved/') ? '/sentinel/saved/' : '/sentinel/')");
     }
 
     @Test

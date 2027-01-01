@@ -95,7 +95,7 @@ function Shell() {
       <main>
         <div role="status">
           {gone && data?.otherHome && navigator.onLine
-            ? <p className="notice">This server does not answer at the moment. A second one runs the same website with the same cases. <a href={data.otherHome + pathname}>Open this page there</a></p>
+            ? <p className="notice">This server does not answer at the moment. There is a copy of the website at another company. <a href={data.otherHome + pathname}>Open this page there</a></p>
             : late && <p className="notice">The server has not answered yet. If it was asleep, it needs about a minute to start. This page goes on by itself.</p>}
           {data?.onReserve && <p className="notice">The main database is away at the moment. This is its reserve, so some cases can be missing here. They come back by themselves.</p>}
         </div>

@@ -56,3 +56,4 @@ The package `agent` lets AI look things up for a person who has to decide. Its t
 
 Look at it in light and in dark mode, on a laptop and on a phone. The header has to work on a screen that is 320 pixels wide.
 Then run `test.cmd` and a production build (`npm run build` in `frontend`).
+The folder `frontend/saved` makes a copy of the website that needs no server, for a day without Render. Run `node frontend/saved/make.mjs <folder>` too: it stops when it does not fit the code any more.

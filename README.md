@@ -162,6 +162,6 @@ When a case needs a person, its page has the button **Investigate this case**. A
 - `database/queries.sql` ready-made queries for DBeaver. The tables themselves are created by the files in `backend/src/main/resources/db/migration`, and the made-up vendors are filled in at the first start.
 - `sample-maker` creates the foreign test documents with the records that belong to them, the strange layouts (`strange.mjs`) and the vendors on the fraud list (`fraud.mjs`). It needs Chrome and Microsoft Word. The app itself does not need it. `samples.mjs` and `Numbered.java` make the papers for **Try a sample**, together with `SampleMaker.java` in the tests. After a change to those papers or to the questions for the AI, `RecordSamples.java` in the tests has to read them once more. It says how.
 - `Dockerfile`, `render.yaml` for putting it online. While the image is built, `backend/practice.sh` starts the app once. After that it starts in less than half the time.
-- `failsafes` and `.github/workflows/keep-online.yml` keep the website online when a hosting company fails. `railway.json` is for the second copy of it at Railway.
+- `failsafes` and `.github/workflows/keep-online.yml` keep the website online when a hosting company fails. `frontend/saved` makes a saved copy of it that needs no server. `railway.json` is for a second website at Railway.
 - `CLAUDE.md` says how the name, the logo and the colours are used.
 - `.env.example` lists the settings. Copy it to `.env` and fill in your keys there. `.env` never goes to GitHub.
