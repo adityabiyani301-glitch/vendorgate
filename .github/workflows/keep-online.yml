@@ -1,0 +1,58 @@
+# Looks at the website every ten minutes, and asks Render to start it again when it does not answer. On 1 January 2027
+# Render switched its free server off, and started it again only after more than two hours.
+#
+# It needs the secret RENDER_DEPLOY_HOOK_URL: the "Deploy Hook" from the settings of the service at Render. Without it, it only looks.
+# GitHub's free plan has $12 of computing a month for a private repository. This uses about $9 of it, on the smallest machine.
+name: Keep the site online
+
+on:
+  schedule:
+    # Not at the full hour, when GitHub is busiest.
+    - cron: '4-54/10 * * * *'
+  workflow_dispatch:
+
+# It neither reads nor changes anything in this repository.
+permissions: {}
+
+# Never two at the same time, or the site would be started twice.
+concurrency:
+  group: keep-online
+
+jobs:
+  look:
+    runs-on: ubuntu-slim
+    timeout-minutes: 14
+    steps:
+      - name: Look at the site, and start it when it does not answer
+        env:
+          SITE: https://sentinel-vendor-onboarding.onrender.com/actuator/health
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          # A server that was only asleep needs up to a minute for its first answer.
+          look() { curl -s -o /dev/null -m 60 -w '%{http_code}' "$SITE" || true; }
+          down() { case $1 in 5*|000|'') return 0 ;; *) return 1 ;; esac; }
+
+          for try in 1 2 3; do
+            code=$(look)
+            down "$code" || { echo "The site answers ($code)."; exit 0; }
+            echo "Look $try: the site does not answer ($code)."
+            sleep 30
+          done
+
+          if [ -z "$HOOK" ]; then
+            echo "::warning::The site cannot be started from here, because the secret RENDER_DEPLOY_HOOK_URL is missing."
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -m 60 -w '%{http_code}' -X POST "$HOOK" || true)
+          case $code in
+            20*) echo "Render was asked to start it again." ;;
+            *) echo "::error::Render did not accept the request ($code). Is RENDER_DEPLOY_HOOK_URL still right?"; exit 1 ;;
+          esac
+
+          while [ $SECONDS -lt 700 ]; do
+            sleep 30
+            code=$(look)
+            down "$code" || { echo "The site answers again ($code)."; exit 0; }
+          done
+          echo "::error::The site still does not answer ($code). This looks again in ten minutes."
+          exit 1

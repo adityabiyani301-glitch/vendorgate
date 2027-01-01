@@ -150,6 +150,7 @@ When a case needs a person, its page has the button **Investigate this case**. A
 - The place of a box comes from the text of a PDF and is exact. On photos and scans AI estimates it, so a box can sit a little beside the word.
 - There is no login. Anyone with the address can use the app, so use it only with made-up data. Pages that AI reads and the values of an investigation go to Google.
 - On the free plan of Render the app falls asleep after 15 minutes without a visitor, and the next one waits about a minute. While it sleeps, no reminders and no copies of emails go out. What was waiting follows when it is awake again. It stays awake while it still has files to check.
+- Render may also switch a free server off at any time. On 1 January 2027 it was off for more than two hours. GitHub looks at the website every ten minutes and asks Render to start it again when it does not answer (`.github/workflows/keep-online.yml`). For that the repository needs the secret `RENDER_DEPLOY_HOOK_URL`, which is the **Deploy Hook** in the settings of the service at Render.
 - A free database at Neon holds 1 GB and can be awake for 400 hours a month. When it is almost full, the app takes no new files and says so, and everything else goes on working. "Reset demo data" makes room again. A page that nobody has touched for half an hour stops asking for news, so that the database can sleep.
 - "Reset demo data" on the page **About** clears everything, including the audit trail and what you added to the fraud list. It exists for rehearsing demos.
 
@@ -160,5 +161,6 @@ When a case needs a person, its page has the button **Investigate this case**. A
 - `database/queries.sql` ready-made queries for DBeaver. The tables themselves are created by the files in `backend/src/main/resources/db/migration`, and the made-up vendors are filled in at the first start.
 - `sample-maker` creates the foreign test documents with the records that belong to them, the strange layouts (`strange.mjs`) and the vendors on the fraud list (`fraud.mjs`). It needs Chrome and Microsoft Word. The app itself does not need it. `samples.mjs` and `Numbered.java` make the papers for **Try a sample**, together with `SampleMaker.java` in the tests. After a change to those papers or to the questions for the AI, `RecordSamples.java` in the tests has to read them once more. It says how.
 - `Dockerfile`, `render.yaml` for putting it online. While the image is built, `backend/practice.sh` starts the app once. After that it starts in less than half the time.
+- `.github/workflows/keep-online.yml` has the website started again when it does not answer.
 - `CLAUDE.md` says how the name, the logo and the colours are used.
 - `.env.example` lists the settings. Copy it to `.env` and fill in your keys there. `.env` never goes to GitHub.
