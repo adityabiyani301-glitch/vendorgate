@@ -199,8 +199,8 @@ These are the numbers of the first round, part 10 has the newer ones. The small 
 
 ## 8. What to look out for
 
-- **Gemini allows 500 calls a day for each model** on the free plan. The count starts again at 13:30. One submission needs about 3 calls. Then two other models take over, and after them a person.
-- **Brevo allows 300 mails a day** on the free plan. The site handed over 1,105 in 24 hours, because about 150 waiting cases got five reminders each. Brevo accepted all of them, but it cannot be seen from here whether they arrived. A large bulk upload would do the same again.
+- **Gemini allows 500 calls a day for the main model** on the free plan, and only about 20 for `gemini-3.5-flash`, one of the two that take over. The count starts again at 13:30. One submission needs about 3 calls. When no model is left, a person has to look.
+- **Brevo allows 300 mails a day** on the free plan. The site handed over 1,105 in 24 hours, because about 150 waiting cases got five reminders each. Brevo accepted all of them, but delivers at most 300 a day. The others wait there and follow on the next mornings. A large bulk upload would do the same again.
 - **There is no login and no limit for one visitor.** Somebody can fill the database, use up the mails of the day or send a vendor many mails. The name of a reviewer and the tick "I called the vendor" are typed, not proven.
 - **The AI can still be fooled for a moment.** In the last round of 36 trick papers that happened twice, and both times the checks behind it sent the paper to a person. Both readings could also make the same mistake. That is very unlikely, and the bank record is compared after it.
 - **A very good false cheque looks like a real one.** What protects is the comparison with the bank record. A signature typed in a handwriting font is only recognised when the real signature is on file.
