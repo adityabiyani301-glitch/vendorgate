@@ -57,7 +57,7 @@ class ReserveTest {
     void theWholeAppStartsWithTheReserve() throws Exception {
         assertThat(reserve.on()).isTrue();
         var status = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/status")).build(), BodyHandlers.ofString());
-        assertThat(status.body()).as("the website says so").contains("\"onReserve\":true");
+        assertThat(status.body()).as("the website says so").contains("\"onReserve\":true", "\"reserve\":\"in use\"");
         assertThat(db.sql("select count(*) from vendors").query(Long.class).single()).as("the vendors are there").isGreaterThan(50);
         UUID id = cases.submit(List.of(new Upload("a.pdf", PacketFactory.build(Scenario.CLEAN, 4))), null, false, null, "Test").id();
         TestDb.waitFor("the decision", 60, () -> db.sql("select status from cases where id = :c").param("c", id).query(String.class).single().equals("APPROVED"));
@@ -112,7 +112,11 @@ class ReserveTest {
         }
 
         HikariDataSource pool() {
-            return ReserveTest.pool("jdbc:postgresql://127.0.0.1:" + port + "/postgres?user=postgres");
+            return pool("/postgres");
+        }
+
+        HikariDataSource pool(String database) {
+            return ReserveTest.pool("jdbc:postgresql://127.0.0.1:" + port + database + "?user=postgres");
         }
 
         @Override
@@ -216,13 +220,55 @@ class ReserveTest {
         }
     }
 
+    /** A wrong address has to be noticed at once, and not on the day when the reserve is needed. */
+    @Test
+    void theReserveIsTriedBeforeItIsNeeded() throws Exception {
+        try (Line usual = line(); Line line = line(); TwoDatabases two = new TwoDatabases(usual.pool(), line.pool("/postgres"), Duration.ofSeconds(20))) {
+            int asked = usual.calls.get();
+            Reserve look = new Reserve(two, () -> false, Instant::now, () -> {
+                throw new AssertionError("started again");
+            });
+            assertThat(look.on()).isFalse();
+            assertThat(look.state()).isEqualTo("not tried yet");
+            for (int i = 0; i < 50; i++) look.look(Instant.now().plus(Duration.ofMinutes(i)));
+            assertThat(line.calls).as("until then it can sleep").hasValue(0);
+
+            cases.submit(List.of(new Upload("b.pdf", PacketFactory.build(Scenario.CLEAN, 5))), null, false, null, "Test");
+            long there = db.sql("select count(*) from cases").query(Long.class).single();
+            look.practise();
+            assertThat(look.state()).isEqualTo("ready, with " + there + (there == 1 ? " case" : " cases"));
+            assertThat(line.calls).as("one question a day").hasValue(1);
+
+            line.cut();
+            look.practise();
+            assertThat(look.state()).isEqualTo("does not answer");
+            line.mend();
+            look.practise();
+            assertThat(look.state()).startsWith("ready");
+            assertThat(usual.calls).as("the usual one can sleep meanwhile").hasValue(asked);
+        }
+    }
+
+    @Test
+    void aNewReserveIsEmptyAndTheFirstDatabaseIsNone() throws Exception {
+        db.sql("create database nothing_in_it").update();
+        try (Line line = line(); TwoDatabases two = new TwoDatabases(pool(working), line.pool("/nothing_in_it"), Duration.ofSeconds(20))) {
+            assertThat(two.tryReserve()).isEqualTo("ready, still empty");
+        }
+        try (TwoDatabases twice = new TwoDatabases(pool(working), pool(working), Duration.ofSeconds(20))) {
+            assertThat(twice.tryReserve()).as("the address of the first one was pasted twice").isEqualTo("the same as the usual database");
+        }
+    }
+
     @Test
     void withOneDatabaseNothingHappens() {
         Reserve look = new Reserve(null, () -> false, Instant::now, () -> {
             throw new AssertionError("started again");
         });
         look.look();
+        look.practise();
         assertThat(look.on()).isFalse();
+        assertThat(look.state()).isEqualTo("none");
     }
 
     /** Without the beginning, no link in an email would work. And the button that deletes everything would not ask for a PIN. */

@@ -32,6 +32,7 @@ public class Reserve {
     private final Supplier<Instant> lastFinished;
     private final Runnable startAgain;
     private Instant looked = Instant.MIN;
+    private volatile String state;
 
     @Autowired
     Reserve(DataSource source, Pipeline pipeline, Intake intake) {
@@ -43,11 +44,23 @@ public class Reserve {
         this.busy = busy;
         this.lastFinished = lastFinished;
         this.startAgain = startAgain;
+        this.state = databases == null ? "none" : on() ? "in use" : "not tried yet";
     }
 
     /** True while the website works with the reserve, which may not have every case. */
     public boolean on() {
         return databases != null && databases.onReserve();
+    }
+
+    /** In words, for a person who wants to know whether the reserve could take over today. */
+    public String state() {
+        return state;
+    }
+
+    /** At a fixed rate, because then it has a thread of its own. Waiting for a database that is away would hold up everything else. */
+    @Scheduled(initialDelay = 2, fixedRate = 24 * 60, timeUnit = TimeUnit.MINUTES)
+    void practise() {
+        if (databases != null && !on()) state = databases.tryReserve();
     }
 
     @Scheduled(initialDelay = 30, fixedDelay = 30, timeUnit = TimeUnit.SECONDS)

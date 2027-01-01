@@ -140,11 +140,12 @@ class SleepingDatabaseTest {
     @Test
     void whatElseRunsByItselfAsksNothingWhenNothingWaits() {
         assertThat(scheduled.getScheduledTasks()).as("a new one needs a check here").extracting(t -> t.toString().replaceAll(".*\\.(\\w+\\.\\w+)$", "$1"))
-                .containsExactlyInAnyOrder("Sheets.catchUp", "Pipeline.goOn", "Intake.goOn", "Reminders.check", "Awake.stay", "Reserve.look");
+                .containsExactlyInAnyOrder("Sheets.catchUp", "Pipeline.goOn", "Intake.goOn", "Reminders.check", "Awake.stay", "Reserve.look", "Reserve.practise");
         assertThat(queries(pipeline::goOn)).isZero();
         assertThat(queries(intake::goOn)).isZero();
         assertThat(queries(awake::stay)).isZero();
         assertThat(queries(reserve::look)).isZero(); // with two databases, see ReserveTest
+        assertThat(queries(reserve::practise)).isZero();
         // Online it looks every half an hour, and the database can sleep in between.
         reminders.check();
         assertThat(queries(reminders::check)).isZero();

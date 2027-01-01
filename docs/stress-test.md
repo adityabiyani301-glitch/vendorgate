@@ -377,7 +377,7 @@ All 324 automatic tests pass on this version, 1 January, 08:45.
 
 On 1 January Render switched the website off for more than two hours, from 9:50 to 12:15. Nothing was wrong with the program. So this round asked what else could take the website offline, and what can be done about it without money. The file failsafes/README.md says what has to be set up once.
 
-### Weak spots 116 to 121
+### Weak spots 116 to 122
 
 | No. | What could go wrong | Danger | What happens now |
 |---|---|---|---|
@@ -387,6 +387,7 @@ On 1 January Render switched the website off for more than two hours, from 9:50 
 | 119 | The database is away for hours, or its free hours are used up. The website was there, but without any data | High | It starts again with a second database, says so, and returns to the first one by itself |
 | 120 | After each start the website asked the database for late answers of the AI every minute, for two hours, also when there was nothing to wait for. That kept the database awake, and it has only 400 free hours a month | Small | It asks once. When nothing was checked in the last two hours, it is silent until the next case |
 | 121 | Every page that was opened anew loaded the whole program of the website again, 133 KB | Small | The browser keeps it until there is a new version |
+| 122 | The address of the second database is typed in by hand. If it was wrong, nobody would know before the day when it is needed | Medium | The website tries it after each start and once a day, and the page /api/status says whether it could take over. It also notices when it is the address of the first one |
 
 ### What was tried, on copies
 
@@ -397,4 +398,4 @@ On 1 January Render switched the website off for more than two hours, from 9:50 
 | The database is cut off while people use the website | It works with the reserve after 4 minutes, and a new case is approved there. 10 minutes after the last check of a case it goes back, and all earlier cases are there |
 | The large sample files are downloaded until the limit | The website says that it is used up for today, and everything else goes on working |
 
-All 335 automatic tests pass on this version, 1 January, 15:02.
+All 338 automatic tests pass on this version, 1 January, 17:42.

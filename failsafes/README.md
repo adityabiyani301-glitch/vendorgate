@@ -7,7 +7,7 @@ What keeps the website online when one of the free services fails. Nothing here 
 | The server at Render stops answering | Google looks every 5 minutes (`google-watcher.gs`), GitHub about every 10 to 20 (`.github/workflows/keep-online.yml`). Both ask Render to start the website again. Google sends you an email when it is gone and when it is back. |
 | Render as a whole is away, or has switched the website off | A second copy runs at Railway, another company, with the same cases. The front door, a small page at GitHub, opens the copy that answers. A page that is open already shows a link to the other copy after half a minute. |
 | The website sends more than the 5 GB that Render allows in a month | The two things that could do that have a limit of their own: the pages for the AI and the large sample files. When the limit of the AI is reached, it rests until the next day, scans go to a person, and the menu says so. |
-| The database at Neon is away, or its free hours are used up | After a few minutes the website starts again with a reserve, and says so on top of every page. It returns to the usual one by itself, as soon as that is back and no case was checked for ten minutes. |
+| The database at Neon is away, or its free hours are used up | After a few minutes the website starts again with a reserve, and says so on top of every page. It returns to the usual one by itself, as soon as that is back and no case was checked for ten minutes. Once a day it tries whether the reserve would work. |
 | Gemini has no questions left for today | Two other models take over. After that, scans go to a person, and the samples under **Try a sample** still work. |
 | Brevo takes no more emails today | They wait in the database and follow by themselves. |
 | A new version of the code does not start | Render keeps the old one online. |
@@ -35,8 +35,8 @@ If the import does not work, create an empty project instead. The website makes 
 
 ### 3. The second copy at Railway
 
-1. Open <https://railway.com> and log in with GitHub. Click **New Project**, then **GitHub Repository**, and give Railway only the repository `vendorgate`. Choose it.
-2. In the new project click **+ New** or **+ Create**, then **Database**, then **PostgreSQL**. This is the reserve of this copy.
+1. Open <https://railway.com> and log in with GitHub. Click **New Project**, then **GitHub Repository**, and give Railway only the repository `vendorgate`. Choose it. In a project that is there already, it is **+ Add**, then **GitHub Repository**. If the list does not have it, give Railway access at <https://github.com/apps/railway-app/installations/new>.
+2. In the same project click **+ Add**, then **Database**, then **PostgreSQL**. This is the reserve of this copy.
 3. Click the box `vendorgate`, then **Variables**, then **RAW Editor**. Paste this, with the values that your service at Render has under **Environment**:
 
    ```
@@ -56,6 +56,8 @@ If the import does not work, create an empty project instead. The website makes 
 4. Click **Settings**. Under **Networking** click **Generate Domain**, then the pencil beside the address, and change its name to `sentinel-vendor-onboarding`. If you can choose a region under **Scale**, take **Southeast Asia**, which is next to the database. Then click **Deploy** on top.
 5. After a few minutes <https://sentinel-vendor-onboarding.up.railway.app> shows the same cases. When nobody uses it, it sleeps, and the first visitor waits up to a minute. Do not add this address to UptimeRobot, because awake all day it would use up the free $5 of a month.
 
+If Railway says that deploys on free and trial plans are paused, it has too much to do. Try again some hours later. Until then, do the other steps without this copy: leave out `OTHER_HOME` in step 4, and the whole step 6.
+
 If this copy has no cases and a note about a reserve, Railway has not verified your GitHub account and blocks the way to the database at Neon. Open <https://railway.com/verify>. Until then, this copy works with its own database, without the earlier cases.
 
 Railway gives a new account 30 days on trial. After that, or when Railway writes that the trial is over, choose the plan **Free** under **Plans** and click **Redeploy** at the service. Otherwise this copy stays off.
@@ -70,6 +72,16 @@ Open your service at Render, click **Environment** and add two variables:
 - `OTHER_HOME`: `https://sentinel-vendor-onboarding.up.railway.app`
 
 Save and deploy. The website stays online meanwhile.
+
+Five minutes later, <https://sentinel-vendor-onboarding.onrender.com/api/status> says behind `"reserve"` whether it would work:
+
+| Words | Meaning |
+|---|---|
+| `ready, with 5 cases` | It works, and has the cases up to the import |
+| `ready, still empty` | It works, without the earlier cases |
+| `does not answer` | The connection string is wrong. Copy it again at Neon |
+| `the same as the usual database` | The connection string is the one of the first project. Take the one of `sentinel-reserve` |
+| `none` | The variable is missing, or its name is not written exactly like above |
 
 ### 5. The front door at GitHub
 

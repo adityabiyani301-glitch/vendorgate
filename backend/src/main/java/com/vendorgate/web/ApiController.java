@@ -114,15 +114,18 @@ public class ApiController {
         return Map.of("started", STARTED);
     }
 
-    /** @param aiResting it is set up, but it may not send more pictures before tomorrow */
+    /**
+     * @param aiResting it is set up, but it may not send more pictures before tomorrow
+     * @param reserve   whether the second database could take over today, in words
+     */
     record Status(long reminderMinutes, boolean aiReady, boolean aiResting, String aiModel, int aiUsedToday, int aiDailyLimit, boolean emailReady, boolean resetNeedsPin,
-                  int maxFiles, boolean onReserve, String otherHome) {}
+                  int maxFiles, boolean onReserve, String reserve, String otherHome) {}
 
     @GetMapping("/status")
     Status status() {
         boolean resting = ai.available() && ai.resting();
         return new Status(props.reminders().max() > 0 ? props.reminders().after().toMinutes() : 0, ai.available() && !resting, resting, props.ai().model(), ai.usedToday(), ai.limitToday(),
-                props.mail().canSend(), !props.adminPin().isBlank(), props.maxFilesPerRequest(), reserve.on(), otherHome);
+                props.mail().canSend(), !props.adminPin().isBlank(), props.maxFilesPerRequest(), reserve.on(), reserve.state(), otherHome);
     }
 
     @GetMapping("/stats")
