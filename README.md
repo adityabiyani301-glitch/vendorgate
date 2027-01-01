@@ -4,6 +4,10 @@
 
 Takes a vendor's documents and answers **approved**, **pending** or **rejected**, with the reasons, an email to the vendor, a PDF report and a full audit trail.
 
+- **Website:** <https://sentinel-vendor-onboarding.onrender.com> (no login, all vendors are made up)
+- **Video, 5 minutes:** <https://www.loom.com/share/0fe1494508624838bed58140658016dc>
+- **If the website does not open:** <https://adityabiyani301-glitch.github.io/sentinel/> finds a server that runs.
+
 ## Run it on your computer
 
 Double-click `start.cmd`, wait for `Started LocalApplication`, then open <http://localhost:8080>. The database starts by itself.
