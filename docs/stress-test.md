@@ -6,7 +6,7 @@
 
 - **60 weak spots were found and fixed.** 30 of them were serious. Money could have gone to the wrong account, for example, or the whole site could have been stopped.
 - **The second round fixed 13 more, on the site that is online now.** Most of them made it slow, or left an empty page after a restart. On a small server it is about three times faster. See part 10.
-- **The third round sent every test paper through the site like a person would, and fixed 41 more.** Every paper now gets the answer in its checklist. See part 11.
+- **The third round sent every test paper through the site like a person would, and fixed 42 more.** Every paper now gets the answer in its checklist. See part 11.
 - **Regression test: all 324 automatic tests pass on the newest version.** There were 98 before the first round and 186 after it.
 - **The first round left the 320 cases on the running site as they were.**
 - **A server with 512 MB of memory is enough.** That is the $7 plan of Render. The free plan has the same memory, but it is slower and falls asleep.
@@ -311,7 +311,7 @@ Part 10 was about speed. This round was about right answers. A script sent every
 
 The first pass did not look like this. It found the mistakes below. The table shows the results after the repairs.
 
-### Weak spots 74 to 114
+### Weak spots 74 to 115
 
 | No. | What went wrong | How bad | How it was fixed |
 |---|---|---|---|
@@ -356,6 +356,7 @@ The first pass did not look like this. It found the mistakes below. The table sh
 | 112 | The engine of Safari sometimes says that a chosen file is not there although it is, mostly after a longer visit. The website then refused the file as one that "cannot be opened on your computer" | Medium | It tries up to twelve times, which takes less than a second. 120 uploads in a row went through, although 82 readings failed at first |
 | 113 | "New submission", the dashboard and "Mailboxes" moved once more after they had opened, because the part at the top came a moment later. On "New submission" the upload moved down by 170 pixels, so a quick click on "Many vendors" could miss its button | Small | What stands at the top is there first, and nothing on these pages moves afterwards. In 360 quick visits no click was lost, before it was 6 |
 | 114 | A file that was dropped beside the upload box opened as a page of the browser | Small | Nothing happens then, and the files that were chosen before stay |
+| 115 | On "Vendors" a long tax number from abroad was broken over two lines on a phone or a tablet, although there was room for it. On a small laptop a country as long as "Netherlands" made the table 12 pixels too wide | Small | The number gets all the room that the other columns leave, and the table fits at every width |
 
 WebKit ran on a laptop here. A real iPhone was not at hand, so nos. 105 and 106 follow from what is known about these browsers, and no. 112 was only seen in this WebKit.
 
@@ -370,4 +371,4 @@ Five new cases went through the real site, VO-2026-0078 to VO-2026-0082:
 
 All five ended as planned, their audit trails are complete, and all 8 emails arrived. The 77 cases from before are the same, apart from the reminders that went out on time.
 
-All 324 automatic tests pass on this version, 1 January, 07:30.
+All 324 automatic tests pass on this version, 1 January, 08:45.

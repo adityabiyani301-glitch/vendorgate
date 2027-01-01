@@ -193,12 +193,17 @@ tr.link { cursor: pointer; }
 .names .gst { min-width: 156px; overflow-wrap: anywhere; }
 .names .tax { display: inline-block; max-width: 200px; }
 .digits { min-width: 176px; overflow-wrap: anywhere; }
-@media (max-width: 1180px) { .names .tax { max-width: 104px; } }
 /* On a small laptop or a tablet the menu and the cells get narrower, so a table keeps its columns. */
 @media (max-width: 1100px) {
   .shell { grid-template-columns: 208px minmax(0, 1fr); }
   .shell > main { padding-left: 24px; padding-right: 24px; }
   .stack th, .stack td { padding-left: 9px; padding-right: 9px; }
+}
+/* A tax number from abroad gets what the other columns leave: 104 pixels at 1024 and at 1101, more with every pixel of the window. */
+@media (min-width: 1101px) and (max-width: 1180px) { .names .tax { max-width: max(104px, 100vw - 997px); } }
+@media (min-width: 1024px) and (max-width: 1100px) {
+  .names .tax { max-width: max(104px, 100vw - 920px); }
+  .names th, .names td { padding-left: 7px; padding-right: 7px; }
 }
 /* Beside a case that waits for the vendor */
 .held { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin-top: 8px; }
