@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { AlertTriangle, ChevronDown, ChevronRight, Inbox as InboxIcon, Mail, MailCheck, Search, Send, X } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { howLong, post, useLoad, when, type AppStatus, type InboxState, type MailMessage, type Mailboxes as Boxes } from '../api'
-import { CopyNote, copyWord, EmailBody, ErrorNote, vendorMail } from '../ui'
+import { CopyNote, copyWord, EmailBody, ErrorNote, vendorMail, Wait } from '../ui'
 
 const STEP = 50
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
@@ -16,6 +16,9 @@ export default function Mailboxes() {
   if (q) query.set('q', q)
   if (batch) query.set('batch', batch)
   const { data, error, reload } = useLoad<Boxes>(`/api/mailboxes?${query}`, () => 4000)
+  const status = useLoad<AppStatus>('/api/status')
+  // What is known about your inbox stands above the emails. If it came in later, it would push them away right under the mouse.
+  const ready = data && (status.data || status.error || status.late)
 
   const change = (next: Record<string, string>) => {
     const p = new URLSearchParams(params)
@@ -34,12 +37,12 @@ export default function Mailboxes() {
     <>
       <header className="page"><h1>Mailboxes</h1>
         {batch && <button className="chip" onClick={() => change({ batch: '' })}>One upload<X size={14} aria-label="Remove filter" /></button>}
-        {data && !none && <label className="search"><Search size={18} aria-hidden />
+        {!none && <label className="search"><Search size={18} aria-hidden />
           <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Vendor, case, address or subject" aria-label="Search emails" /></label>}</header>
       <p className="intro">Every email the app wrote, for single and bulk uploads. Vendors are made up, so their inboxes are here. Open a link in an email to act as the vendor.</p>
       <ErrorNote>{error}</ErrorNote>
-      {data && <YourInbox s={data.inbox} onSend={reload} />}
-      {none ? <div className="empty"><h2>No mail yet</h2><p>Run a sample, and the email to that vendor arrives here.</p><Link to="/new">New submission</Link></div> : data && (
+      {ready ? <YourInbox s={data.inbox} status={status.data} onSend={reload} /> : !error && <div className="empty"><Wait>Loading the emails</Wait></div>}
+      {none ? <div className="empty"><h2>No mail yet</h2><p>Run a sample, and the email to that vendor arrives here.</p><Link to="/new">New submission</Link></div> : ready && (
         <div className="mail">
           <section aria-label="Mailboxes"><ul className="boxes">
             <li><button aria-pressed={!address} onClick={() => change({ address: '' })}><b>All emails</b><span className="soft small">{count(data.total, 'email')}</span></button></li>
@@ -64,10 +67,9 @@ function Address({ a }: { a: string }) {
 }
 
 /** How emails are sent, and what reached your own inbox. */
-function YourInbox({ s, onSend }: { s: InboxState; onSend: () => void }) {
+function YourInbox({ s, status, onSend }: { s: InboxState; status: AppStatus | null; onSend: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const status = useLoad<AppStatus>('/api/status').data
   const note = status && <p>{status.emailReady ? 'Every email goes to the synthetic mailboxes and a copy to your real inbox.' : 'Emails go to the synthetic mailboxes.'}
     {status.reminderMinutes > 0 && ` Reminder after ${howLong(status.reminderMinutes)} without an answer.`}</p>
   if (!s.address) return (
@@ -100,7 +102,7 @@ function Log({ query, single }: { query: string; single: boolean }) {
   const { data, error } = useLoad<{ total: number; rows: MailMessage[] }>(`/api/mailboxes/messages?${query}&size=${size}`, () => 4000)
   // In one mailbox the newest email is open from the start.
   const shown = open ?? (single ? data?.rows[0]?.id : null)
-  if (!data) return error ? <ErrorNote>{error}</ErrorNote> : <p className="below soft">Loading</p>
+  if (!data) return error ? <ErrorNote>{error}</ErrorNote> : <div className="empty"><Wait>Loading the emails</Wait></div>
   if (data.rows.length === 0) return <div className="empty"><InboxIcon aria-hidden /><h2>No email matches</h2><p>Try part of the vendor's name or the case number.</p></div>
   return (
     <>

@@ -4,7 +4,7 @@ import { CircleCheck, CircleDashed, Download, Play } from 'lucide-react'
 import { call, callAgain, Failed, newId, useLoad, type AppStatus, type Recognised, type Sample, type TrySample } from '../api'
 import { useChosen, type Chosen, type Mode } from '../chosen'
 import { FileList } from '../FileList'
-import { DropZone, ErrorNote, StatusBadge, folderOf, inOneGo, isAccepted, isTooLarge, load, pathOf, remember, remembered, unreadable } from '../ui'
+import { DropZone, ErrorNote, StatusBadge, folderOf, inOneGo, isAccepted, isTooLarge, load, pathOf, remember, remembered, unreadable, Wait } from '../ui'
 
 interface Refused { fileName: string; reason: string }
 const HINTS: Record<Mode, string | undefined> = {
@@ -155,9 +155,13 @@ export default function NewSubmission() {
     setSent(null)
   }
 
+  const head = <header className="page"><h1>New submission</h1></header>
+  // The samples stand above the upload. If they came in later, they would push it away right under the mouse.
+  if (!tries.data && !tries.error && !tries.late) return <>{head}<Wait>Loading the samples</Wait></>
+
   return (
     <>
-      <header className="page"><h1>New submission</h1></header>
+      {head}
 
       <header className="page sub first">
         <div><h2>Try a sample</h2><p className="small">Made-up vendors. The AI reading is saved, and every check runs live.</p></div>
@@ -236,12 +240,13 @@ function TryCard({ t, slow }: { t: TrySample; slow: boolean }) {
       setBusy(false)
     }
   }
+  const word = busy ? 'Starting' : t.group === 'BATCH' ? 'Try the batch' : 'Try it'
   return (
     <article>
       <h3>{t.title}</h3>
       <p>{t.description}</p>
       {error && <p className="notice small" role="alert">{error}</p>}
-      <footer><button onClick={run} disabled={busy} aria-label={`Try ${t.title}`}><Play size={16} aria-hidden />{busy ? 'Starting' : t.group === 'BATCH' ? 'Try the batch' : 'Try it'}</button>
+      <footer><button onClick={run} disabled={busy} aria-label={`${word}: ${t.title}`}><Play size={16} aria-hidden />{word}</button>
         {t.group === 'EDGE' && t.files > 1 && <span className="soft small">{t.files} files</span>}</footer>
     </article>
   )

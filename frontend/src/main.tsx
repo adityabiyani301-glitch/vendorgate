@@ -88,6 +88,13 @@ function Shell() {
   )
 }
 
+// A file that is dropped beside its box would open in the browser, on a page of its own or even in place of this one.
+for (const sign of ['dragover', 'drop'] as const) addEventListener(sign, (e) => {
+  if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return
+  e.preventDefault()
+  e.dataTransfer.dropEffect = 'none'
+})
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>

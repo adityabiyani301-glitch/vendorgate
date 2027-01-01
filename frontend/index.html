@@ -4,13 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
+    <!-- An iPhone takes account numbers for phone numbers and turns them into links. -->
+    <meta name="format-detection" content="telephone=no" />
     <meta name="description" content="Every vendor checked before approval." />
     <link rel="icon" type="image/svg+xml" href="/brand/sentinel-icon.svg" />
     <script src="/theme.js"></script>
     <title>Sentinel | Vendor Onboarding</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- The website takes the place of this. It stays when the connection breaks off on the way, or when the browser is too old. -->
+    <div id="root"><p class="late">This page is still loading. If it does not open, load it again or try a newer browser.</p></div>
+    <noscript><style>.late { display: none; }</style><p class="empty">This website needs JavaScript. Please switch it on in your browser.</p></noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

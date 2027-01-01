@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Loader } from 'lucide-react'
 import { call, useLoad, type Status } from '../api'
-import { DropZone, ErrorNote, Logo, sendMore, StatusIcon, ThemeButton } from '../ui'
+import { DropZone, ErrorNote, Logo, sendMore, StatusIcon, ThemeButton, Wait } from '../ui'
 
 interface Info { ref: string; vendorName: string | null; status: Status; needed: string[] }
 
@@ -39,7 +39,7 @@ export default function Respond() {
     <main className="respond">
       <header><Logo /></header>
       <section>
-        {error && !data ? <><h1>{error.startsWith('This link') ? 'This link does not work' : 'This page cannot be opened at the moment'}</h1><p>{error}</p></> : !data ? <p>Opening</p>
+        {error && !data ? <><h1>{error.startsWith('This link') ? 'This link does not work' : 'This page cannot be opened at the moment'}</h1><p>{error}</p></> : !data ? <Wait>Opening your registration</Wait>
           : busy && again ? <><h1 className="state"><Loader className="spin" aria-hidden />Sending your documents again</h1><p>There was no answer. This page goes on by itself, so please leave it open.</p></>
           : data.status === 'PROCESSING' || busy || data === sent ? <><h1 className="state"><Loader className="spin" aria-hidden />Checking your documents</h1><p>This usually takes less than a minute.</p></>
           : data.status === 'APPROVED' ? <><h1 className="state"><StatusIcon status="APPROVED" size={26} />You are approved</h1><p>Your registration {data.ref} is complete. Nothing more is needed.</p></>

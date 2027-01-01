@@ -31,6 +31,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
+import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -45,6 +46,9 @@ public class CaseQueries {
             "stamped", "declaration");
     private static final List<String> CODES = List.of("pan", "gstin", "accountNumber", "ifsc", "taxNumber", "bankCode");
     private static final List<String> ONLY_INDIA = List.of("pan", "gstin", "ifsc"), ONLY_ABROAD = List.of("taxNumber", "bankCode"), MARKS = List.of("signed", "stamped", "declaration");
+
+    /** The problems that a run found. Until 1 January 2027 it saved a detail that our record does not have as "null". */
+    static final String FINDINGS = "replace(findings::text, '\"null  ->  ', '\"Not recorded  ->  ')";
 
     /** The country is always there, so a person can set it when a form does not say it. */
     private static List<String> fields(Packet p) {
@@ -134,6 +138,16 @@ public class CaseQueries {
         }
     }
 
+    @EventListener(DemoData.Reset.class)
+    public void forgetStats() {
+        counting.lock();
+        try {
+            stats = null;
+        } finally {
+            counting.unlock();
+        }
+    }
+
     private Map<String, Object> count() {
         Map<String, Object> out = new LinkedHashMap<>(db.sql("""
                 select count(*) as "total",
@@ -173,8 +187,8 @@ public class CaseQueries {
         List<Map<String, Object>> runs = new ArrayList<>();
         for (Map<String, Object> row : db.sql("""
                 select id, round, trigger, actor, status, decision, owner, error, queued_at as "queuedAt", started_at as "startedAt",
-                       finished_at as "finishedAt", findings::text as "findings", read_result::text as "read"
-                from runs where case_id = :id order by queued_at desc""").param("id", id).query().listOfRows()) {
+                       finished_at as "finishedAt", read_result::text as "read",""" + " " + FINDINGS + """
+                 as "findings" from runs where case_id = :id order by queued_at desc""").param("id", id).query().listOfRows()) {
             Map<String, Object> run = new LinkedHashMap<>(row);
             run.put("findings", json.readTree((String) row.get("findings")));
             JsonNode read = row.get("read") == null ? null : json.readTree((String) row.get("read"));

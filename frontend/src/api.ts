@@ -187,14 +187,18 @@ function understand(r: Response, text: string): unknown {
 
 /** Saves a PDF that the server has to make first. With a plain link nothing would move until then, and a mistake would take the place of the page. */
 export async function save(url: string, name: string) {
-  let r: Response, file: Blob
+  let r: Response, file: Blob | null = null, text = ''
   try {
     r = await fetch(url)
-    file = await r.blob()
+    if (r.ok && r.headers.get('content-type')?.startsWith('application/pdf')) file = await r.blob()
+    else text = await r.text()
   } catch {
     throw new Failed(NOBODY_THERE, true)
   }
-  if (!r.ok || file.type !== 'application/pdf') understand(r, await file.text())
+  if (!file) {
+    understand(r, text)
+    throw new Failed('Something went wrong. Try again.', false)
+  }
   const link = document.createElement('a')
   link.href = URL.createObjectURL(file)
   link.download = name
@@ -303,8 +307,9 @@ export function useLoad<T>(url: string | null, every?: (data: T) => number | nul
   return { data, error, late, reload: useCallback(() => setTurn((n) => n + 1), []) }
 }
 
+/** "1 Jan, 05:36 am". Where there is little room, it breaks only after the comma. */
 export const when = (iso: string) =>
-  new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).split(', ').map((part) => part.replaceAll(' ', '\u00a0')).join(', ')
 
 /** "28 April 2025", for a day without a time. */
 export const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })

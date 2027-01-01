@@ -15,6 +15,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Stream;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -26,10 +27,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class DemoData {
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
+    private final ApplicationEventPublisher events;
 
-    public DemoData(JdbcTemplate db, TransactionTemplate tx) {
+    public DemoData(JdbcTemplate db, TransactionTemplate tx, ApplicationEventPublisher events) {
         this.db = db;
         this.tx = tx;
+        this.events = events;
     }
 
     @Transactional
@@ -53,6 +56,9 @@ public class DemoData {
     private static final String TABLES = "investigations, upload_files, uploads, audit_log, emails, run_stages, runs, case_files, vendor_history, cases, vendors, applicant_records, specimens, "
             + "tax_registry, bank_registry, tax_registry_abroad, bank_registry_abroad, blocklist, fraud_vendors";
     private static final int TRIES = 20;
+
+    /** Everything was put back to the start, so what somebody still remembers from before is wrong. */
+    public record Reset() {}
 
     /** Puts everything back to the start, whatever is going on. */
     public void reset() {
@@ -78,7 +84,10 @@ public class DemoData {
                     fromTheStart();
                     return true;
                 }));
-                if (done) Kept.forget(); // the pictures of files that are gone now
+                if (done) {
+                    Kept.forget(); // the pictures of files that are gone now
+                    events.publishEvent(new Reset());
+                }
                 return done;
             } catch (DataAccessException e) {
                 // The two answers of PostgreSQL for "somebody else has it".

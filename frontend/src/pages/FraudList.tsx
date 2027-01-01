@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, Search, ShieldAlert } from 'lucide-react'
 import { day, useLoad, type FraudRow } from '../api'
-import { Dialog, ErrorNote, SafePicture } from '../ui'
+import { Dialog, ErrorNote, SafePicture, Wait } from '../ui'
 
 const kind = (v: FraudRow) => v.kind === 'FRAUD' ? <span className="badge bad"><ShieldAlert aria-hidden />Fraud</span>
   : <span className="badge person"><AlertTriangle aria-hidden />Defaulter</span>
@@ -20,20 +20,21 @@ export default function FraudList() {
       <p className="intro">Vendors who cheated somebody or did not pay what they owed. Every submission is compared with all of them, detail by detail, and flagged when something is the same or nearly the same. All of them are made up.</p>
       <ErrorNote>{error}</ErrorNote>
       <section>
-        <div className="scroll"><table className="stack">
+        <div className="scroll"><table className="stack names">
           <thead><tr><th>Vendor</th><th>Why it is on the list</th><th>PAN and GSTIN</th><th>Bank account</th><th>Flagged</th></tr></thead>
           <tbody>{data?.map((v) => (
             <tr key={v.code}>
               <td><button className="text left" onClick={() => setOpen(v)}>{v.legalName}</button><small className="block soft">{[v.code, v.tradeName && `trades as ${v.tradeName}`, v.contactName].filter(Boolean).join(', ')}</small></td>
               <td className="reason">{kind(v)}<small className="block">{v.reason}</small></td>
-              <td data-label={v.taxNumber ? undefined : 'PAN and GSTIN'}>{v.taxNumber ?? v.pan}<small className="block soft">{v.taxNumber ? `Tax number, ${v.country}` : v.gstin}</small></td>
+              <td className="digits" data-label={v.taxNumber ? undefined : 'PAN and GSTIN'}>{v.taxNumber ?? v.pan}<small className="block soft">{v.taxNumber ? `Tax number, ${v.country}` : v.gstin}</small></td>
               <td className="digits" data-label="Bank account">{v.accountNumber}<small className="block soft">{[v.bankName, v.ifsc ?? v.bankCode].filter(Boolean).join(', ')}</small></td>
               <td className="nowrap" data-label="Flagged">{flagged(v)}</td>
             </tr>))}</tbody>
         </table></div>
+        {!data && !error && <div className="empty"><Wait>Loading the list</Wait></div>}
         {data?.length === 0 && <div className="empty"><h2>{q.trim() ? 'Nobody on the list matches' : 'The fraud list is empty'}</h2><p>{q.trim() ? 'Try part of a name, a PAN or a phone number.' : 'Add a vendor in the database table fraud_vendors.'}</p></div>}
       </section>
-      <p className="soft small below">To put a vendor on the list, add a row to the database table <span className="code">fraud_vendors</span>. Only the name is needed. It counts from the next check on.</p>
+      {data && <p className="soft small below">To put a vendor on the list, add a row to the database table <span className="code">fraud_vendors</span>. Only the name is needed. It counts from the next check on.</p>}
       {open && <Entry v={open} onClose={() => setOpen(null)} />}
     </>
   )

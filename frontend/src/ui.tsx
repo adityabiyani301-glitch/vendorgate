@@ -57,6 +57,14 @@ export function ErrorNote({ children }: { children: ReactNode }) {
   return children ? <p className="error" role="alert"><AlertTriangle size={16} aria-hidden />{children}</p> : null
 }
 
+/** It shows up after half a second. So nothing flickers while the server is fast. */
+export function Wait({ children }: { children: ReactNode }) {
+  return <p className="loading"><Loader className="spin" aria-hidden />{children}</p>
+}
+
+/** The browsers of phones and tablets show only the first page of a PDF that is inside a page, or nothing at all. */
+export const SHOWS_PDF = navigator.pdfViewerEnabled !== false && !matchMedia('(pointer: coarse)').matches
+
 /** A picture from the server. An <img> does not say why it stays empty, and a server that is asleep or busy is worth another try. */
 export function SafePicture({ src, onGone, ...rest }: { src: string; onGone?: () => void } & ComponentProps<'img'>) {
   const [turn, setTurn] = useState(0)
@@ -103,10 +111,30 @@ export function sizeProblem(files: File[]): string | null {
   return files.reduce((n, f) => n + f.size, 0) > 58 * MB ? 'These files are too large to be sent in one go. Together they can have up to 58 MB.' : null
 }
 
+/** So many files in a row that could not be read at all. */
+let lost = 0
+/** What is in a file. Safari sometimes says that a file is not there although it is, and the next try works. Twelve tries take less than a second. */
+export async function contentOf(f: Blob): Promise<ArrayBuffer> {
+  for (let n = 1; ; n++) {
+    try {
+      const content = await f.arrayBuffer()
+      lost = 0
+      return content
+    } catch (e) {
+      // After three that are really gone, the whole folder was probably moved, and nobody should wait long for the others.
+      if (n >= (lost < 3 ? 12 : 4)) {
+        lost++
+        throw e
+      }
+      await new Promise((r) => setTimeout(r, 10 * n))
+    }
+  }
+}
+
 /** Reads the file first. A file that the browser cannot open, or an empty one from a dropped folder, would stop the whole upload. */
 export const load = async (f: File) => {
   try {
-    return new File([await f.arrayBuffer()], f.name, { type: f.type })
+    return new File([await contentOf(f)], f.name, { type: f.type })
   } catch {
     return null
   }

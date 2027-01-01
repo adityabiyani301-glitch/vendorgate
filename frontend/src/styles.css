@@ -60,10 +60,13 @@
 :root:not([data-theme='dark']) .for-dark, :root[data-theme='dark'] .for-light { display: none !important; }
 
 * { box-sizing: border-box; }
-/* Somebody can type a hundred letters without a space. They may never make a page wider. */
+/* On Windows a scroll bar takes 15 pixels. Without this, everything moves when a list arrives and the page gets long. */
+html { scrollbar-gutter: stable; }
+/* Somebody can type a hundred letters without a space. They may never make a page wider. In a grid or beside something else, only "anywhere" keeps a box from growing with them. */
 body { margin: 0; overflow-wrap: break-word; }
+h1, h2, h3, p, dt, dd, label, button.left { overflow-wrap: anywhere; }
 h1, h2, h3, p { margin: 0; }
-h1 { font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -0.012em; text-wrap: balance; overflow-wrap: anywhere; }
+h1 { font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -0.012em; text-wrap: balance; }
 h2 { font-size: 16px; font-weight: 650; }
 h3 { font-size: 15px; font-weight: 650; }
 a { color: var(--link); text-underline-offset: 3px; }
@@ -72,6 +75,7 @@ small, .small { font-size: 13.5px; }
 .soft { color: var(--soft); }
 .strong { color: var(--ink); font-weight: 600; }
 .block { display: block; }
+.any { overflow-wrap: anywhere; }
 .nowrap { white-space: nowrap; }
 .grow { flex: 1; min-width: 0; }
 .code { font-family: Consolas, ui-monospace, monospace; font-size: 13.5px; }
@@ -107,7 +111,10 @@ small, .small { font-size: 13.5px; }
 .pad { padding: 18px 20px; }
 .back { display: inline-flex; gap: 6px; align-items: center; margin-bottom: 12px; }
 .empty { padding: 48px 20px; text-align: center; display: grid; gap: 8px; justify-items: center; }
-.loading { display: flex; gap: 10px; align-items: center; color: var(--soft); }
+.loading { display: flex; gap: 10px; align-items: center; color: var(--soft); animation: appear 0.2s 0.5s both; }
+/* Only stays when the website cannot start, see index.html. */
+.late { padding: 48px 20px; text-align: center; animation: appear 0.2s 8s both; }
+@keyframes appear { from { opacity: 0; } }
 
 /* Controls */
 button, .button { font: inherit; font-weight: 600; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 15px; min-height: 38px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; white-space: nowrap; }
@@ -124,6 +131,8 @@ button.left { text-align: left; white-space: normal; justify-content: start; }
 button.chip { background: var(--quiet); border-color: transparent; }
 input, select { font: inherit; font-weight: 400; font-size: 15px; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; min-height: 38px; width: 100%; }
 select { width: auto; max-width: 100%; }
+/* An iPhone zooms into a field with smaller letters and stays like that. */
+@media (pointer: coarse) { input, select { font-size: 16px; } }
 ::placeholder { color: var(--soft); opacity: 1; }
 input[type='checkbox'] { width: 17px; height: 17px; min-height: 0; accent-color: var(--brand); flex: none; margin: 2px 0 0; }
 label { display: grid; gap: 4px; font-weight: 600; font-size: 14px; }
@@ -147,7 +156,7 @@ label.tick { display: flex; gap: 9px; font-weight: 400; max-width: 62ch; }
 .notice { background: var(--quiet); border-radius: 6px; padding: 11px 14px; margin: 12px 0; }
 dialog { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 20px 22px 22px; width: min(720px, calc(100vw - 32px)); box-shadow: 0 16px 48px rgb(0 0 0 / 0.25); }
 dialog::backdrop { background: var(--shade); }
-dialog header { display: flex; justify-content: space-between; margin-bottom: 10px; }
+dialog header { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 dialog > * + * { margin-top: 14px; }
 
 /* Status: colour always comes with an icon and a word */
@@ -176,9 +185,19 @@ tbody > tr > * { border-top: 1px solid var(--line); }
 tbody > tr:hover { background: var(--hover); }
 tr.link { cursor: pointer; }
 .below { margin-top: 14px; }
-.reason { min-width: 170px; }
-/* A long account number may break when there is no other way. */
-@media (max-width: 1100px) { .digits { min-width: 170px; overflow-wrap: anywhere; } }
+.reason { min-width: 170px; overflow-wrap: anywhere; }
+/* The list of the vendors and the fraud list: a name may break, a number only when it is longer than usual. */
+.names td:first-child { min-width: 130px; overflow-wrap: anywhere; }
+.names .gst { min-width: 156px; overflow-wrap: anywhere; }
+.names .tax { display: inline-block; max-width: 200px; }
+.digits { min-width: 176px; overflow-wrap: anywhere; }
+@media (max-width: 1180px) { .names .tax { max-width: 104px; } }
+/* On a small laptop or a tablet the menu and the cells get narrower, so a table keeps its columns. */
+@media (max-width: 1100px) {
+  .shell { grid-template-columns: 208px minmax(0, 1fr); }
+  .shell > main { padding-left: 24px; padding-right: 24px; }
+  .stack th, .stack td { padding-left: 9px; padding-right: 9px; }
+}
 /* Beside a case that waits for the vendor */
 .held { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin-top: 8px; }
 .waiting { font-size: 13.5px; font-weight: 600; color: var(--vendor); white-space: nowrap; }
@@ -267,7 +286,9 @@ details.fold > .sam, details.fold > ul { margin-top: 12px; }
 .up aside > button { margin-top: auto; }
 
 /* Vendors */
-.account { display: flex; flex-wrap: wrap; gap: 2px 12px; overflow-wrap: anywhere; }
+/* As wide as with the countries in it, which arrive a moment later */
+.countries { min-width: 180px; }
+.account { display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 146px; overflow-wrap: anywhere; }
 
 /* Case */
 .casehead { align-items: flex-start; margin-bottom: 8px; }
@@ -302,7 +323,7 @@ svg.link { color: var(--link); }
 .values { display: flex; flex-wrap: wrap; gap: 10px 44px; margin: 8px 0 0; }
 .values > div { min-width: 0; }
 .values dt { font-size: 13.5px; color: var(--soft); }
-.values dd { margin: 0; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.values dd { margin: 0; font-size: 18px; font-weight: 600; }
 .values .number { font-size: 20px; letter-spacing: 0.05em; }
 .values .long { font-size: 15px; font-weight: 500; }
 /* A strip cut out of the picture of a page, so it is white in both modes */
@@ -324,7 +345,7 @@ svg.link { color: var(--link); }
 .technical { margin: 10px 0 0; }
 .technical > div { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 4px 20px; padding: 7px 0; }
 .technical dt { color: var(--soft); }
-.technical dd { margin: 0; overflow-wrap: anywhere; }
+.technical dd { margin: 0; }
 /* Another vendor or case with something in common */
 .shared { margin-bottom: 22px; }
 .shared > p { max-width: 82ch; }
@@ -341,7 +362,7 @@ svg.link { color: var(--link); }
 .agent > * { max-width: 100%; }
 .agent h2, .agent h3 { display: flex; align-items: center; gap: 8px; }
 .agent h2 svg { color: var(--link); }
-.agent p { max-width: 82ch; overflow-wrap: anywhere; }
+.agent p { max-width: 82ch; }
 .agent .notice, .agent .error { margin: 0; }
 .agent .sum { font-size: 16px; }
 .agent details { width: 100%; }
@@ -382,11 +403,11 @@ mark { background: var(--hit); color: inherit; border-bottom: 2px solid var(--hi
 .alarm.cleared .versus .SAME > td, .alarm.cleared .versus .ALMOST > td { background: var(--hover); }
 .onform { display: block; max-width: 190px; max-height: 84px; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
 /* In a table with little room the picture gets smaller, not the table wider. */
-.versus .onform { width: 190px; max-width: 100%; object-fit: contain; }
+.versus .onform, .diff .onform { width: 190px; max-width: 100%; object-fit: contain; }
 .scroll:has(> .versus) { container-type: inline-size; }
 @container (max-width: 640px) { .versus tbody th { white-space: normal; } }
 /* Both sides of a comparison have to be in sight, so in a narrow place every detail becomes a small block. */
-@container (max-width: 490px) {
+@container (max-width: 550px) {
   .versus, .versus tbody, .versus tr, .versus td, .versus th { display: block; }
   .versus thead { display: none; }
   .versus tr { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
@@ -396,12 +417,10 @@ mark { background: var(--hit); color: inherit; border-bottom: 2px solid var(--hi
 }
 .entry { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 10px 24px; margin-bottom: 0; }
 .entry dt { font-size: 13.5px; color: var(--soft); }
-.entry dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.entry dd { margin: 0; font-weight: 600; }
 .actions { display: grid; gap: 14px; }
 .actions summary { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
 fieldset { border: 0; border-top: 1px solid var(--line); margin: 0; padding: 14px 0 0; display: grid; gap: 12px; }
-legend { font-weight: 650; float: left; padding: 0; }
-legend + * { clear: both; }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
 /* The line is a shadow, so the line of the chosen tab can lie on top of it. */
 .tabs { display: flex; gap: 4px; box-shadow: inset 0 -1px 0 var(--line); margin-bottom: 16px; overflow-x: auto; }
@@ -409,16 +428,15 @@ legend + * { clear: both; }
 .tabs button:hover:not(:disabled) { background: none; color: var(--ink); }
 .tabs button[aria-selected='true'], .tabs button[aria-pressed='true'] { color: var(--ink); border-color: var(--link); font-weight: 600; }
 .tabs button:focus-visible { outline-offset: -3px; }
-.findings { display: grid; gap: 12px; max-width: 980px; }
+.findings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-width: 980px; }
 .letter { background: var(--hover); border-radius: 6px; padding: 14px; margin: 10px 0 0; }
 .letter img { display: block; margin-bottom: 12px; }
 .letter pre { white-space: pre-wrap; font: inherit; margin: 0; overflow-wrap: anywhere; }
-.email h3 { margin-top: 8px; }
+.email h2 { margin-top: 8px; }
 .copy { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; padding: 9px 12px; border-radius: 6px; }
 
 /* Mailboxes: the list of them, a line, and the emails */
 .inbox { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; border: solid var(--line); border-width: 1px 0; padding: 14px 2px; margin-bottom: 22px; }
-.inbox h2 { overflow-wrap: anywhere; }
 .inbox p { color: var(--soft); }
 .inbox button { align-self: center; }
 .mail { display: grid; grid-template-columns: 264px minmax(0, 1fr); align-items: start; }
@@ -428,6 +446,9 @@ legend + * { clear: both; }
 .boxes button:focus-visible { outline-offset: -2px; }
 .boxes button[aria-pressed='true'] { background: var(--quiet); }
 .log td { overflow-wrap: anywhere; }
+.log td:first-child { min-width: 82px; }
+.log td:nth-child(2) { min-width: 200px; }
+.log .badge { white-space: normal; }
 .log .subject { white-space: normal; border: 0; background: none; padding: 0; min-height: 0; display: flex; align-items: flex-start; justify-content: start; gap: 6px; text-align: left; }
 .log .subject svg { margin-top: 3px; }
 .log td > small { display: block; }
@@ -438,7 +459,8 @@ legend + * { clear: both; }
 
 /* Compare */
 .compare { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.diff td { overflow-wrap: anywhere; }
+/* Wide enough for a whole GSTIN */
+.diff td { overflow-wrap: anywhere; min-width: 156px; }
 .diff tbody th { font-weight: 500; color: var(--soft); white-space: nowrap; }
 .diff small { display: block; color: var(--soft); }
 .diff td > div + div { margin-top: 6px; }
@@ -466,8 +488,8 @@ legend + * { clear: both; }
 .viewer iframe { width: 100%; height: 78vh; border: 1px solid var(--line); border-radius: 6px; background: var(--quiet); }
 /* A long file name must not make the page wider than a phone. */
 .viewer label { grid-template-columns: auto minmax(0, auto); align-items: center; min-width: 0; }
-form h3 { margin: 20px 0 8px; }
-form > .row, form > label { margin-top: 16px; }
+form h2 { margin: 20px 0 8px; }
+form > .row, form:not(.toolbar) > label { margin-top: 16px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
 .fields select { width: 100%; }
 .touched input, .touched select { background: var(--person-bg); border-color: var(--hit-line); }
@@ -515,7 +537,6 @@ form > .row, form > label { margin-top: 16px; }
   .scroller .name form input { flex: 1 1 60%; }
 }
 dialog.wide { width: min(1100px, calc(100vw - 32px)); }
-dialog.wide h2 { overflow-wrap: anywhere; }
 .look { height: 72vh; display: grid; place-items: center; background: var(--quiet); border-radius: 6px; overflow: auto; }
 .look iframe { width: 100%; height: 100%; border: 0; }
 .look img { max-width: 100%; }
@@ -525,7 +546,7 @@ dialog.wide h2 { overflow-wrap: anywhere; }
 .badge.taken { color: var(--vendor); background: var(--vendor-bg); }
 .badge.blank { color: var(--soft); box-shadow: inset 0 0 0 1px var(--line); }
 .docs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
-.docs button { justify-content: start; text-align: left; gap: 12px; padding: 8px 12px; white-space: normal; max-width: 330px; }
+.docs button { justify-content: start; text-align: left; gap: 10px; padding: 8px 10px; white-space: normal; max-width: 330px; }
 .docs button[aria-pressed='true'] { border-color: var(--link); background: var(--quiet); }
 .docs small { display: block; font-weight: 400; color: var(--soft); overflow-wrap: anywhere; }
 .docs b { flex: none; border-radius: 5px; min-width: 24px; padding: 1px 8px; text-align: center; color: #fff; font-size: 13px; white-space: nowrap; }
@@ -569,7 +590,7 @@ dialog.wide h2 { overflow-wrap: anywhere; }
 .filters button.person { color: var(--person); }
 .filters button.ok { color: var(--ok); }
 .filters button.taken { color: var(--vendor); }
-.found ol { list-style: none; margin: 0; padding: 0; }
+.found ol { list-style: none; margin: 0; padding: 0; container-type: inline-size; }
 .found > .notice:first-child { margin-top: 0; }
 .found li { border-top: 1px solid var(--line); padding: 9px 8px; border-left: 3px solid transparent; }
 .found li.active { background: var(--quiet); }
@@ -590,9 +611,16 @@ dialog.wide h2 { overflow-wrap: anywhere; }
 .found .what small { display: block; color: var(--soft); font-weight: 400; }
 .found .what b { font-weight: 600; overflow-wrap: anywhere; }
 .found .miss .what b, .found .blank .what b, .found .taken .what b { font-weight: 400; font-style: italic; }
-.found li > p { margin: 3px 0 0 32px; font-size: 13.5px; color: var(--soft); overflow-wrap: anywhere; }
+.found li > p { margin: 3px 0 0 32px; font-size: 13.5px; color: var(--soft); }
 .found li.fraud > p, .found li.bad > p, .found li.miss > p, .found li.person > p { color: var(--ink); }
 .found li > p svg { vertical-align: -2px; margin-right: 4px; }
+/* With little room the word for the state gets two lines, and with even less it stands below the value. */
+@container (max-width: 400px) { .found li .badge { white-space: normal; max-width: 128px; } }
+@container (max-width: 310px) {
+  .found li > button { flex-wrap: wrap; gap: 5px 10px; }
+  .found li .what { flex-basis: calc(100% - 32px); }
+  .found li .badge { max-width: none; margin-left: 32px; }
+}
 
 /* How it decides, and About: a word on the left, what there is to say on the right */
 .facts { margin: 0; }
@@ -620,20 +648,27 @@ dialog.wide h2 { overflow-wrap: anywhere; }
   .compare.editing { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: start; }
   .editing .viewer { position: sticky; top: 12px; }
 }
+@media (max-width: 1400px) {
+  .mail { grid-template-columns: 236px minmax(0, 1fr); }
+  .log th, .log td { padding-left: 8px; padding-right: 8px; }
+  .log td:first-child { white-space: normal; }
+}
 /* Dashboard.tsx has the same limit. */
 @media (max-width: 1276px) {
   .beside, .up { grid-template-columns: minmax(0, 1fr); }
   .beside { gap: 0; }
-  .beside > .why { order: -1; }
+  .beside > .why { order: -1; padding-bottom: 13px; }
   .up > aside { border-left: 0; border-top: 1px solid var(--line); }
 }
-@media (max-width: 1180px) {
-  .case { grid-template-columns: minmax(0, 1fr); gap: 28px; }
-  .stages { position: static; }
+@media (max-width: 1220px) {
   .mail { grid-template-columns: minmax(0, 1fr); }
   .mail > :last-child { border-left: 0; padding-left: 0; margin: 20px 0 0; }
   .inbox { margin-bottom: 0; }
   .boxes { position: static; max-height: 236px; border-bottom: 1px solid var(--line); padding: 6px 0; }
+}
+@media (max-width: 1180px) {
+  .case { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .stages { position: static; }
 }
 @media (max-width: 1023px) {
   /* A table that would be wider than its place becomes a list. Every row is a block, and what a value means stands before it. */

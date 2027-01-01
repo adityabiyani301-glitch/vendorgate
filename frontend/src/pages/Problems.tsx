@@ -92,7 +92,8 @@ function Crop({ places: all }: { places: Place[] }) {
     <div className="crop" style={size ? { aspectRatio: `${size[0] * width} / ${size[1] * height}` } : { height: 130 }}>
       <SafePicture src={`/api/files/${doc.fileId}/page/${page}`} alt={`${doc.title}, page ${page}: the place with ${box.label}`} loading="lazy" onGone={() => setGone(true)}
         onLoad={(e) => setSize([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])}
-        style={{ width: `${100 / width}%`, left: `${(-100 * x) / width}%`, top: `${(-100 * y) / height}%` }} />
+        // Safari loads it only when its place can be seen. So it takes its real place, mostly far above the strip, when it is there.
+        style={size ? { width: `${100 / width}%`, left: `${(-100 * x) / width}%`, top: `${(-100 * y) / height}%` } : { inset: 0, opacity: 0 }} />
       {size && on.map((p) => {
         const [t, l, b, r] = p.box.box!
         return <i key={p.box.key} className={`frame ${STATES[p.box.state].cls}`} style={{ top: `${(100 * (t - y)) / height}%`, left: `${(100 * (l - x)) / width}%`, height: `${(100 * (b - t)) / height}%`, width: `${(100 * (r - l)) / width}%` }} />

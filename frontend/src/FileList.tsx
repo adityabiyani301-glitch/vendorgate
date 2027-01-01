@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye, FileImage, FileText, FileType, Loader, Pencil, Replace, Search, Trash2 } from 'lucide-react'
 import type { Chosen } from './chosen'
-import { ACCEPT, Dialog, ErrorNote, isAccepted, isTooLarge, keepFolder, pathOf, sizeProblem } from './ui'
+import { ACCEPT, contentOf, Dialog, ErrorNote, isAccepted, isTooLarge, keepFolder, pathOf, SHOWS_PDF, sizeProblem, Wait } from './ui'
 
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
 const ending = (name: string) => name.match(/\.[^.]+$/)?.[0] ?? ''
@@ -131,7 +131,7 @@ function Viewer({ items, id, onGo, onClose, onRemove }: { items: Chosen[]; id: n
           blob = await r.blob()
         } else {
           // Fails when the file was moved or deleted after it was chosen.
-          await file.slice(0, 1).arrayBuffer()
+          await contentOf(file.slice(0, 1))
           if (kind(file) === 'PDF' && file.type !== 'application/pdf') blob = new Blob([file], { type: 'application/pdf' })
         }
         if (stopped) return
@@ -157,8 +157,10 @@ function Viewer({ items, id, onGo, onClose, onRemove }: { items: Chosen[]; id: n
         <button className="danger" onClick={() => { onGo(next?.id ?? null); onRemove(item.id) }}><Trash2 size={15} aria-hidden />Remove this file</button>
       </div>
       <ErrorNote>{error}</ErrorNote>
-      <div className="look">{!url && !error && <p className="loading"><Loader className="spin" aria-hidden />Opening the file</p>}
-        {url && (kind(file) === 'Picture' ? <img src={url} alt={file.name} onError={() => setError('This picture is damaged and cannot be shown.')} /> : <iframe key={url} src={`${url}#navpanes=0&view=FitH`} title={file.name} />)}</div>
+      <div className="look">{!url && !error && <Wait>Opening the file</Wait>}
+        {url && (kind(file) === 'Picture' ? <img src={url} alt={file.name} onError={() => setError('This picture is damaged and cannot be shown.')} />
+          : SHOWS_PDF ? <iframe key={url} src={`${url}#navpanes=0&view=FitH`} title={file.name} />
+          : <div className="empty"><p>This browser shows PDF files only on a page of their own.</p><a className="button" href={url} target="_blank">Open the file</a></div>)}</div>
     </Dialog>
   )
 }

@@ -464,6 +464,21 @@ class CaseFlowTest {
         assertThat(changes.valueStream().map(h -> h.path("field").asString()).toList()).contains("Account number").allMatch(f -> f.matches("[A-Z][a-zA-Z]*( [a-z]+)*"));
     }
 
+    /** Until 1 January 2027 a detail that our record does not have was saved as "null". Such cases are still open. A person can read them, and approve them without another run. */
+    @Test
+    void aRunFromBeforeSaysNotRecordedAsWell() throws Exception {
+        Vendor v = World.fresh(Scenario.CLEAN, 6);
+        db.sql("update applicant_records set contact_name = null where pan = :p").param("p", v.pan()).update();
+        UUID id = submit(Scenario.CLEAN, 6);
+        assertThat(status(id)).isEqualTo("PENDING:REVIEWER");
+        db.sql("update runs set findings = replace(findings::text, 'Not recorded  ->  ', 'null  ->  ')::jsonb where case_id = :c").param("c", id).update();
+        assertThat(db.sql("select findings::text from runs where case_id = :c").param("c", id).query(String.class).single()).contains("null  ->  " + v.contactName());
+
+        assertThat(get("/api/cases/" + id).path("runs").get(0).path("findings").toString()).contains("Not recorded  ->  " + v.contactName()).doesNotContain("null  ->");
+        cases.decide(id, true, "Reviewer", "Asked them who Asha is", false, true);
+        assertThat(status(id)).isEqualTo("APPROVED");
+    }
+
     /** Nobody knows this business. Its mistake goes back to the vendor. Without one, a person confirms it, and from then on it is known. */
     @Test
     void aNewBusinessIsConfirmedByAPersonAndThenKnown() throws Exception {

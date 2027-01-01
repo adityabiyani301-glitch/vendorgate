@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Mail, Search, ShieldAlert, ShieldCheck, Upload, X } from 'lucide-react'
 import { seconds, useLoad, when, type CaseRow, type Stats, type UploadState } from '../api'
-import { ErrorNote, RemindButton, StatusBadge, WaitingFor } from '../ui'
+import { ErrorNote, RemindButton, StatusBadge, Wait, WaitingFor } from '../ui'
 
 /** Word, status, owner, "any" for the ones like the fraud list, and how many there are. */
 const TABS: [string, string, string, string, (s: Stats) => number][] = [
@@ -76,10 +76,15 @@ export default function Dashboard() {
           <span>{r.title}<b>{r.count}</b></span><i style={{ width: `${(100 * r.count) / s.reasons[0].count}%` }} aria-hidden /></button>))}
     </>)
 
+  const head = (
+    <header className="page"><h1>Dashboard</h1>
+      <Link className="button primary" to="/new"><Upload size={18} aria-hidden />New submission</Link></header>)
+  // The numbers stand above the cases. If they came in later, they would push them away right under the mouse.
+  if (!s && !stats.error && !stats.late) return <>{head}<Wait>Loading the cases</Wait></>
+
   return (
     <>
-      <header className="page"><h1>Dashboard</h1>
-        <Link className="button primary" to="/new"><Upload size={18} aria-hidden />New submission</Link></header>
+      {head}
       <ErrorNote>{stats.error ?? list.error}</ErrorNote>
 
       {s && (
@@ -140,6 +145,7 @@ export default function Dashboard() {
               </tbody>
             </table></div>
           )}
+          {!list.data && !list.error && <div className="empty"><Wait>Loading the cases</Wait></div>}
           {list.data && list.data.total > PAGE && (
             <footer className="pager">
               <span>{page * PAGE + 1} to {Math.min(list.data.total, (page + 1) * PAGE)} of {list.data.total}</span>

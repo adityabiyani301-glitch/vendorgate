@@ -15,16 +15,19 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -44,6 +47,7 @@ class ScreensTest {
     @Autowired JdbcClient db;
     @Autowired JsonMapper json;
     @Autowired MockMvcTester web;
+    @Autowired TransactionTemplate tx;
 
     @BeforeEach
     void startClean() {
@@ -110,6 +114,23 @@ class ScreensTest {
         // A note or a passed check holds nothing up, and a strange text finds nothing and breaks nothing.
         for (String nothing : List.of("No company stamp", "' or 1=1 --", "%", "\"title\":\"")) assertThat(get("/api/cases?reason={r}", nothing).path("total").asInt()).as(nothing).isZero();
         assertThat(get("/api/cases?reason=").path("total").asInt()).isEqualTo(6);
+    }
+
+    /** Numbers that took long to count are shown for longer. After a reset, the old ones would stand above an empty list. */
+    @Test
+    void afterAResetTheOldNumbersAreGone() throws Exception {
+        submit(Scenario.CLEAN, 0);
+        var held = new CountDownLatch(1);
+        Thread other = Thread.ofVirtual().start(() -> tx.executeWithoutResult(t -> {
+            db.sql("lock table cases in access exclusive mode").update();
+            held.countDown();
+            db.sql("select pg_sleep(1)").query().singleRow();
+        }));
+        held.await();
+        assertThat(stats(1).path("approved").asInt()).isEqualTo(1);
+        other.join();
+        assertThat(web.post().uri("/api/admin/reset").contentType(MediaType.APPLICATION_JSON).content("{}")).hasStatusOk();
+        assertThat(get("/api/stats").path("total").asInt()).isZero();
     }
 
     @Test

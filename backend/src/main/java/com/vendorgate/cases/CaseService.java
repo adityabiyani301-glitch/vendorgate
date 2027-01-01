@@ -447,7 +447,7 @@ public class CaseService {
     }
 
     public List<Finding> findings(UUID caseId) {
-        return db.sql("select findings::text from runs where case_id = :c order by queued_at desc limit 1").param("c", caseId)
+        return db.sql("select " + CaseQueries.FINDINGS + " from runs where case_id = :c order by queued_at desc limit 1").param("c", caseId)
                 .query(String.class).optional().map(s -> json.readValue(s, new TypeReference<List<Finding>>() {})).orElse(List.of());
     }
 

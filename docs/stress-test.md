@@ -6,9 +6,9 @@
 
 - **60 weak spots were found and fixed.** 30 of them were serious. Money could have gone to the wrong account, for example, or the whole site could have been stopped.
 - **The second round fixed 13 more, on the site that is online now.** Most of them made it slow, or left an empty page after a restart. On a small server it is about three times faster. See part 10.
-- **The third round sent every test paper through the site like a person would, and fixed 29 more.** Every paper now gets the answer in its checklist. See part 11.
-- **Regression test: all 186 automatic tests pass on the final version.** 98 of them are from before the stress test. The other 88 are new, and most of them repeat the attacks.
-- **The 320 cases on the running site are unchanged.**
+- **The third round sent every test paper through the site like a person would, and fixed 41 more.** Every paper now gets the answer in its checklist. See part 11.
+- **Regression test: all 324 automatic tests pass on the newest version.** There were 98 before the first round and 186 after it.
+- **The first round left the 320 cases on the running site as they were.**
 - **A server with 512 MB of memory is enough.** That is the $7 plan of Render. The free plan has the same memory, but it is slower and falls asleep.
 - Some risks stay open. They are in part 8.
 
@@ -292,7 +292,7 @@ All 297 automatic tests pass on this version, 31 December, 18:04.
 
 ## 11. Third round, 31 December and 1 January: every test paper, from the first click to the last mail
 
-Part 10 was about speed. This round was about right answers. A script sent every test paper through a copy of the site and compared the result, the reason, the email, its copy and the audit trail with the checklist. A real browser did the rest like a person: upload, correct, decide, send a reminder, and answer as the vendor, on a laptop and on a phone.
+Part 10 was about speed. This round was about right answers. A script sent every test paper through a copy of the site and compared the result, the reason, the email, its copy and the audit trail with the checklist. A real browser did the rest like a person: upload, correct, decide, send a reminder, and answer as the vendor, on a laptop and on a phone. At the end the same was done in Firefox and in WebKit, the engine of Safari.
 
 | What was sent | Result |
 |---|---|
@@ -304,10 +304,14 @@ Part 10 was about speed. This round was about right answers. A script sent every
 | 155 corrected papers, sent back through the private link | 111 approved by the rules, 44 new businesses confirmed by a person |
 | Five reminders in a row, and a mail service that refuses | The mails wait and follow. After the fifth reminder a person takes over |
 | Four of the heaviest files that the site accepts, at the same moment, with an AI that takes 30 seconds | All four were read. At most 105 of 230 MB were in use |
+| Every page in Chrome, Firefox and WebKit, in six sizes from a small phone to a laptop | The same words and pictures in all three. A whole day of work, 13 steps, went through in each of them |
+| Every page in fifteen sizes, and in ten sizes with a word of 80 letters in every place | Nothing is pushed sideways or cut off, and no short word is broken in the middle |
+| A double click on everything that starts something | It happens once |
+| Every page with the keyboard only | Everything can be reached and shows a frame. A sample, an upload and a decision work without a mouse |
 
 The first pass did not look like this. It found the mistakes below. The table shows the results after the repairs.
 
-### Weak spots 74 to 102
+### Weak spots 74 to 114
 
 | No. | What went wrong | How bad | How it was fixed |
 |---|---|---|---|
@@ -338,8 +342,22 @@ The first pass did not look like this. It found the mistakes below. The table sh
 | 98 | On a phone, a tablet and a small laptop some tables had to be pushed sideways, above all the comparison with the original details. A few labels and hints were cut off | Medium | Every table fits, from 320 pixels up. Below 1024 pixels the wide ones become lists |
 | 99 | A long text without a space, typed in as the reason for a decision, made the page of the case 13,000 pixels wide | Medium | Such a text is broken into lines. The dashboard shows its first seven lines |
 | 100 | The list of changes of a vendor called a detail "accountNumber" | Small | It says "Account number" |
-| 101 | When our record of a vendor had no trading name and the form had one, the problem read "null -> Zyvora Tiles". An account without its bank code read "990010000027 / null" | Small | It says "Not recorded". A new test leaves out every detail in turn, on the papers and in the records, and looks for the word in every reason, detail and email |
+| 101 | When our record of a vendor had no trading name and the form had one, the problem read "null -> Zyvora Tiles". An account without its bank code read "990010000027 / null" | Small | It says "Not recorded". A new test leaves out every detail in turn, on the papers and in the records, and looks for the word in every reason, detail and email. Cases from before show it right as well, and can be approved without another run |
 | 102 | The PDF report of a case that is still open said "Decided by: Rules" | Small | It says "Not decided yet", and who has to act, in the same words as the website |
+| 103 | After "Reset demo data" the dashboard could show the old numbers above an empty list for a few seconds | Small | The numbers are counted again at once |
+| 104 | In Safari the strip of the page that shows a mistake stayed white until somebody scrolled | Medium | It is there at once |
+| 105 | The browser of a phone shows only the first page of a PDF inside a page, or a grey box | Medium | The pages stand there as pictures. A file that is not sent yet has the button "Open the file" |
+| 106 | An iPhone zooms into a field with small letters and stays like that. It can also take an account number for a phone number and make a link of it | Small | The letters in the fields are larger on touch screens, and numbers stay numbers |
+| 107 | While a list was on its way, its page was empty. When the website itself did not arrive, or the browser was too old, the page stayed white for good | Small | After half a second it says what is loading. After eight seconds it says what to do |
+| 108 | Small things in other browsers and for people who have a page read out to them: "Show" on a line of its own, a line beside a heading, headings that skipped a level, and buttons whose spoken name was not the printed one | Small | Put right. The usual tool for this (axe) now names only the boxes on the picture of a paper, which are as small as the printed text. Each of them is in the list beside it as well |
+| 109 | On a laptop with a window of 1180 to 1300 pixels, the subject in "Mailboxes" could stand in a very narrow column, with words broken in the middle | Medium | The subject has the widest column in every size |
+| 110 | On a small phone the name of a detail could stand there letter by letter, beside the label "On another document". On small laptops a GSTIN could be broken over two lines in both comparisons | Medium | The label stands below the value when there is little room, and every column is wide enough for a GSTIN |
+| 111 | A very long word without a space, such as an email address, made a box wider than the screen of a phone. "Vendors" was 13 pixels too wide on a small laptop | Small | Such a word breaks, and every page stays as wide as the screen, also with words of 80 letters in every place |
+| 112 | The engine of Safari sometimes says that a chosen file is not there although it is, mostly after a longer visit. The website then refused the file as one that "cannot be opened on your computer" | Medium | It tries up to twelve times, which takes less than a second. 120 uploads in a row went through, although 82 readings failed at first |
+| 113 | "New submission", the dashboard and "Mailboxes" moved once more after they had opened, because the part at the top came a moment later. On "New submission" the upload moved down by 170 pixels, so a quick click on "Many vendors" could miss its button | Small | What stands at the top is there first, and nothing on these pages moves afterwards. In 360 quick visits no click was lost, before it was 6 |
+| 114 | A file that was dropped beside the upload box opened as a page of the browser | Small | Nothing happens then, and the files that were chosen before stay |
+
+WebKit ran on a laptop here. A real iPhone was not at hand, so nos. 105 and 106 follow from what is known about these browsers, and no. 112 was only seen in this WebKit.
 
 ### The real site
 
@@ -352,4 +370,4 @@ Five new cases went through the real site, VO-2026-0078 to VO-2026-0082:
 
 All five ended as planned, their audit trails are complete, and all 8 emails arrived. The 77 cases from before are the same, apart from the reminders that went out on time.
 
-All 322 automatic tests pass on this version, 1 January, 04:35.
+All 324 automatic tests pass on this version, 1 January, 07:30.

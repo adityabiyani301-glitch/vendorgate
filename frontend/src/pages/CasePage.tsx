@@ -4,8 +4,8 @@ import {
   AlertTriangle, Check, Circle, CircleCheck, CircleMinus, CircleX, Database, Download, Info, Loader, Pencil, RotateCw, ScanSearch, Split,
 } from 'lucide-react'
 import { call, duration, post, save, seconds, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Run, type Sheet, type Stage } from '../api'
-import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sendMore, StatusBadge, useReviewer, vendorMail, WaitingFor } from '../ui'
-import { AllDetails, Counts } from './AllDetails'
+import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sendMore, SHOWS_PDF, StatusBadge, useReviewer, vendorMail, Wait, WaitingFor } from '../ui'
+import { AllDetails, Counts, Pages } from './AllDetails'
 import { FraudMatch, listed } from './FraudMatch'
 import { Investigation } from './Investigation'
 import { Lines, problems, Problems, Technical, type Place } from './Problems'
@@ -43,7 +43,7 @@ export default function CasePage() {
   }, [reviews])
 
   if (error && !c) return <div className="empty"><h1>This case could not be opened</h1><p>{error}</p><Link to="/">Go to the dashboard</Link></div>
-  if (!c) return <p className="loading"><Loader className="spin" aria-hidden />Opening the case</p>
+  if (!c) return <Wait>Opening the case</Wait>
   const run = c.runs[0]
   const open = c.status === 'PENDING' || c.status === 'FAILED'
   const has = (code: string) => run.findings.some((f) => f.code === code)
@@ -90,7 +90,7 @@ export default function CasePage() {
       {tab === 'Checks' && (
         <div className="case">
           <LiveRun run={run} saved={saved} vendor={c.owner === 'VENDOR'} />
-          {c.status === 'PROCESSING' ? <p className="loading"><Loader className="spin" aria-hidden />The documents are being checked. The result appears here by itself.</p> : (
+          {c.status === 'PROCESSING' ? <Wait>The documents are being checked. The result appears here by itself.</Wait> : (
             <div className="result">
               {matches.length > 0 && <FraudMatch key={`fraud ${run.id}`} c={c} matches={matches} />}
               <Problems list={held} status={c.status} sheet={sheet.data} onShow={onPage} />
@@ -109,10 +109,10 @@ export default function CasePage() {
                 several={has('SEVERAL_VENDORS')} call={run.findings.find((f) => f.code === 'BANK_DETAILS_CHANGED' || f.code === 'CONTACT_DETAILS_CHANGED')} manual={has('MANUAL_READ_NEEDED')} blocked={run.findings.find((f) => f.outcome === 'VENDOR_ACTION')} alike={matches.map((f) => listed(f)!)} /></div>}
             </div>)}
         </div>)}
-      {tab === 'All details' && (c.status === 'PROCESSING' ? <p className="loading"><Loader className="spin" aria-hidden />The documents are still being checked</p>
+      {tab === 'All details' && (c.status === 'PROCESSING' ? <Wait>The documents are still being checked</Wait>
         : <AllDetails key={`details ${run.id} ${place?.box.key ?? ''}`} caseId={c.id} sheet={sheet.data} error={sheet.error} reload={sheet.reload} start={place}
           onCorrect={open ? () => { show('Compare details'); setEditing(true) } : null} />)}
-      {tab === 'Compare details' && (c.status === 'PROCESSING' ? <p className="loading"><Loader className="spin" aria-hidden />The documents are still being checked</p>
+      {tab === 'Compare details' && (c.status === 'PROCESSING' ? <Wait>The documents are still being checked</Wait>
         : <Compare key={`compare ${run.id}`} c={c} editing={editing && open} setEditing={setEditing} canEdit={open} onDone={() => { setEditing(false); reload() }} />)}
       {tab === 'Emails' && <Emails c={c} />}
       {tab === 'Audit trail' && (
@@ -198,8 +198,8 @@ function Actions({ c, onDone, onEdit, several, call: toCall, manual, blocked, al
         {c.sampleVariant !== null && !['BANK_CHANGE', 'DUPLICATE_VENDOR'].includes(c.sample ?? '') && (
           <p className="small">For this sample, you can <a href={`/api/samples/${c.sample}/pdf?variant=${c.sampleVariant}&corrected=true`}>download a corrected file</a> to send back.</p>)}
       </details>
-      <fieldset disabled={busy}>
-        <legend>Decide yourself</legend>
+      <fieldset disabled={busy} aria-labelledby="decide">
+        <h3 id="decide">Decide yourself</h3>
         <div className="two">
           <label>Your name<input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
           <label>Reason<input value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} placeholder="For example: stamp was wrong" /></label>
@@ -297,7 +297,7 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
       <section className="card pad">
         <form className="toolbar" onSubmit={(e) => { e.preventDefault(); fetchOriginal() }}>
           <button className="primary" disabled={fetching}><Database size={16} aria-hidden />{fetching ? 'Fetching' : original ? 'Fetch again' : 'Fetch original details'}</button>
-          <input className="lookup" value={lookUp} onChange={(e) => setLookUp(e.target.value)} placeholder="Optional: PAN, GSTIN or name" aria-label="Look up another vendor" />
+          <input className="lookup" value={lookUp} onChange={(e) => setLookUp(e.target.value)} placeholder="Optional: PAN, GSTIN, name" aria-label="Look up another vendor" />
           {original && <button type="button" onClick={() => setOriginal(null)}>Hide</button>}
           {!editing && <label className="tick"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} />Only show differences</label>}
           <span className="grow" />
@@ -316,10 +316,10 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
           <form onSubmit={(e) => { e.preventDefault(); save() }}>
             <p className="soft">Type exactly what you see in the document. All checks run again when you save, and every change goes into the audit trail.
               {!c.foreign && ' For a business outside India, fill in the country and save: PAN, GSTIN and IFSC are then no longer asked for.'}</p>
-            <h3>Registration form</h3>
+            <h2>Registration form</h2>
             <div className="fields">{c.comparison.map((r) => input('REGISTRATION_FORM', r.field, r.form ?? '', r.taken?.value))}</div>
             {docFields.map(([doc, title, fields]) => (
-              <div key={doc}><h3>{title}</h3><div className="fields">{fields.map((f) =>
+              <div key={doc}><h2>{title}</h2><div className="fields">{fields.map((f) =>
                 input(doc, f, c.comparison.find((r) => r.field === f)?.documents.find((d) => d.type === doc)?.value ?? ''))}</div></div>))}
             <label>Your name<input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
             <ErrorNote>{error}</ErrorNote>
@@ -355,7 +355,7 @@ function Compare({ c, editing, setEditing, canEdit, onDone }: {
           <a className="button" href={`/api/files/${file}`} target="_blank" rel="noreferrer">Open in a new tab</a>
           {kind && <a className="button" href={`/api/files/${file}/original`}><Download size={16} aria-hidden />Original {kind === 'WORD' ? 'Word file' : kind}</a>}</div>
         {kind && <p className="soft small">{kind === 'WORD' ? 'This is the content of the Word file. The layout is simpler than in Word.' : 'This is the picture, placed on a page.'}</p>}
-        <iframe key={file} src={`/api/files/${file}#view=FitH`} title="Submitted document" />
+        {SHOWS_PDF ? <iframe key={file} src={`/api/files/${file}#view=FitH`} title="Submitted document" /> : <Pages key={file} files={c.files.filter((f) => f.id === file)} />}
       </section>
     </div>
   )
@@ -390,7 +390,7 @@ function Emails({ c }: { c: CaseDetail }) {
     <section className="findings">{c.emails.map((m) => (
       <article key={m.id} className="card pad email">
         <Badge look={vendorMail(m)} />
-        <h3>{m.subject}</h3>
+        <h2>{m.subject}</h2>
         <p className="soft small">To: {m.to ?? 'no valid address, so contact the vendor another way'}, {when(m.createdAt)}. <Link to={`/mailboxes?address=${encodeURIComponent(m.to ?? 'none')}`}>See it in Mailboxes</Link></p>
         <EmailBody text={m.body} />
         <CopyNote m={m} />
