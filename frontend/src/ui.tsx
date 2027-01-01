@@ -224,6 +224,12 @@ export function EmailBody({ text }: { text: string }) {
   )
 }
 
+/** A subject ends with the number of its case. That stays in one piece when the line is full. */
+export function Subject({ text }: { text: string }) {
+  const at = text.lastIndexOf(' (VO-')
+  return at < 0 ? <>{text}</> : <>{text.slice(0, at + 1)}<span className="nowrap">{text.slice(at + 1)}</span></>
+}
+
 type Look = [cls: string, icon: typeof Check, word: string]
 
 /** Did the email reach the made-up vendor? */

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { AlertTriangle, ChevronDown, ChevronRight, Inbox as InboxIcon, Mail, MailCheck, Search, Send, X } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { howLong, post, useLoad, when, type AppStatus, type InboxState, type MailMessage, type Mailboxes as Boxes } from '../api'
-import { CopyNote, copyWord, EmailBody, ErrorNote, vendorMail, Wait } from '../ui'
+import { CopyNote, copyWord, EmailBody, ErrorNote, Subject, vendorMail, Wait } from '../ui'
 
 const STEP = 50
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
@@ -49,7 +49,7 @@ export default function Mailboxes() {
             {data.boxes.map((b) => (
               <li key={b.address}><button aria-pressed={b.address === address} onClick={() => change({ address: b.address })}>
                 <b><Address a={b.address} /></b><span className="soft small">{count(b.count, 'email')}, latest {when(b.latestAt)}</span>
-                <span className="small">{b.latestSubject}</span></button></li>))}</ul></section>
+                <span className="small"><Subject text={b.latestSubject} /></span></button></li>))}</ul></section>
           <section>
             <h2>{address ? <Address a={address} /> : 'All emails'}</h2>
             {address === 'none' && <p className="soft">These vendors gave no valid address, so their email could not be delivered. Contact them another way.</p>}
@@ -60,10 +60,10 @@ export default function Mailboxes() {
   )
 }
 
-/** A long address may only break after the @. */
+/** A long address breaks after the @. What comes then stays together, and breaks at its dots when it is still too long. */
 function Address({ a }: { a: string }) {
-  const [name, domain] = a.split('@')
-  return a === 'none' ? <>No email address</> : <>{name}@<wbr />{domain}</>
+  const [name, domain = ''] = a.split('@')
+  return a === 'none' ? <>No email address</> : <>{name}@<wbr /><span className="domain">{domain.split(/(?=\.)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</span></>
 }
 
 /** How emails are sent, and what reached your own inbox. */

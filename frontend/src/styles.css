@@ -76,6 +76,7 @@ small, .small { font-size: 13.5px; }
 .strong { color: var(--ink); font-weight: 600; }
 .block { display: block; }
 .any { overflow-wrap: anywhere; }
+.domain { display: inline-block; max-width: 100%; }
 .nowrap { white-space: nowrap; }
 .grow { flex: 1; min-width: 0; }
 .code { font-family: Consolas, ui-monospace, monospace; font-size: 13.5px; }
@@ -160,7 +161,8 @@ dialog header { display: flex; justify-content: space-between; gap: 12px; margin
 dialog > * + * { margin-top: 14px; }
 
 /* Status: colour always comes with an icon and a word */
-.badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 5px; padding: 2px 9px 2px 7px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+/* A word of a label never breaks in the middle, also where the cell around it allows that. */
+.badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 5px; padding: 2px 9px 2px 7px; font-size: 14px; font-weight: 600; white-space: nowrap; overflow-wrap: normal; }
 .badge svg { width: 15px; height: 15px; }
 .badge.ok, .copy.ok { color: var(--ok); background: var(--ok-bg); }
 .badge.vendor, .copy.vendor { color: var(--vendor); background: var(--vendor-bg); }

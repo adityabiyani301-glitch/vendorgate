@@ -4,7 +4,7 @@ import {
   AlertTriangle, Check, Circle, CircleCheck, CircleMinus, CircleX, Database, Download, Info, Loader, Pencil, RotateCw, ScanSearch, Split,
 } from 'lucide-react'
 import { call, duration, post, save, seconds, useLoad, when, type CaseDetail, type CompareRow, type Finding, type MarkPair, type Original, type Run, type Sheet, type Stage } from '../api'
-import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sendMore, SHOWS_PDF, StatusBadge, useReviewer, vendorMail, Wait, WaitingFor } from '../ui'
+import { CopyNote, DropZone, EmailBody, ErrorNote, FraudBadge, RemindButton, sendMore, SHOWS_PDF, StatusBadge, Subject, useReviewer, vendorMail, Wait, WaitingFor } from '../ui'
 import { AllDetails, Counts, Pages } from './AllDetails'
 import { FraudMatch, listed } from './FraudMatch'
 import { Investigation } from './Investigation'
@@ -390,7 +390,7 @@ function Emails({ c }: { c: CaseDetail }) {
     <section className="findings">{c.emails.map((m) => (
       <article key={m.id} className="card pad email">
         <Badge look={vendorMail(m)} />
-        <h2>{m.subject}</h2>
+        <h2><Subject text={m.subject} /></h2>
         <p className="soft small">To: {m.to ?? 'no valid address, so contact the vendor another way'}, {when(m.createdAt)}. <Link to={`/mailboxes?address=${encodeURIComponent(m.to ?? 'none')}`}>See it in Mailboxes</Link></p>
         <EmailBody text={m.body} />
         <CopyNote m={m} />

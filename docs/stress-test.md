@@ -305,7 +305,7 @@ Part 10 was about speed. This round was about right answers. A script sent every
 | Five reminders in a row, and a mail service that refuses | The mails wait and follow. After the fifth reminder a person takes over |
 | Four of the heaviest files that the site accepts, at the same moment, with an AI that takes 30 seconds | All four were read. At most 105 of 230 MB were in use |
 | Every page in Chrome, Firefox and WebKit, in six sizes from a small phone to a laptop | The same words and pictures in all three. A whole day of work, 13 steps, went through in each of them |
-| Every page in fifteen sizes, and in ten sizes with a word of 80 letters in every place | Nothing is pushed sideways or cut off, and no short word is broken in the middle |
+| Every page in fifteen sizes, and in ten sizes with a word of 80 letters in every place. In Firefox and WebKit in eight sizes, and in four with such words | Nothing is pushed sideways or cut off, and no short word is broken in the middle |
 | A double click on everything that starts something | It happens once |
 | Every page with the keyboard only | Everything can be reached and shows a frame. A sample, an upload and a decision work without a mouse |
 
